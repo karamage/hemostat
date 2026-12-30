@@ -1,0 +1,1899 @@
+/// アプリの状態と、すべての操作。ウィンドウ、子プロセス、クリップボードには直接触れず、`Effect` として依頼する。
+namespace penetra.app
+
+@derive(Copy, Eq, Show) pub enum Side { Findings, Files, Search }
+@derive(Copy, Eq, Show) pub enum Insp { Finding, Proposal, Ask }
+@derive(Copy, Eq, Show) pub enum Bottom { Verify, Problems, History }
+/// 文字とキーを受け取る場所。
+@derive(Copy, Eq, Show) pub enum Focus { Editor, Side, Inspector, Bottom, Search, Ask, Modal }
+@derive(Copy, Eq, Show) pub enum List { Files, Commands, Symbols }
+@derive(Copy, Eq, Show) pub enum Modal { None, Pick { list: List }, Prompt, Find, Trust, Settings, Similar, Keys }
+@derive(Copy, Eq, Show) pub enum Tone { Info, Good, Bad }
+@derive(Copy, Eq, Show, std.Json) pub enum Engine { Off, Local, Command }
+
+/// 画面から選べる操作。ボタン、キー、操作一覧のどれから来ても同じ処理を通る。
+@derive(Eq, Show) pub enum Do {
+    Nothing
+    Select { key: str }
+    Filter { status: Option<pen.finding.Status> }
+    Recent
+    ShowSide { tab: Side }
+    ShowInsp { tab: Insp }
+    ShowBottom { tab: Bottom }
+    ToggleSide
+    ToggleInsp
+    ToggleBottom
+    Open { path: str }
+    Jump { path: str, line: u64, col: u64 }
+    Location { index: u64 }
+    Tab { index: u64 }
+    Close { index: u64 }
+    Hunk { file: u64, hunk: u64 }
+    Accept { file: u64, hunk: u64 }
+    Reject { file: u64, hunk: u64 }
+    Revert { file: u64, hunk: u64 }
+    AcceptHere
+    RejectHere
+    AcceptAll
+    RevertAll
+    NextHunk
+    PrevHunk
+    Verify
+    VerifyBefore
+    Stop
+    Confirm
+    Export
+    Save
+    Edit
+    Ask
+    Send
+    CycleScope
+    Continue
+    PickFile
+    PickCommand
+    PickSymbol
+    Choose { index: u64 }
+    Find
+    FindNext
+    SearchAll
+    Definition
+    Explain
+    Link
+    Unlink
+    Similar
+    Merge { key: str }
+    Split
+    KeepMine
+    KeepDisk
+    Trust
+    Import
+    OpenFolder
+    Demo
+    ResetDemo
+    Theme
+    Language
+    Settings
+    SetEngine { engine: Engine }
+    Consent
+    Purge
+    Keys
+    Reveal { path: str }
+    Cancel
+    Text
+    Resize
+}
+
+pub enum Effect {
+    Run { id: u64, program: str, args: Vec<str>, dir: str, input: str, limit_ms: u64, open: bool }
+    Write { id: u64, text: str }
+    Stop { id: u64 }
+    Copy { text: str }
+    Pick { import: bool }
+    Reveal { path: str }
+    Announce { text: str }
+    Look { dark: bool }
+}
+
+pub struct View { pub path: str, pub top: f32 = 0.0, pub left: f32 = 0.0 }
+pub struct Toast { pub text: str, pub tone: Tone, pub until: u64 }
+pub struct Pre { pub text: str = "", pub from: u64 = 0, pub to: u64 = 0 }
+
+@derive(std.Json) pub struct Settings {
+    pub dark: bool = true
+    /// "ja" か "en"。空なら、起動時にこの Mac の言語から決める
+    pub lang: str = ""
+    pub engine: Engine = .Off
+    pub port: u64 = 1234
+    pub model: str = ""
+    pub command: str = ""
+    /// 外部コマンドへコードを渡すことへの明示的な同意
+    pub consent: bool = false
+}
+
+pub struct Job { pub id: u64, pub plan: pen.session.Plan, pub result: pen.verify.Result, pub testing: bool = false, pub since: u64, pub out: Vec<u8> = [], pub err: Vec<u8> = [] }
+@derive(Copy, Eq, Show) pub enum Purpose { Edit, Ask, Complete }
+pub struct Talk { pub id: u64, pub purpose: Purpose, pub key: str, pub ask: pen.ai.Ask, pub out: Vec<u8> = [], pub err: Vec<u8> = [], pub since: u64, pub round: u64 = 0 }
+pub struct Ghost { pub path: str, pub rev: u64, pub at: pen.text.Pos, pub lines: Vec<str> }
+pub struct Last { pub ask: pen.ai.Ask, pub raw: str, pub round: u64, pub proposal: u64 }
+pub struct Turn { pub question: str, pub answer: pen.ai.Answer, pub source: str, pub failed: str = "" }
+
+pub struct Diags { pub path: str, pub items: Vec<pen.lsp.Diagnostic> }
+pub struct Syms { pub path: str, pub items: Vec<pen.lsp.Symbol> }
+pub struct Sent { pub path: str, pub version: u64, pub rev: u64 }
+pub struct Lsp {
+    pub id: u64 = 0
+    pub ready: bool = false
+    pub note: str = ""
+    pub reader: pen.lsp.Reader = pen.lsp.Reader {}
+    pub next: u64 = 2
+    pub sent: Vec<Sent> = []
+    pub diags: Vec<Diags> = []
+    pub syms: Vec<Syms> = []
+    pub want_def: u64 = 0
+    pub want_hover: u64 = 0
+    pub want_syms: Vec<(u64, str)> = []
+    pub tries: u64 = 0
+    /// この時刻までは応答が届きやすいので、こまめに読む
+    pub hot: u64 = 0
+}
+
+pub struct Choice { pub title: str, pub detail: str, pub act: Do, pub marks: Vec<u64> = [] }
+pub struct Hit { pub path: str, pub line: u64, pub col: u64, pub text: str }
+
+@derive(Copy, Eq, Show) pub enum Drag { None, Select, Word, SideEdge, InspEdge, BottomEdge }
+
+pub struct App {
+    pub s: pen.session.Session
+    pub home: str
+    pub blood: str
+    pub self_path: str
+    pub set: Settings = Settings {}
+    pub w: f32
+    pub h: f32
+    pub now: u64 = 0
+    pub dirty: bool = true
+    pub out: Vec<Effect> = []
+    pub next_job: u64 = 1
+    pub side_open: bool = true
+    pub insp_open: bool = true
+    pub bottom_open: bool = false
+    pub side: Side = .Findings
+    pub insp: Insp = .Finding
+    pub bottom: Bottom = .Verify
+    pub side_w: f32 = 276.0
+    pub insp_w: f32 = 348.0
+    pub bottom_h: f32 = 268.0
+    pub focus: Focus = .Editor
+    /// パネルの中で、キーボードが指している項目
+    pub at: str = ""
+    pub modal: Modal = .None
+    pub back: Focus = .Editor
+    pub field: pen.text.Doc
+    pub ask: pen.text.Doc
+    pub query: pen.text.Doc
+    pub choices: Vec<Choice> = []
+    pub pick: u64 = 0
+    pub hits: Vec<Hit> = []
+    pub filter: Option<pen.finding.Status> = .None
+    pub recent: bool = false
+    pub derived: bool = false
+    /// 選択中の指摘に関係するテストの期待値と、提案による要件の増減。編集のたびに作り直す。
+    pub expected: Vec<pen.verify.Expectation> = []
+    pub effect: Option<Vec<pen.effects.Change>> = .None
+    /// 各行が複数行文字列の中から始まるか
+    pub inside: (u64, str, Vec<bool>)
+    pub views: Vec<View> = []
+    pub scroll: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub limit: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub pre: Pre = Pre {}
+    pub hunk: (u64, u64)
+    pub scope: pen.ai.Scope = .Selection
+    pub toast: Option<Toast> = .None
+    pub job: Option<Job> = .None
+    pub trial: Option<Job> = .None
+    pub trial_for: u64 = 0
+    pub trial_result: Option<pen.verify.Result> = .None
+    pub talk: Option<Talk> = .None
+    /// 続きの補完。依頼や質問とは別に動き、編集すると捨てる。
+    pub comp: Option<Talk> = .None
+    pub comp_at: Option<u64> = .None
+    pub ghost: Option<Ghost> = .None
+    /// 直前の依頼と返答。検査に通らなかったとき、1 回だけ直させるために使う。
+    pub last: Option<Last> = .None
+    pub turns: Vec<Turn> = []
+    pub lsp: Lsp = Lsp {}
+    pub hover: Option<(str, pen.text.Pos, str)> = .None
+    /// マウスが止まっている語。時刻になったら解析サーバーに型と説明を尋ねる。
+    pub rest: Option<(u64, pen.text.Pos)> = .None
+    /// 説明をキーで頼んだ。答えがなければ知らせる
+    pub asked: bool = false
+    pub words: Vec<str> = []
+    pub word_pick: u64 = 0
+    pub drag: Drag = .None
+    pub px: f32 = 0.0
+    pub py: f32 = 0.0
+    pub press_at: u64 = 0
+    pub clicks: u64 = 0
+    pub hover_at: Option<u64> = .None
+    pub blink: bool = true
+    pub blink_at: u64 = 0
+    pub persist_at: Option<u64> = .None
+    pub recheck_at: Option<u64> = .None
+    pub sync_at: Option<u64> = .None
+    pub poll_at: u64 = 0
+    pub fresh: Option<(str, bool)> = .None
+    pub folder: Option<str> = .None
+    pub quit_asked: bool = false
+}
+
+pub const LINE: f32 = 20.0
+pub const CODE: f32 = 13.0
+pub const TOP: f32 = 44.0
+pub const TABS: f32 = 34.0
+pub const STATUS: f32 = 26.0
+pub const HEAD: f32 = 38.0
+
+// ---- 起動と設定 ----
+
+pub fn open(home: str, dir: Option<str>, blood: str, self_path: str, w: f32, h: f32) -> App needs { std.sys.Fs, std.sys.Clock } fails { pen.session.Failed } {
+    let demo = dir is .None
+    let root: str = if dir is .Some(d) { d.clone() } else { pen.demo.install(home) catch { pen.demo.Failed { message } => fail pen.session.Failed { message: message.clone() } } }
+    let s = pen.session.start(home, root)?
+    if demo { pen.demo.setup(mut s) catch { pen.demo.Failed { message } => s.notices.push(message.clone()) } }
+    let a = App { s: move s, home: home.clone(), blood: blood.clone(), self_path: self_path.clone(), w, h, field: pen.text.Doc.new(""), ask: pen.text.Doc.new(""), query: pen.text.Doc.new(""), hunk: (0, 0), inside: (0, "", []) }
+    let raw: Option<str> = try std.sys.Fs.read_text(std.path.join(home, "settings.json"))
+    if raw is .Some(t) { let got: Option<Settings> = try std.json.decode(t); if got is .Some(x) { a.set = x.clone() } }
+    a.now = std.sys.Clock.now() / 1000000
+    a.restore_layout()
+    a.fit_panes(true)
+    if a.s.active is .None && a.s.files.contains("src/main.blood") { a.act(.Open { path: "src/main.blood" }) }
+    if !a.s.selected.is_empty() { a.go_finding(a.s.selected.clone()) }
+    if !a.s.notices.is_empty() { a.say(a.s.notices[0].clone(), .Info) }
+    a.start_lsp()
+    move a
+}
+
+priv fn App.restore_layout(mut a: App) {
+    // 形式: 左,右,下（0/1）
+    let v = a.s.view.split(",")
+    if v.len() == 3 { a.side_open = v[0] != "0"; a.insp_open = v[1] != "0"; a.bottom_open = v[2] == "1" }
+}
+
+pub fn App.save_settings(mut a: App) needs { std.sys.Fs } {
+    std.sys.Fs.write_atomic(std.path.join(a.home, "settings.json"), std.json.encode(a.set)) catch { std.sys.IoError { .. } => a.say("設定を保存できません", .Bad) }
+}
+
+pub fn App.english(a: App) -> bool { a.set.lang == "en" }
+pub fn App.word(a: App, s: str) -> str { pen.words.say(s, a.english()) }
+pub fn App.narrow(a: App) -> bool { a.w < 1200.0 }
+/// 狭い画面では、左右のどちらか一方だけを開く。
+priv fn App.fit_panes(mut a: App, keep_side: bool) {
+    if a.narrow() && a.side_open && a.insp_open { if keep_side { a.insp_open = false } else { a.side_open = false } }
+}
+pub fn App.resize(mut a: App, w: f32, h: f32) { a.w = w; a.h = h; a.fit_panes(!(a.focus is .Inspector) && !(a.focus is .Ask)); a.dirty = true }
+
+pub fn App.say(mut a: App, text: str, tone: Tone) {
+    a.toast = .Some(Toast { text: text.clone(), tone, until: a.now + if tone is .Bad { 9000 } else { 5000 } })
+    a.out.push(.Announce { text: text.clone() })
+    a.dirty = true
+}
+
+// ---- 位置と寸法 ----
+
+pub fn App.editor_rect(a: App) -> penetra.gfx.R {
+    let x = if a.side_open { a.side_w } else { 0.0 }
+    let r = if a.insp_open { a.insp_w } else { 0.0 }
+    let b = if a.bottom_open { a.bottom_h } else { 0.0 }
+    let banner: f32 = if a.banner() is .Some(_) { 38.0 } else { 0.0 }
+    penetra.gfx.rect(x, TOP + TABS + banner, std.num.max(a.w - x - r, 80.0), std.num.max(a.h - TOP - TABS - STATUS - b - banner, 40.0))
+}
+pub fn App.gutter(a: App) -> f32 {
+    let n = if a.buf() is .Some(i) { a.s.open[i].doc.lines.len() } else { 1 }
+    let digits = std.num.max(std.text.decimal_len(n), 3)
+    34.0 + digits.to_f32() * 7.9
+}
+pub fn App.buf(a: App) -> Option<u64> { if a.s.active is .Some(i) { if i < a.s.open.len() { .Some(i) } else { .None } } else { .None } }
+
+/// 競合、復元、外部での削除を知らせる帯。
+pub fn App.banner(a: App) -> Option<u64> {
+    let .Some(i) = a.buf() else { return .None }
+    if a.s.open[i].conflict is .Some(_) { .Some(0) } else if a.s.open[i].missing { .Some(1) } else { .None }
+}
+
+/// 提案の新しい行など、文書にない行を差し込む場所。
+@derive(Copy) pub struct Gap { pub at: u64, pub rows: u64, pub hunk: u64, pub bar: bool }
+
+pub fn App.file_change(a: App, path: str) -> Option<(u64, u64, u64)> {
+    let .Some(c) = a.s.current(a.s.selected) else { return .None }
+    let .Some(f) = a.s.works[c.0].proposals[c.1].files.find_index({ f => f.path == path }) else { return .None }
+    .Some((c.0, c.1, f))
+}
+
+/// 未判断の変更は、見出し 1 行と新しい行を本文の間に差し込んで見せる。
+pub fn App.gaps(a: App) -> Vec<Gap> {
+    let out: Vec<Gap> = []
+    let .Some(i) = a.buf() else { return move out }
+    let ghost = a.ghost_lines()
+    if ghost.len() > 1 { out.push(Gap { at: a.s.open[i].doc.sel.caret.line + 1, rows: ghost.len() - 1, hunk: std.u64.MAX, bar: false }) }
+    let .Some(f) = a.file_change(a.s.open[i].path) else { return move out }
+    let k: u64 = 0
+    for h in a.s.works[f.0].proposals[f.1].files[f.2].hunks {
+        if h.state is .Pending {
+            if a.s.open[i].doc.mark(h.id) is .Some(m) {
+                let first = m.start.line + if h.lead { 1 } else { 0 }
+                out.push(Gap { at: first, rows: 1, hunk: k, bar: true })
+                let n = h.new_lines().len()
+                if n > 0 { out.push(Gap { at: first + h.old_lines().len(), rows: n, hunk: k, bar: false }) }
+            }
+        }
+        k += 1
+    }
+    if ghost.len() > 1 { out.sort_by { x, y => if x.at < y.at { .Less } else if x.at > y.at { .Greater } else { .Equal } } }
+    move out
+}
+
+/// 行の上端（文書座標）。`after` のときは、その行の前に差し込んだ行も数える。
+pub fn row_of(gaps: Vec<Gap>, line: u64) -> u64 {
+    let n = line
+    for g in gaps { if g.at <= line { n += g.rows } }
+    n
+}
+@derive(Copy) pub enum Row { Line { n: u64 }, Gap { index: u64, k: u64 } }
+pub fn row_at(gaps: Vec<Gap>, row: u64, lines: u64) -> Row {
+    let extra: u64 = 0
+    let i: u64 = 0
+    for g in gaps {
+        let start = g.at + extra
+        if row < start { break }
+        if row < start + g.rows { return .Gap { index: i, k: row - start } }
+        extra += g.rows
+        i += 1
+    }
+    .Line { n: std.num.min(row - extra, lines) }
+}
+
+pub fn App.view(a: App) -> View {
+    if a.buf() is .Some(i) { for v in a.views { if v.path == a.s.open[i].path { return v.clone() } } }
+    View { path: "" }
+}
+priv fn App.set_view(mut a: App, top: f32, left: f32) {
+    let .Some(i) = a.buf() else { return }
+    let path = a.s.open[i].path.clone()
+    let r = a.editor_rect()
+    let rows = row_of(a.gaps(), a.s.open[i].doc.lines.len())
+    let max = std.num.max(rows.to_f32() * LINE - r.h * 0.5, 0.0)
+    let v = View { path: path.clone(), top: std.num.clamp(top, 0.0, max), left: std.num.max(left, 0.0) }
+    if (a.views.find_index { v => v.path == path }) is .Some(k) { a.views[k] = move v } else { a.views.push(move v) }
+    a.dirty = true
+}
+
+/// 位置が見えるところまで動かす。`center` のときは画面の上 1/3 に置く。
+pub fn App.reveal(mut a: App, p: pen.text.Pos, center: bool) {
+    let .Some(i) = a.buf() else { return }
+    let r = a.editor_rect()
+    let v = a.view()
+    let y = row_of(a.gaps(), p.line).to_f32() * LINE
+    let x = pen.text.vcol(a.s.open[i].doc.line(p.line), p.col).to_f32() * CODE * 0.602
+    let top = v.top
+    if center { if y < top + LINE * 3.0 || y > top + r.h - LINE * 5.0 { top = y - r.h / 3.0 } }
+    else if y < top + LINE { top = y - LINE }
+    else if y + LINE * 2.0 > top + r.h { top = y + LINE * 2.0 - r.h }
+    let width = r.w - a.gutter() - 24.0
+    let left = if x < v.left { std.num.max(x - 40.0, 0.0) } else if x > v.left + width { x - width + 40.0 } else { v.left }
+    a.set_view(top, left)
+}
+
+/// 画面上の点に対応する文書の位置。
+pub fn App.pos_at(a: App, m: penetra.gfx.Metrics, x: f32, y: f32) -> pen.text.Pos {
+    let .Some(i) = a.buf() else { return pen.text.Pos {} }
+    let r = a.editor_rect()
+    let v = a.view()
+    let row = std.num.max((y - r.y + v.top) / LINE, 0.0).to_u64()
+    let n = a.s.open[i].doc.lines.len()
+    let gaps = a.gaps()
+    let line = match row_at(gaps, row, n) { .Line { n: l } => l, .Gap { index, .. } => gaps[index].at }
+    if line >= n { return a.s.open[i].doc.end() }
+    let cell = std.num.max((x - r.x - a.gutter() + v.left) / (m.mono_w * CODE), 0.0)
+    pen.text.pos(line, pen.text.col_at(a.s.open[i].doc.line(line), (cell + 0.45).to_u64()))
+}
+
+// ---- 移動 ----
+
+pub fn App.goto(mut a: App, path: str, line: u64, col: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let i = a.s.open_file(path) catch { pen.session.Failed { message } => { a.say("${path}: ${message}", .Bad); return false } }
+    a.s.active = .Some(i)
+    let p = a.s.open[i].doc.clamp(pen.text.pos(line, col))
+    a.s.open[i].doc.sel = pen.text.Sel.at(p)
+    a.s.open[i].doc.seal()
+    a.reveal(p, true)
+    a.close_words()
+    a.later()
+    true
+}
+
+/// 指摘を選び、報告された行を選択する。
+pub fn App.go_finding(mut a: App, key: str) needs { std.sys.Fs, std.sys.Clock } {
+    if a.s.finding(key) is .None { return }
+    if a.s.selected != key { a.scroll[1] = 0.0; a.scroll[2] = 0.0; a.trial_result = .None }
+    a.s.selected = key.clone()
+    a.hunk = (0, 0)
+    a.derived = false
+    a.go_location(0)
+    a.refresh_fresh()
+    a.later()
+}
+
+pub fn App.go_location(mut a: App, index: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let ls = a.s.locations(a.s.selected)
+    if index >= ls.len() { a.dirty = true; return }
+    let l = ls[index].clone()
+    if !a.s.files.contains(l.file) { a.say("${l.file} は、この作業領域にありません。位置を手動で紐付けられます", .Info); return }
+    if !a.goto(l.file, if l.start > 0 { l.start - 1 } else { 0 }, 0) { return }
+    let .Some(i) = a.buf() else { return }
+    let span: Option<(u64, u64)> = match pen.finding.place(a.s.open[i].doc, l) {
+        .Exact { line, end } => .Some((line, end)), .Moved { line, end } => .Some((line, end)), .Changed { line, end } => .Some((line, end)), _ => .None
+    }
+    if span is .Some(r) {
+        let last = std.num.max(r.1, r.0 + 1) - 1
+        a.s.open[i].doc.sel = pen.text.Sel { anchor: pen.text.pos(r.0, 0), caret: pen.text.pos(last, a.s.open[i].doc.line_len(last)) }
+        a.reveal(pen.text.pos(r.0, 0), true)
+    }
+}
+
+/// 変更のたびに呼ぶ。復元用の控え、状態、解析を順に追いつかせる。
+priv fn App.edited(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.buf() else { return }
+    a.s.guard(i)
+    a.s.sync()
+    a.hover = .None
+    a.fresh = .None
+    a.derived = false
+    a.trial_result = .None
+    a.stop_completion()
+    a.recheck_at = .Some(a.now + 250)
+    a.sync_at = .Some(a.now + 120)
+    a.later()
+}
+/// 作業状態の保存を予約する。
+pub fn App.later(mut a: App) { if a.persist_at is .None { a.persist_at = .Some(a.now + 600) }; a.dirty = true }
+priv fn App.refresh_fresh(mut a: App) needs { std.sys.Fs } { let k = a.s.selected.clone(); let v = a.s.fresh(k); a.fresh = .Some((k, v)) }
+
+/// 描画の前に、内容から作り直すものを揃える。
+pub fn App.prepare(mut a: App) needs { std.sys.Fs } {
+    a.anchor_focus()
+    if a.buf() is .Some(i) {
+        let rev = a.s.open[i].doc.rev
+        if a.inside.0 != rev || a.inside.1 != a.s.open[i].path || a.inside.2.len() != a.s.open[i].doc.lines.len() {
+            a.inside = (rev, a.s.open[i].path.clone(), penetra.lexer.blocks(a.s.open[i].doc.lines))
+        }
+    }
+    if a.derived { return }
+    a.derived = true
+    a.effect = a.effects()
+    a.expected.clear()
+    if a.s.finding(a.s.selected) is .Some(_) {
+        // 指摘と同じ名前空間のテストを優先し、なければすべてのテストから探す。
+        let files = [l.file.clone() for l in a.s.locations(a.s.selected)]
+        for own in [true, false] {
+            for p in a.s.files {
+                if !pen.verify.is_test(p) { continue }
+                let near = files.any { g => g.ends_with(".blood") && "${g[0..g.len() - 6]}_tests.blood" == p }
+                if near != own { continue }
+                let t = a.s.text_of(p) ?? ""
+                for e in pen.verify.expectations(p, t) { a.expected.push(e.clone()) }
+            }
+            if !a.expected.is_empty() { break }
+        }
+    }
+}
+
+/// 時間で進む処理。次に起きるべき時刻までの待ち時間を返す。
+pub fn App.tick(mut a: App, now: u64) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    a.now = now
+    let wait: u64 = 1000
+    if a.toast is .Some(t) { if now >= t.until { a.toast = .None; a.dirty = true } else { wait = std.num.min(wait, t.until - now) } }
+    if a.recheck_at is .Some(t) {
+        if now >= t { a.recheck_at = .None; if a.s.recheck() { a.say("検証後にコードが変わったため、確認済みの指摘を要再確認に戻しました", .Info) }; a.refresh_fresh(); a.dirty = true }
+        else { wait = std.num.min(wait, t - now) }
+    }
+    if a.sync_at is .Some(t) { if now >= t { a.sync_at = .None; a.sync_lsp() } else { wait = std.num.min(wait, t - now) } }
+    if a.comp_at is .Some(t) { if now >= t { a.comp_at = .None; if a.words.is_empty() && a.pre.text.is_empty() { a.complete() } } else { wait = std.num.min(wait, t - now) } }
+    if a.rest is .Some(r) { if now >= r.0 { a.rest = .None; let _ = a.ask_hover(r.1) } else { wait = std.num.min(wait, r.0 - now) } }
+    if a.persist_at is .Some(t) { if now >= t { a.persist() } else { wait = std.num.min(wait, t - now) } }
+    if now >= a.poll_at { a.poll_at = now + 1000; if a.s.poll_disk() { a.s.sync(); a.recheck_at = .Some(now); a.sync_at = .Some(now); a.dirty = true } }
+    if a.typing() {
+        if now >= a.blink_at { a.blink = !a.blink; a.blink_at = now + 530; a.dirty = true }
+        wait = std.num.min(wait, a.blink_at - now)
+    }
+    if a.job is .Some(_) || a.talk is .Some(_) || a.trial is .Some(_) { wait = std.num.min(wait, 100); a.dirty = true }
+    std.num.max(wait, 1)
+}
+pub fn App.typing(a: App) -> bool { match a.focus { .Editor => a.buf() is .Some(_), .Search => true, .Ask => true, .Modal => a.has_field(), _ => false } }
+pub fn App.has_field(a: App) -> bool { match a.modal { .Pick(_) => true, .Prompt => true, .Find => true, .Settings => !(a.set.engine is .Off), _ => false } }
+priv fn App.awake(mut a: App) { a.blink = true; a.blink_at = a.now + 530; a.dirty = true }
+
+pub fn App.persist(mut a: App) needs { std.sys.Fs } {
+    a.persist_at = .None
+    a.s.view = "${bit(a.side_open)},${bit(a.insp_open)},${bit(a.bottom_open)}"
+    a.s.persist() catch { pen.session.Failed { message } => a.say(message.clone(), .Bad) }
+}
+
+priv fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+// ---- 次の一歩 ----
+
+pub struct Step { pub text: str, pub act: Do, pub key: str, pub why: str }
+
+/// 選んでいる指摘について、いま行うべき操作をひとつだけ示す。
+pub fn App.step(a: App) -> Option<Step> {
+    let key = a.s.selected.clone()
+    if key.is_empty() || a.s.finding(key) is .None { return .None }
+    if a.job is .Some(_) { return .Some(Step { text: "停止", act: .Stop, key: "⌘.", why: "検証を実行しています" }) }
+    if a.talk is .Some(_) { return .Some(Step { text: "停止", act: .Stop, key: "⌘.", why: "提案を待っています" }) }
+    let pending = if a.s.current(key) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Pending) } else { 0 }
+    let accepted = if a.s.current(key) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Accepted) } else { 0 }
+    let before = if a.s.peek(key) is .Some(w) { a.s.works[w].before is .Some(_) } else { false }
+    let after: Option<pen.verify.Outcome> = if a.s.peek(key) is .Some(w) { if a.s.works[w].after is .Some(r) { .Some(r.outcome()) } else { .None } } else { .None }
+    if a.s.status(key) is .Confirmed { return .Some(Step { text: "記録を書き出す", act: .Export, key: "⌘E", why: "確認済みです" }) }
+    if !before { return .Some(Step { text: "修正前を確認", act: .VerifyBefore, key: "⌘↩", why: "いまのコードで何が起きるかを、先にテストで確かめます" }) }
+    if pending > 0 { return .Some(Step { text: "次の変更を見る", act: .NextHunk, key: "⌥⌘↓", why: "未判断の変更が ${pending} 件あります。⌘Y で採用、⌘N で却下します" }) }
+    let fresh = if a.fresh is .Some(f) { f.0 == key && f.1 } else { false }
+    if after is .Some(o) {
+        if fresh && o is .Passed { return .Some(Step { text: "確認済みにする", act: .Confirm, key: "⇧⌘↩", why: "合格しました。変更と結果を見比べてから確定します" }) }
+        if fresh { return .Some(Step { text: "選択範囲を編集", act: .Edit, key: "⌘K", why: "修正後の検証は${o.label()}でした。続けて直します" }) }
+        return .Some(Step { text: "もう一度検証する", act: .Verify, key: "⌘↩", why: "検証後にコードが変わっています" })
+    }
+    if accepted > 0 || a.s.open.any({ b => b.dirty() }) { return .Some(Step { text: "修正後を検証", act: .Verify, key: "⌘↩", why: "同じテストと型検査を、変更後のコードで実行します" }) }
+    .Some(Step { text: "選択範囲を編集", act: .Edit, key: "⌘K", why: "直したい行を選び、どう変えるかを書きます" })
+}
+
+// ---- 変更箇所 ----
+
+/// 提案の変更箇所を、ファイル順の通し番号で並べる。
+pub fn App.hunks(a: App) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let .Some(c) = a.s.current(a.s.selected) else { return move out }
+    let f: u64 = 0
+    for x in a.s.works[c.0].proposals[c.1].files { for h in 0..x.hunks.len() { out.push((f, h)) }; f += 1 }
+    move out
+}
+pub fn App.hunk_state(a: App, at: (u64, u64)) -> Option<pen.propose.HunkState> {
+    let .Some(c) = a.s.current(a.s.selected) else { return .None }
+    let p = a.s.works[c.0].proposals[c.1].files.get_view(at.0)
+    if p is .Some(f) { if at.1 < f.hunks.len() { return .Some(f.hunks[at.1].state) } }
+    .None
+}
+pub fn App.go_hunk(mut a: App, at: (u64, u64)) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(c) = a.s.current(a.s.selected) else { return }
+    if a.hunk_state(at) is .None { return }
+    let path = a.s.works[c.0].proposals[c.1].files[at.0].path.clone()
+    let id = a.s.works[c.0].proposals[c.1].files[at.0].hunks[at.1].id
+    let line = a.s.works[c.0].proposals[c.1].files[at.0].hunks[at.1].shown_line()
+    a.hunk = at
+    let i = a.s.open_file(path) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    a.s.active = .Some(i)
+    if a.s.open[i].doc.mark(id) is .Some(m) { line = m.start.line }
+    let p = a.s.open[i].doc.clamp(pen.text.pos(line, 0))
+    a.s.open[i].doc.sel = pen.text.Sel.at(p)
+    // 待っている間に開いた画面からは、焦点を奪わない。
+    if !(a.focus is .Modal) { a.focus = .Editor }
+    a.reveal(p, true)
+}
+priv fn App.step_hunk(mut a: App, back: bool, pending_only: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let all = a.hunks()
+    let n = all.len()
+    if n == 0 { return false }
+    let from = all.find_index({ x => x.0 == a.hunk.0 && x.1 == a.hunk.1 }) ?? 0
+    for k in 0..(n + 1) {
+        // 最初は、いまの変更箇所自体が未判断ならそこに留まる。
+        let i = if back { (from + n * 2 - k) % n } else { (from + k) % n }
+        if k == 0 && !pending_only { continue }
+        if k == 0 && a.shown_hunk() { continue }
+        if !pending_only || a.hunk_state(all[i]) == .Some(.Pending) { a.go_hunk(all[i]); return true }
+    }
+    false
+}
+/// いまの変更箇所にカーソルがあるか。
+priv fn App.shown_hunk(a: App) -> bool {
+    let .Some(i) = a.buf() else { return false }
+    let .Some(f) = a.file_change(a.s.open[i].path) else { return false }
+    if f.2 != a.hunk.0 || a.hunk.1 >= a.s.works[f.0].proposals[f.1].files[f.2].hunks.len() { return false }
+    let id = a.s.works[f.0].proposals[f.1].files[f.2].hunks[a.hunk.1].id
+    if a.s.open[i].doc.mark(id) is .Some(m) { a.s.open[i].doc.sel.caret == pen.text.pos(m.start.line, 0) } else { false }
+}
+
+priv fn App.decide(mut a: App, at: (u64, u64), what: pen.session.Act) needs { std.sys.Fs, std.sys.Clock } {
+    let key = a.s.selected.clone()
+    let ok = a.s.act(key, at.0, at.1, what) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    a.hunk = at
+    if !ok { a.say(if what is .Accept { "この部分は編集されているため、採用しませんでした。入力した内容は残っています" } else { "後から手で編集した部分と重なるため、戻しませんでした。提案タブで差を確認できます" }, .Bad) }
+    if !(what is .Reject) { a.edited() }
+    a.refresh_fresh()
+    if ok && !(what is .Revert) {
+        if !a.step_hunk(false, true) { a.reveal_caret() }
+    }
+    a.later()
+}
+priv fn App.reveal_caret(mut a: App) { if a.buf() is .Some(i) { a.reveal(a.s.open[i].doc.sel.caret, false) } }
+
+/// カーソル位置か、直前に見ていた未判断の変更。
+priv fn App.here(a: App) -> Option<(u64, u64)> {
+    if a.hunk_state(a.hunk) == .Some(.Pending) { return .Some(a.hunk) }
+    for x in a.hunks() { if a.hunk_state(x) == .Some(.Pending) { return .Some(x) } }
+    .None
+}
+
+// ---- 検証 ----
+
+priv fn App.verify(mut a: App, phase0: pen.session.Phase) needs { std.sys.Fs, std.sys.Clock } {
+    if a.job is .Some(_) { a.say("検証を実行中です。⌘. で停止できます", .Info); return }
+    if a.s.selected.is_empty() { a.say("検証する指摘を選んでください", .Info); return }
+    if !a.s.trusted { a.open_modal(.Trust); return }
+    if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。scripts/setup.sh で導入できます", .Bad); return }
+    let key = a.s.selected.clone()
+    let phase = phase0
+    if phase is .After { if a.s.peek(key) is .Some(w) { if a.s.works[w].before is .None { phase = .Before } } else { phase = .Before } }
+    let plan = a.s.prepare(key, phase) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    a.stop_trial()
+    a.job = .Some(a.start_check(move plan))
+    a.bottom_open = true
+    a.bottom = .Verify
+    a.scroll[3] = 0.0
+    a.dirty = true
+}
+
+priv fn App.start_check(mut a: App, move plan: pen.session.Plan) -> Job {
+    let id = a.next_job
+    a.next_job += 1
+    let args = pen.verify.check_args(plan.db)
+    let r = pen.verify.Result { toolchain: "Blood v0.0.27", commands: ["blood --json check"] }
+    a.out.push(.Run { id, program: a.blood.clone(), args: move args, dir: plan.dir.clone(), input: "", limit_ms: 120000, open: false })
+    Job { id, plan: move plan, result: move r, since: a.now }
+}
+
+/// 型検査が通ればテストへ進む。終わっていれば true。
+priv fn App.advance(mut a: App, mut j: Job, end: pen.verify.End) -> bool {
+    let out = std.text.from_utf8_lossy(j.out.view_of())
+    let err = std.text.from_utf8_lossy(j.err.view_of())
+    j.out.clear()
+    j.err.clear()
+    if j.testing { pen.verify.read_test(mut j.result, end, out, err); return true }
+    pen.verify.read_check(mut j.result, end, out, err)
+    if !(j.result.check is .Passed) { return true }
+    j.testing = true
+    j.id = a.next_job
+    a.next_job += 1
+    j.result.commands.push("blood --json test --engine vm")
+    a.out.push(.Run { id: j.id, program: a.blood.clone(), args: pen.verify.test_args(j.plan.db), dir: j.plan.dir.clone(), input: "", limit_ms: 180000, open: false })
+    false
+}
+
+priv fn App.finish_job(mut a: App, move j: Job) needs { std.sys.Fs, std.sys.Clock } {
+    j.result.ms = a.now - std.num.min(j.since, a.now)
+    let o = j.result.outcome()
+    let label = if j.plan.phase is .Before { "修正前" } else { "修正後" }
+    let failed = j.result.count(.Failed)
+    a.s.record(j.plan, j.result.clone())
+    let text = if j.plan.phase is .Before && o is .Failed && failed > 0 { "修正前: ${failed} 件のテストが期待どおりに動いていません" }
+        else { "${label}の検証: ${o.label()}" }
+    // 結果は下の欄に出るので、ここでは読み上げだけにする。
+    a.out.push(.Announce { text: move text })
+    a.refresh_fresh()
+    a.later()
+}
+
+/// 提案をすべて採用した場合を写しの中だけで試す。検証結果としては記録しない。
+priv fn App.try_out(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    if !a.s.trusted || a.blood.is_empty() || a.trial is .Some(_) { return }
+    let .Some(c) = a.s.current(a.s.selected) else { return }
+    let over: Vec<pen.session.NewFile> = []
+    for f in a.s.works[c.0].proposals[c.1].files {
+        if a.s.find(f.path) is .Some(i) { over.push(pen.session.NewFile { path: f.path.clone(), text: pen.propose.preview(a.s.open[i].doc, f) }) }
+    }
+    a.trial_for = a.s.works[c.0].proposals[c.1].id
+    let key = a.s.selected.clone()
+    let plan = a.s.prepare(key, .Trial, over) catch { pen.session.Failed { .. } => { return } }
+    a.trial_result = .None
+    a.trial = .Some(a.start_check(move plan))
+}
+priv fn App.stop_trial(mut a: App) needs { std.sys.Fs } {
+    if a.trial.take() is .Some(t) { a.out.push(.Stop { id: t.id }); pen.session.drop_dir(t.plan.dir) }
+}
+
+/// 台本から読む、いまの指摘の要約。評価に使う。
+@derive(std.Json) pub struct Summary { pub proposed: bool, pub round: u64, pub trial: str, pub after: str, pub note: str, pub problems: Vec<str>, pub code: str }
+priv fn state_name(r: Option<pen.verify.Result>) -> str { if r is .Some(x) { if x.passed() { "Passed" } else { x.outcome().label() } } else { "NotRun" } }
+pub fn App.sum_up(a: App) -> Summary {
+    let out = Summary { proposed: a.s.current(a.s.selected) is .Some(_), round: 0, trial: state_name(a.trial_result), after: "NotRun", note: "", problems: [], code: "" }
+    if a.last is .Some(l) { out.round = l.round }
+    if a.trial_result is .Some(r) { out.problems = pen.ai.explain(r) }
+    if a.s.peek(a.s.selected) is .Some(w) { out.after = state_name(a.s.works[w].after) }
+    if a.toast is .Some(t) { out.note = t.text.clone() }
+    if a.s.current(a.s.selected) is .Some(c) { for f in a.s.works[c.0].proposals[c.1].files { if a.s.find(f.path) is .Some(i) { out.code.push(pen.propose.preview(a.s.open[i].doc, f)) } } }
+    move out
+}
+
+// ---- 子プロセスからの知らせ ----
+
+pub fn App.output(mut a: App, id: u64, bytes: [u8], err: bool) needs { std.sys.Fs, std.sys.Clock } {
+    if a.lsp.id == id && id != 0 { if !err { a.read_lsp(bytes) }; return }
+    if a.job is .Some(j) { if j.id == id { let x = a.job.take(); if move x is .Some(k) { keep(mut k.out, mut k.err, bytes, err); a.job = .Some(move k) }; return } }
+    if a.trial is .Some(j) { if j.id == id { let x = a.trial.take(); if move x is .Some(k) { keep(mut k.out, mut k.err, bytes, err); a.trial = .Some(move k) }; return } }
+    if a.comp is .Some(j) { if j.id == id { let x = a.comp.take(); if move x is .Some(k) { keep(mut k.out, mut k.err, bytes, err); a.comp = .Some(move k) }; return } }
+    if a.talk is .Some(j) { if j.id == id { let x = a.talk.take(); if move x is .Some(k) { keep(mut k.out, mut k.err, bytes, err); a.talk = .Some(move k) }; a.dirty = true } }
+}
+priv fn keep(mut out: Vec<u8>, mut bad: Vec<u8>, bytes: [u8], err: bool) {
+    if err { if bad.len() < 1024 * 1024 { bad.push_bytes(bytes) } } else if out.len() < 32 * 1024 * 1024 { out.push_bytes(bytes) }
+}
+
+pub fn App.exited(mut a: App, id: u64, end: pen.verify.End) needs { std.sys.Fs, std.sys.Clock } {
+    a.dirty = true
+    if a.lsp.id == id && id != 0 { a.lsp_gone(); return }
+    let mine = if a.job is .Some(j) { j.id == id } else { false }
+    if mine {
+        if a.job.take() is .Some(j0) { let j = move j0; if a.advance(mut j, end) { a.finish_job(move j) } else { a.job = .Some(move j) } }
+        return
+    }
+    let trial = if a.trial is .Some(j) { j.id == id } else { false }
+    if trial {
+        if a.trial.take() is .Some(j0) {
+            let j = move j0
+            if a.advance(mut j, end) { pen.session.drop_dir(j.plan.dir); a.trial_done(j.result) } else { a.trial = .Some(move j) }
+        }
+        return
+    }
+    let comp = if a.comp is .Some(t) { t.id == id } else { false }
+    if comp { if a.comp.take() is .Some(t) { a.completed(move t, end) }; return }
+    let talk = if a.talk is .Some(t) { t.id == id } else { false }
+    if talk { if a.talk.take() is .Some(t) { a.answered(move t, end) } }
+}
+
+priv fn App.stop(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    if a.job is .Some(j) { a.out.push(.Stop { id: j.id }); return }
+    if a.talk.take() is .Some(t) { a.out.push(.Stop { id: t.id }); a.say("依頼を取り消しました。コードは変えていません", .Info); return }
+    a.stop_trial()
+}
+
+// ---- AI ----
+
+pub fn App.engine_name(a: App) -> str {
+    match a.set.engine {
+        .Off => if a.demo_ready() { "収録済みの提案（AI は使いません）" } else { "モデル未設定" }
+        .Local => "このパソコンのモデル: ${if a.set.model.is_empty() { "（名前なし）" } else { a.set.model.clone() }}"
+        .Command => "外部コマンド: ${a.set.command.split(" ")[0]}"
+    }
+}
+priv fn App.demo_ready(a: App) -> bool { pen.demo.is_demo(a.s) }
+
+/// AI に渡す内容。画面の「渡す範囲」と必ず同じものを使う。
+pub fn App.ask_for(a: App, instruction: str, scope: pen.ai.Scope) -> Option<pen.ai.Ask> needs { std.sys.Fs } {
+    let .Some(i) = a.buf() else { return .None }
+    let (x, y) = a.s.open[i].doc.selected_lines()
+    let path = a.s.open[i].path.clone()
+    let k = pen.ai.Ask { english: a.english(), instruction: instruction.clone(), scope, path: path.clone(), from: x, to: y + 1 }
+    k.parts.push(pen.ai.Part { path: path.clone(), text: pen.text.join_lines(a.s.open[i].doc.lines.view_of(), "\n") })
+    let stem: str = if path.ends_with(".blood") { path[0..path.len() - 6].clone() } else { path.clone() }
+    for p in a.s.files {
+        if k.refs.len() >= 4 { break }
+        if p == path || !pen.verify.is_test(p) { continue }
+        if p == "${stem}_tests.blood" { if a.s.text_of(p) is .Some(t) { k.refs.push(pen.ai.Part { path: p.clone(), text: t.clone() }) } }
+    }
+    if scope is .Related {
+        for p in a.s.files {
+            if k.parts.len() >= 5 { break }
+            if p == path || !p.ends_with(".blood") || pen.verify.is_test(p) || p.ends_with("package.blood") { continue }
+            if a.s.text_of(p) is .Some(t) { if t.len() < 60000 { k.parts.push(pen.ai.Part { path: p.clone(), text: t.replace("\r\n", "\n") }) } }
+        }
+    }
+    if a.s.finding(a.s.selected) is .Some(f) {
+        let t = "title: ${a.s.findings[f].title}\n"
+        for s in a.s.findings[f].sections { if s.body.len() < 4000 { t.push("${s.name}: ${s.body}\n") } }
+        k.finding = pen.redact.clean(t)
+    }
+    if a.s.peek(a.s.selected) is .Some(w) {
+        let r = if a.s.works[w].after is .Some(_) { a.s.works[w].after.clone() } else { a.s.works[w].before.clone() }
+        if r is .Some(v) { k.problems = pen.ai.explain(v) }
+    }
+    .Some(move k)
+}
+
+priv fn App.launch(mut a: App, p: pen.ai.Prompt, tokens: u64) -> u64 {
+    let id = a.next_job
+    match a.set.engine {
+        .Off => { a.say("モデルが設定されていません。設定（⌘,）で選べます", .Info); return 0 }
+        .Local => {
+            let call = pen.local.Call { port: a.set.port.to_u16(), model: a.set.model.clone(), system: p.system.clone(), user: p.user.clone(), max_tokens: tokens }
+            a.out.push(.Run { id, program: a.self_path.clone(), args: ["--model-worker"], dir: a.home.clone(), input: std.json.encode(call), limit_ms: 300000, open: false })
+        }
+        .Command => {
+            if !a.set.consent { a.say("外部コマンドへコードを渡すには、設定で同意が必要です", .Bad); return 0 }
+            let parts = pen.ai.words(a.set.command)
+            if parts.is_empty() { a.say("外部コマンドが設定されていません", .Bad); return 0 }
+            let args: Vec<str> = []
+            for x in 1..parts.len() { args.push(parts[x].clone()) }
+            a.out.push(.Run { id, program: parts[0].clone(), args: move args, dir: a.home.clone(), input: "${p.system}\n\n${p.user}", limit_ms: 300000, open: false })
+        }
+    }
+    a.next_job += 1
+    a.dirty = true
+    id
+}
+priv fn App.send(mut a: App, p: pen.ai.Prompt, purpose: Purpose, move k: pen.ai.Ask, round: u64) -> bool {
+    let id = a.launch(p, 4096)
+    if id == 0 { return false }
+    a.stop_completion()
+    a.talk = .Some(Talk { id, purpose, key: a.s.selected.clone(), ask: move k, since: a.now, round })
+    true
+}
+
+priv fn App.stop_completion(mut a: App) { if a.comp.take() is .Some(t) { a.out.push(.Stop { id: t.id }) }; a.comp_at = .None; a.ghost = .None }
+
+/// カーソルの前後だけを渡して、続きを 1 つ受け取る。
+priv fn App.complete(mut a: App) {
+    a.stop_completion()
+    if a.talk is .Some(_) { return }
+    let .Some(i) = a.buf() else { return }
+    if !a.s.open[i].doc.sel.is_empty() { return }
+    let c = a.s.open[i].doc.sel.caret
+    if c.col < a.s.open[i].doc.line_len(c.line) { a.say("続きは、行の末尾で書けます", .Info); return }
+    let from = pen.text.pos(c.line - std.num.min(c.line, 120), 0)
+    let to = a.s.open[i].doc.clamp(pen.text.pos(c.line + 60, 0))
+    let before = a.s.open[i].doc.slice(pen.text.Range { start: from, end: c })
+    let after = a.s.open[i].doc.slice(pen.text.Range { start: c, end: to })
+    let p = pen.ai.complete_prompt(a.s.open[i].path, before, after)
+    let id = a.launch(p, 300)
+    if id == 0 { return }
+    let k = pen.ai.Ask { instruction: "", scope: .File, path: a.s.open[i].path.clone(), from: c.line, to: c.col }
+    a.comp = .Some(Talk { id, purpose: .Complete, key: "", ask: move k, since: a.now, round: a.s.open[i].doc.rev })
+}
+priv fn App.completed(mut a: App, move t: Talk, end: pen.verify.End) {
+    let ok = if end is .Exit { code } { code == 0u8 } else { false }
+    let .Some(i) = a.buf() else { return }
+    let at = pen.text.pos(t.ask.from, t.ask.to)
+    // 待っている間に編集やカーソル移動があれば、位置が違うので捨てる。
+    if !ok || a.s.open[i].path != t.ask.path || a.s.open[i].doc.rev != t.round || a.s.open[i].doc.sel.caret != at { return }
+    if pen.ai.read_completion(std.text.from_utf8_lossy(t.out.view_of())) is .Some(s) {
+        let ls = s.split("\n")
+        ls.truncate(8)
+        a.ghost = .Some(Ghost { path: t.ask.path.clone(), rev: t.round, at, lines: move ls })
+    }
+}
+/// いま表示してよい補完。
+pub fn App.ghost_lines(a: App) -> Vec<str> {
+    if a.ghost is .Some(g) { if a.buf() is .Some(i) { if a.focus is .Editor && a.s.open[i].path == g.path && a.s.open[i].doc.rev == g.rev && a.s.open[i].doc.sel == pen.text.Sel.at(g.at) { return g.lines.clone() } } }
+    []
+}
+
+/// ⌘K の確定。
+priv fn App.request_edit(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let text = a.field.text().trim()
+    if text.is_empty() { return }
+    if a.talk is .Some(_) { a.say("前の依頼を処理しています。⌘. で停止できます", .Info); return }
+    if a.set.engine is .Off && a.demo_ready() {
+        a.close_modal()
+        let key = a.s.selected.clone()
+        pen.demo.propose(mut a.s, key) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+        a.proposed()
+        return
+    }
+    let .Some(k) = a.ask_for(text, a.scope) else { a.say("編集するファイルを開いてください", .Info); return }
+    let p = pen.ai.prompt(k)
+    if a.send(p, .Edit, k.clone(), 0) { a.close_modal() }
+}
+
+priv fn App.proposed(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    a.trial_result = .None
+    a.derived = false
+    a.insp = .Proposal
+    if !a.narrow() { a.insp_open = true }
+    a.scroll[2] = 0.0
+    let all = a.hunks()
+    if all.len() > 0 { a.go_hunk(all[0]) }
+    // 待っている間に開いた画面からは、焦点を奪わない。
+    if !(a.focus is .Modal) { a.focus = .Editor }
+    a.try_out()
+    a.later()
+}
+
+priv fn App.request_answer(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let text = a.ask.text().trim()
+    if text.is_empty() { return }
+    if a.talk is .Some(_) { a.say("前の依頼を処理しています。⌘. で停止できます", .Info); return }
+    let .Some(k) = a.ask_for(text, .File) else { a.say("質問の対象にするファイルを開いてください", .Info); return }
+    let p = pen.ai.explain_prompt(k)
+    if a.send(p, .Ask, k.clone(), 0) { a.ask = pen.text.Doc.new("") }
+}
+
+priv fn App.answered(mut a: App, move t: Talk, end: pen.verify.End) needs { std.sys.Fs, std.sys.Clock } {
+    let raw = std.text.from_utf8_lossy(t.out.view_of())
+    let ok = if end is .Exit { code } { code == 0u8 } else { false }
+    let why = if end is .TimedOut { "応答が 5 分以内に終わらなかったため、停止しました" } else { let e = std.text.from_utf8_lossy(t.err.view_of()).trim(); if e.is_empty() { "モデルが途中で終了しました" } else { pen.redact.clean(e.split("\n")[0]) } }
+    if t.purpose is .Ask {
+        a.turns.push(Turn {
+            question: t.ask.instruction.clone(), source: a.engine_name()
+            answer: if ok { pen.ai.read_answer(t.ask, raw) } else { pen.ai.Answer { claims: [], assumptions: [], cites: [] } }
+            failed: if ok { "" } else { move why }
+        })
+        a.scroll[2] = 1000000.0
+        return
+    }
+    if !ok { a.say("${why}。コードは変えていません", .Bad); return }
+    let now: Vec<pen.ai.Part> = []
+    for p in t.ask.parts { if a.s.text_of(p.path) is .Some(x) { now.push(pen.ai.Part { path: p.path.clone(), text: x.replace("\r\n", "\n") }) } }
+    if pen.ai.moved(t.ask, now) is .Some(path) { a.say("依頼した後に ${path} が編集されたため、提案を使いませんでした。もう一度依頼してください", .Bad); return }
+    let r = pen.ai.resolve(t.ask, raw) catch { pen.ai.Rejected { message } => { a.say(message.clone(), .Bad); return } }
+    let files = [pen.session.NewFile { path: f.path.clone(), text: f.text.clone() } for f in r.files]
+    let name = if a.set.engine is .Local { a.set.model.clone() } else { a.set.command.split(" ")[0].clone() }
+    let key = t.key.clone()
+    let n = a.s.propose(key, .Model { name: move name }, t.ask.instruction, r.reason, r.assumptions, files) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    if a.s.peek(t.key) is .Some(w) { a.last = .Some(Last { ask: t.ask.clone(), raw: move raw, round: t.round, proposal: a.s.works[w].proposals[n].id }) }
+    if t.key == a.s.selected { a.proposed() } else { a.say("別の指摘への提案が届きました", .Info); a.later() }
+}
+
+priv fn App.trial_done(mut a: App, r: pen.verify.Result) {
+    a.dirty = true
+    let .Some(c) = a.s.current(a.s.selected) else { return }
+    if a.s.works[c.0].proposals[c.1].id != a.trial_for { return }
+    a.trial_result = .Some(r.clone())
+    // 誰も判断していない提案に限り、1 回だけエラーを添えて直させる。
+    if !(r.outcome() is .Failed) || a.talk is .Some(_) { return }
+    if a.s.works[c.0].proposals[c.1].files.any({ f => f.hunks.any { h => !(h.state is .Pending) } }) { return }
+    let again: Option<(pen.ai.Ask, pen.ai.Prompt)> = if a.last is .Some(l) {
+        if l.proposal == a.trial_for && l.round == 0 { .Some((l.ask.clone(), pen.ai.repair_prompt(pen.ai.prompt(l.ask), l.raw, pen.ai.explain(r)))) } else { .None }
+    } else { .None }
+    if again is .Some(x) { let _ = a.send(x.1, .Edit, x.0.clone(), 1) }
+}
+
+/// 提案をすべて採用したときの `needs` / `fails` の増減。読めなければ `None`。
+pub fn App.effects(a: App) -> Option<Vec<pen.effects.Change>> {
+    let .Some(c) = a.s.current(a.s.selected) else { return .None }
+    let out: Vec<pen.effects.Change> = []
+    for f in a.s.works[c.0].proposals[c.1].files {
+        if !f.path.ends_with(".blood") { continue }
+        let .Some(i) = a.s.find(f.path) else { return .None }
+        // 採用済みの変更も含めて、提案前の姿と比べる。
+        let old = a.s.open[i].doc.scratch()
+        let g = f.clone()
+        for h in 0..g.hunks.len() { if g.hunks[h].state is .Accepted { let _ = pen.propose.revert(mut old, mut g, h, 0) } }
+        let r: Option<Vec<pen.effects.Change>> = try pen.effects.compare(old.text(), pen.propose.preview(a.s.open[i].doc, f))
+        if r is .Some(v) { for x in v { out.push(x.clone()) } } else { return .None }
+    }
+    .Some(move out)
+}
+
+// ---- 解析サーバー ----
+
+pub fn App.start_lsp(mut a: App) {
+    if !a.s.trusted || a.blood.is_empty() || a.lsp.id != 0 || a.lsp.tries >= 3 { return }
+    if !a.s.files.contains("package.blood") && !a.s.files.contains("workspace.blood") { return }
+    let id = a.next_job
+    a.next_job += 1
+    a.lsp = Lsp { id, tries: a.lsp.tries + 1, hot: a.now + 15000 }
+    a.out.push(.Run { id, program: a.blood.clone(), args: ["--db".clone(), std.path.join(a.s.area, "lsp-db"), "lsp".clone()], dir: a.s.root.clone(), input: pen.lsp.initialize(a.s.root), limit_ms: 0, open: true })
+}
+/// 子プロセスの出力をこまめに読むべきか。
+pub fn App.busy(a: App) -> bool { a.job is .Some(_) || a.trial is .Some(_) || a.talk is .Some(_) || a.comp is .Some(_) || a.lsp.want_def != 0 || a.now < a.lsp.hot }
+priv fn App.lsp_gone(mut a: App) { a.lsp = Lsp { tries: a.lsp.tries, note: "解析サーバーが終了しました" }; a.start_lsp(); a.sync_at = .Some(a.now + 200) }
+priv fn App.tell(mut a: App, text: str) { if a.lsp.id != 0 { a.out.push(.Write { id: a.lsp.id, text: text.clone() }) } }
+
+pub fn App.sync_lsp(mut a: App) {
+    if !a.lsp.ready { return }
+    a.lsp.hot = a.now + 5000
+    for i in 0..a.s.open.len() {
+        let path = a.s.open[i].path.clone()
+        if !path.ends_with(".blood") { continue }
+        let rev = a.s.open[i].doc.rev
+        let u = pen.lsp.uri(a.s.root, path)
+        let k = a.lsp.sent.find_index { s => s.path == path }
+        if k is .Some(x) {
+            if a.lsp.sent[x].rev == rev { continue }
+            a.lsp.sent[x].rev = rev
+            a.lsp.sent[x].version += 1
+            a.tell(pen.lsp.did_change(u, a.lsp.sent[x].version, a.s.open[i].doc.text()))
+        } else {
+            a.lsp.sent.push(Sent { path: path.clone(), version: 1, rev })
+            a.tell(pen.lsp.did_open(u, 1, a.s.open[i].doc.text()))
+        }
+        let id = a.lsp.next
+        a.lsp.next += 1
+        a.lsp.want_syms.push((id, path.clone()))
+        a.tell(pen.lsp.symbols(id, u))
+    }
+}
+
+priv fn App.read_lsp(mut a: App, bytes: [u8]) needs { std.sys.Fs, std.sys.Clock } {
+    for m in a.lsp.reader.feed(bytes) {
+        let .Some(x) = pen.lsp.read(a.s.root, m) else { continue }
+        match x {
+            .Ready { utf8 } => {
+                if !utf8 { a.lsp.note = "解析サーバーが utf-8 の位置に対応していないため、診断を表示しません"; continue }
+                a.lsp.ready = true
+                a.lsp.tries = 0
+                a.tell(pen.lsp.initialized())
+                a.sync_lsp()
+            }
+            .Diagnostics { path, version, items } => {
+                // 編集中に届いた古い診断は、位置がずれているので使わない。
+                let k = a.lsp.sent.find_index { s => s.path == path }
+                let ok = if k is .Some(n) { pen.lsp.current(version, a.lsp.sent[n].version) && (if a.s.find(path) is .Some(b) { a.s.open[b].doc.rev == a.lsp.sent[n].rev } else { false }) } else { false }
+                if !ok { continue }
+                a.lsp.diags.retain { d => d.path != path }
+                a.lsp.diags.push(Diags { path: path.clone(), items: items.clone() })
+                a.dirty = true
+            }
+            .Hover { id, text } => {
+                if id != a.lsp.want_hover { continue }
+                a.lsp.want_hover = 0
+                if a.hover is .Some(h) { a.hover = .Some((h.0.clone(), h.1, if h.2.is_empty() { text.clone() } else { "${h.2}\n---\n${text}" })) }
+                a.dirty = true
+            }
+            .Places { id, path, at } => { if id == a.lsp.want_def { a.lsp.want_def = 0; let _ = a.goto(path, at.line, at.col) } }
+            .Symbols { id, items } => {
+                let .Some(n) = a.lsp.want_syms.find_index({ w => w.0 == id }) else { continue }
+                let path = a.lsp.want_syms[n].1.clone()
+                let _ = a.lsp.want_syms.try_remove(n)
+                a.lsp.syms.retain { s => s.path != path }
+                a.lsp.syms.push(Syms { path: move path, items: items.clone() })
+            }
+            .Nothing { id } => {
+                if id == a.lsp.want_def && id != 0 { a.lsp.want_def = 0; a.find_definition() }
+                if id == a.lsp.want_hover && id != 0 {
+                    a.lsp.want_hover = 0
+                    let blank = if a.hover is .Some(h) { h.2.is_empty() } else { false }
+                    if blank { a.hover = .None; if a.asked { a.say("ここには、表示できる型や説明がありません", .Info) } }
+                }
+                a.lsp.want_syms.retain { w => w.0 != id }
+            }
+        }
+    }
+}
+
+/// その位置の診断、型、`needs` と `fails`、説明文を出す。答えられなければ false。
+priv fn App.ask_hover(mut a: App, p: pen.text.Pos) -> bool needs { std.sys.Fs } {
+    let .Some(i) = a.buf() else { return false }
+    let path = a.s.open[i].path.clone()
+    if !(a.modal is .None) || !a.words.is_empty() || !path.ends_with(".blood") { return false }
+    let r = penetra.input.word_at(a.s.open[i].doc, p)
+    let said = ""
+    for d in a.diags(path) { if !p.before(d.range.start) && p.before(d.range.end) { if !said.is_empty() { said.push("\n") }; said.push(d.message) } }
+    let word = r.start != r.end
+    if said.is_empty() && !(word && a.lsp.ready) { return false }
+    a.hover = .Some((path.clone(), r.start, move said))
+    a.dirty = true
+    if word && a.lsp.ready {
+        a.sync_lsp()
+        a.lsp.want_hover = a.lsp.next
+        a.lsp.next += 1
+        a.tell(pen.lsp.at(a.lsp.want_hover, "hover", pen.lsp.uri(a.s.root, path), r.start))
+    }
+    true
+}
+
+/// 表示中のファイルの、コンパイラによる診断。
+pub fn App.diags(a: App, path: str) -> Vec<pen.lsp.Diagnostic> { for d in a.lsp.diags { if d.path == path { return d.items.clone() } }; [] }
+
+/// 解析サーバーが答えられないときは、宣言を文字から探す。
+priv fn App.find_definition(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.buf() else { return }
+    let r = penetra.input.word_at(a.s.open[i].doc, a.s.open[i].doc.sel.caret)
+    let w = a.s.open[i].doc.slice(r)
+    if w.is_empty() { return }
+    let order: Vec<str> = [a.s.open[i].path.clone()]
+    for f in a.s.files { if f.ends_with(".blood") && !order.contains(f) { order.push(f.clone()) } }
+    for path in order {
+        let t = a.s.text_of(path) ?? ""
+        let n: u64 = 0
+        for l in t.split("\n") {
+            for kind in ["fn ", "struct ", "enum ", "const ", "service ", "layer ", "trait ", "type "] {
+                if pen.find(l, "${kind}${w}") is .Some(c) {
+                    let end = c + kind.len() + w.len()
+                    if end >= l.len() || !penetra.lexer.is_word(l.byte(end)) { let _ = a.goto(path, n, c + kind.len()); return }
+                }
+            }
+            n += 1
+        }
+    }
+    a.say("「${w}」の定義は、この作業領域に見つかりません", .Info)
+}
+
+// ---- 補完 ----
+
+pub fn App.close_words(mut a: App) { if !a.words.is_empty() { a.words.clear(); a.dirty = true }; a.word_pick = 0 }
+priv fn App.suggest(mut a: App) {
+    a.word_pick = 0
+    a.words.clear()
+    let .Some(i) = a.buf() else { return }
+    let c = a.s.open[i].doc.sel.caret
+    let s = a.s.open[i].doc.line(c.line)
+    let from = c.col
+    while from > 0 && penetra.lexer.is_word(s.byte(from - 1)) { from -= 1 }
+    let pre: str = s[from..c.col].clone()
+    if pre.len() < 2 || std.text.is_ascii_digit(pre.byte(0)) || (c.col < s.len() && penetra.lexer.is_word(s.byte(c.col))) { return }
+    let k = pen.find(s, "//")
+    if k is .Some(x) { if x < c.col { return } }
+    for y in a.lsp.syms { for x in y.items { let n = x.name.split(".").len(); a.offer(pre, x.name.split(".")[n - 1]) } }
+    for w in penetra.lexer.KEYWORDS { a.offer(pre, w) }
+    let lo = c.line - std.num.min(c.line, 400)
+    let hi = std.num.min(c.line + 400, a.s.open[i].doc.lines.len())
+    for n in lo..hi {
+        if a.words.len() >= 8 { break }
+        let l = a.s.open[i].doc.lines[n].clone()
+        let p: u64 = 0
+        while p < l.len() {
+            if !penetra.lexer.is_word(l.byte(p)) { p += 1; continue }
+            let q = p
+            while q < l.len() && penetra.lexer.is_word(l.byte(q)) { q += 1 }
+            if !(n == c.line && p == from) { let w: str = l[p..q].clone(); a.offer(pre, w) }
+            p = q
+        }
+    }
+}
+priv fn App.offer(mut a: App, pre: str, w: str) { if a.words.len() < 8 && w.len() > pre.len() && w.starts_with(pre) && !a.words.contains(w) { a.words.push(w.clone()) } }
+priv fn App.take_word(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.buf() else { return }
+    if a.word_pick >= a.words.len() { return }
+    let w = a.words[a.word_pick].clone()
+    let c = a.s.open[i].doc.sel.caret
+    let r = penetra.input.word_at(a.s.open[i].doc, c)
+    let _ = a.s.open[i].doc.replace(pen.text.Range { start: r.start, end: c }, w, .Other, a.now)
+    a.close_words()
+    a.edited()
+}
+
+// ---- 重ねて出す画面 ----
+
+pub fn App.open_modal(mut a: App, m: Modal) {
+    if !(a.focus is .Modal) { a.back = a.focus }
+    a.modal = m
+    a.focus = .Modal
+    a.toast = .None
+    a.field = pen.text.Doc.new("")
+    a.pick = 0
+    a.at = ""
+    a.scroll[0] = 0.0
+    a.close_words()
+    a.awake()
+}
+/// 焦点が、見えていない場所に残らないようにする。別の場所へ移ったら、重ねた画面は閉じる。
+priv fn App.anchor_focus(mut a: App) {
+    if !(a.focus is .Modal) && !(a.modal is .None) { a.modal = .None; a.pre = Pre {}; a.dirty = true }
+    let lost = match a.focus {
+        .Modal => a.modal is .None, .Side => !a.side_open, .Search => !a.side_open || !(a.side is .Search)
+        .Inspector => !a.insp_open, .Ask => !a.insp_open || !(a.insp is .Ask), .Bottom => !a.bottom_open, .Editor => false
+    }
+    if lost { a.focus = .Editor; a.at = ""; a.dirty = true }
+}
+pub fn App.close_modal(mut a: App) { a.modal = .None; a.focus = if a.back is .Modal { .Editor } else { a.back }; a.pre = Pre {}; a.at = ""; a.awake() }
+
+struct Cmd { name: str, key: str, act: Do }
+fn c(name: str, key: str, act: Do) -> Cmd { Cmd { name: name.clone(), key: key.clone(), act: act.clone() } }
+priv fn commands() -> Vec<Cmd> {
+    [
+        c("修正前を確認", "", .VerifyBefore), c("修正後を検証", "⌘↩", .Verify), c("実行を停止", "⌘.", .Stop)
+        c("確認済みにする", "⇧⌘↩", .Confirm), c("記録を書き出す（Markdown と JSON）", "⌘E", .Export)
+        c("選択範囲を編集", "⌘K", .Edit), c("選択範囲について質問", "⌘L", .Ask), c("続きを AI に書かせる", "⌥⌘K", .Continue)
+        c("次の未判断の変更へ", "⌥⌘↓", .NextHunk), c("前の変更へ", "⌥⌘↑", .PrevHunk), c("この変更を採用", "⌘Y", .AcceptHere), c("この変更を却下", "⌘N", .RejectHere)
+        c("残りの変更をすべて採用", "⇧⌘Y", .AcceptAll), c("採用した変更だけを元に戻す", "⌥⌘Z", .RevertAll)
+        c("指摘の一覧", "⌘1", .ShowSide { tab: .Findings }), c("ファイルの一覧", "⌘2", .ShowSide { tab: .Files }), c("作業領域を検索", "⇧⌘F", .SearchAll)
+        c("元の指摘を表示", "⌘3", .ShowInsp { tab: .Finding }), c("提案を表示", "⌘4", .ShowInsp { tab: .Proposal })
+        c("検証結果を表示", "⌘5", .ShowBottom { tab: .Verify }), c("コンパイラの診断を表示", "⌘6", .ShowBottom { tab: .Problems }), c("作業の記録を表示", "", .ShowBottom { tab: .History })
+        c("ファイルを開く", "⌘P", .PickFile), c("シンボルへ移動", "⇧⌘O", .PickSymbol), c("定義へ移動", "⌘B", .Definition), c("型と説明を表示", "⇧⌘B", .Explain), c("このファイル内を検索", "⌘F", .Find), c("保存", "⌘S", .Save)
+        c("指摘の位置をいまの選択行に紐付ける", "", .Link), c("位置の紐付けを解除", "", .Unlink), c("似ている指摘を確認", "", .Similar), c("指摘の統合を解除", "", .Split)
+        c("Strix の実行結果を取り込む", "⌘I", .Import), c("フォルダを開く", "⌘O", .OpenFolder), c("同梱デモを開く", "", .Demo), c("デモを最初の状態に作り直す", "", .ResetDemo)
+        c("左の欄を開閉", "⌥⌘1", .ToggleSide), c("右の欄を開閉", "⌥⌘2", .ToggleInsp), c("下の欄を開閉", "⌘J", .ToggleBottom), c("明るさを切り替える", "", .Theme), c("英語で表示する（English）", "", .Language)
+        c("設定", "⌘,", .Settings), c("復元用の内容を削除", "", .Purge), c("キー操作の一覧", "⌘/ は注釈。一覧は ⇧⌘/", .Keys)
+    ]
+}
+pub fn key_list() -> Vec<(str, str)> { [(c.name.clone(), c.key.clone()) for c in commands() if !c.key.is_empty() && c.act != .Keys] }
+
+/// 入力に合わせて候補を並べ直す。
+pub fn App.refill(mut a: App) needs { std.sys.Fs } {
+    let .Pick { list } = a.modal else { return }
+    let q = a.field.text()
+    let all: Vec<Choice> = []
+    match list {
+        .Files => {
+            if q.starts_with(":") {
+                let n = std.text.parse_u64(q[1..q.len()]) catch { _ => 0 }
+                a.choices = if n > 0 && a.buf() is .Some(_) { [Choice { title: a.word("${n} 行目へ移動"), detail: "", act: .Jump { path: a.s.open[a.buf() ?? 0].path.clone(), line: n - 1, col: 0 } }] } else { [] }
+                a.pick = 0
+                a.dirty = true
+                return
+            }
+            for b in a.s.open { all.push(Choice { title: b.path.clone(), detail: "開いています", act: .Open { path: b.path.clone() } }) }
+            for f in a.s.files { if a.s.find(f) is .None { all.push(Choice { title: f.clone(), detail: "", act: .Open { path: f.clone() } }) } }
+        }
+        .Commands => { for c in commands() { all.push(Choice { title: a.word(c.name), detail: c.key.clone(), act: c.act.clone() }) } }
+        .Symbols => {
+            for y in a.lsp.syms { for x in y.items { all.push(Choice { title: x.name.clone(), detail: "${y.path}:${x.line + 1}", act: .Jump { path: y.path.clone(), line: x.line, col: 0 } }) } }
+        }
+    }
+    a.choices = rank(move all, q)
+    a.pick = 0
+    a.dirty = true
+}
+priv fn rank(move all: Vec<Choice>, q: str) -> Vec<Choice> {
+    if q.trim_view().is_empty() { all.truncate(200); return move all }
+    let scored: Vec<(i64, u64)> = []
+    let marks: Vec<Vec<u64>> = []
+    let i: u64 = 0
+    for c in all {
+        if score(c.title, q) is .Some(s) { scored.push((s.0, i)); marks.push(s.1.clone()) } else { marks.push([]) }
+        i += 1
+    }
+    scored.sort_by { x, y => if x.0 != y.0 { if x.0 > y.0 { .Less } else { .Greater } } else if x.1 < y.1 { .Less } else { .Greater } }
+    let out: Vec<Choice> = []
+    for s in scored { if out.len() >= 200 { break }; let c = all[s.1].clone(); c.marks = marks[s.1].clone(); out.push(move c) }
+    move out
+}
+/// 順に含まれていれば一致。連続と語頭を高く評価する。
+pub fn score(s: str, q: str) -> Option<(i64, Vec<u64>)> {
+    let a = std.text.lower(s)
+    let b = std.text.lower(q)
+    let at: Vec<u64> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    let total: i64 = 0
+    let last: Option<u64> = .None
+    while j < b.len() {
+        if b.byte(j) == ' ' { j += 1; continue }
+        let jn = j + std.text.scalar_len(b.byte(j))
+        let want: str = b[j..jn].clone()
+        // 続きの文字を最優先し、なければ次の語頭、最後に最初の一致。
+        let k: Option<u64> = if last is .Some(p) && std.text.matches_at(a, p, want) { .Some(p) } else { best(a, i, want) }
+        let .Some(p) = k else { return .None }
+        if last == .Some(p) { total += 12 } else if p == 0 || !penetra.lexer.is_word(a.byte(p - 1)) { total += 8 }
+        total += 2
+        at.push(p)
+        i = p + want.len()
+        last = .Some(i)
+        j = jn
+    }
+    let slash = pen.rfind(a, "/") ?? 0
+    if at.len() > 0 && at[0] > slash { total += 10 }
+    .Some((total - (a.len() / 8).to_i64(), move at))
+}
+priv fn best(a: str, from: u64, want: str) -> Option<u64> {
+    let first: Option<u64> = .None
+    let p = from
+    loop {
+        let q: Option<u64> = try a.find_from(want, p)
+        let .Some(x) = q else { break }
+        if first is .None { first = .Some(x) }
+        if x == 0 || !penetra.lexer.is_word(a.byte(x - 1)) { return .Some(x) }
+        p = x + want.len()
+    }
+    first
+}
+
+priv fn App.search(mut a: App) needs { std.sys.Fs } {
+    let q = a.query.text()
+    a.hits.clear()
+    a.scroll[1] = 0.0
+    if q.len() < 2 { a.dirty = true; return }
+    for path in a.s.files {
+        if a.hits.len() >= 500 { break }
+        let t = a.s.text_of(path) ?? ""
+        if t.len() > 1024 * 1024 || (try std.text.find_fold_from(t, q, 0)) is .Err(_) { continue }
+        let n: u64 = 0
+        for l in t.split("\n") {
+            let c: Option<u64> = try std.text.find_fold_from(l, q, 0)
+            if c is .Some(col) { a.hits.push(Hit { path: path.clone(), line: n, col, text: l.trim() }); if a.hits.len() >= 500 { break } }
+            n += 1
+        }
+    }
+    a.dirty = true
+}
+priv fn App.find_in_file(mut a: App, from_next: bool, back: bool) {
+    let .Some(i) = a.buf() else { return }
+    let q = a.query_find()
+    if q.is_empty() { return }
+    let n = a.s.open[i].doc.lines.len()
+    let r = a.s.open[i].doc.sel.range()
+    let start = if from_next { r.end } else { r.start }
+    for k in 0..(n + 1) {
+        let line = if back { (r.start.line + n * 2 - k) % n } else { (start.line + k) % n }
+        let s = a.s.open[i].doc.lines[line].clone()
+        let hit: Option<u64> = .None
+        if back {
+            let p: u64 = 0
+            loop {
+                let x: Option<u64> = try std.text.find_fold_from(s, q, p)
+                let .Some(c) = x else { break }
+                if k == 0 && c >= r.start.col { break }
+                hit = .Some(c)
+                p = c + 1
+            }
+        } else { hit = try std.text.find_fold_from(s, q, if k == 0 { std.num.min(start.col, s.len()) } else { 0 }) }
+        if hit is .Some(c) {
+            a.s.open[i].doc.sel = pen.text.Sel { anchor: pen.text.pos(line, c), caret: a.s.open[i].doc.clamp(pen.text.pos(line, c + q.len())) }
+            a.reveal(pen.text.pos(line, c), true)
+            return
+        }
+    }
+}
+pub fn App.query_find(a: App) -> str { if a.modal is .Find { a.field.text() } else { a.query.text() } }
+
+// ---- 操作の実行 ----
+
+pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
+    a.dirty = true
+    match d {
+        .Nothing => {}
+        .Text => {}
+        .Resize => {}
+        .Select { key } => a.go_finding(key.clone())
+        .Filter { status } => { a.filter = status; a.recent = false; a.scroll[1] = 0.0 }
+        .Recent => { a.recent = !a.recent; a.filter = .None; a.scroll[1] = 0.0 }
+        .ShowSide { tab } => { a.side = tab; a.side_open = true; a.fit_panes(true); a.focus = if tab is .Search { .Search } else { .Side }; a.at = ""; a.scroll[1] = 0.0; a.later() }
+        .ShowInsp { tab } => { a.insp = tab; a.insp_open = true; a.fit_panes(false); a.focus = if tab is .Ask { .Ask } else { .Inspector }; a.at = ""; a.scroll[2] = 0.0; a.later() }
+        .ShowBottom { tab } => { a.bottom = tab; a.bottom_open = true; a.focus = .Bottom; a.at = ""; a.scroll[3] = 0.0; a.later() }
+        .ToggleSide => { a.side_open = !a.side_open; a.fit_panes(true); if !a.side_open && (a.focus is .Side || a.focus is .Search) { a.focus = .Editor }; a.later() }
+        .ToggleInsp => { a.insp_open = !a.insp_open; a.fit_panes(false); if !a.insp_open && (a.focus is .Inspector || a.focus is .Ask) { a.focus = .Editor }; a.later() }
+        .ToggleBottom => { a.bottom_open = !a.bottom_open; if !a.bottom_open && a.focus is .Bottom { a.focus = .Editor }; a.later() }
+        .Open { path } => { let keep = a.s.find(path); if a.goto(path, 0, 0) || keep is .Some(_) { a.focus = .Editor } }
+        .Jump { path, line, col } => { if a.goto(path, line, col) { a.focus = .Editor } }
+        .Location { index } => { a.go_location(index); a.focus = .Editor }
+        .Tab { index } => { if index < a.s.open.len() { a.s.active = .Some(index); a.focus = .Editor; a.close_words(); a.later() } }
+        .Close { index } => {
+            if index >= a.s.open.len() { return }
+            if a.s.open[index].dirty() { a.s.active = .Some(index); a.say("未保存の編集があります。⌘S で保存するか、取り消してから閉じてください", .Info); return }
+            let _ = a.s.close_file(index)
+            a.sync_at = .Some(a.now)
+            a.later()
+        }
+        .Hunk { file, hunk } => a.go_hunk((file, hunk))
+        .Accept { file, hunk } => a.decide((file, hunk), .Accept)
+        .Reject { file, hunk } => a.decide((file, hunk), .Reject)
+        .Revert { file, hunk } => a.decide((file, hunk), .Revert)
+        .AcceptHere => { if a.here() is .Some(h) { a.decide(h, .Accept) } else { a.say("採用できる変更はありません", .Info) } }
+        .RejectHere => { if a.here() is .Some(h) { a.decide(h, .Reject) } else { a.say("未判断の変更はありません", .Info) } }
+        .AcceptAll => { for h in a.hunks() { if a.hunk_state(h) == .Some(.Pending) { a.decide(h, .Accept) } } }
+        .RevertAll => {
+            let key = a.s.selected.clone()
+            let r = a.s.revert_all(key) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+            for i in 0..a.s.open.len() { a.s.guard(i) }
+            a.edited()
+            a.refresh_fresh()
+            if r.1 > 0 { a.say("${r.0} 件を戻しました。${r.1} 件は後からの手編集と重なるため、そのまま残しています", .Bad) }
+            else if r.0 > 0 { a.say("採用した ${r.0} 件の変更を戻しました。手で編集した部分は残っています", .Good) }
+            else { a.say("採用した変更はありません", .Info) }
+        }
+        .NextHunk => { if !a.step_hunk(false, true) && !a.step_hunk(false, false) { a.say("提案された変更はありません", .Info) } }
+        .PrevHunk => { let _ = a.step_hunk(true, false) }
+        .Verify => a.verify(.After)
+        .VerifyBefore => a.verify(.Before)
+        .Stop => a.stop()
+        .Confirm => {
+            let key = a.s.selected.clone()
+            a.s.confirm(key) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); a.refresh_fresh(); return } }
+            a.say("確認済みにしました。⌘E で記録を書き出せます", .Good)
+            a.persist()
+        }
+        .Export => {
+            let key = a.s.selected.clone()
+            let .Some(r) = pen.report.build(mut a.s, key) else { a.say("書き出す指摘を選んでください", .Info); return }
+            let files = pen.report.export(a.s, a.english(), r) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+            a.s.files = pen.paths.list(a.s.root)
+            a.say("${pen.session.REPORTS}/${std.path.file_name(files[0]) ?? ""} に書き出しました（連絡先や鍵は伏せ字）", .Good)
+        }
+        .Save => a.save()
+        .Edit => {
+            if a.buf() is .None { a.say("編集するファイルを開いてください", .Info); return }
+            let demo = a.set.engine is .Off && a.demo_ready()
+            a.open_modal(.Prompt)
+            a.back = .Editor
+            if demo { a.field = pen.text.Doc.new(pen.demo.INSTRUCTION); a.field.sel = pen.text.Sel { anchor: pen.text.Pos {}, caret: a.field.end() } }
+        }
+        .Ask => a.act(.ShowInsp { tab: .Ask })
+        .Send => { if a.focus is .Ask { a.request_answer() } else { a.request_edit() } }
+        .Continue => { if a.set.engine is .Off { a.say("続きの補完には AI の設定が必要です（⌘,）", .Info) } else { a.complete() } }
+        .CycleScope => { a.scope = match a.scope { .Selection => .File, .File => .Related, .Related => .Selection } }
+        .PickFile => { a.s.files = pen.paths.list(a.s.root); a.open_modal(.Pick { list: .Files }); a.refill() }
+        .PickCommand => { a.open_modal(.Pick { list: .Commands }); a.refill() }
+        .PickSymbol => { a.open_modal(.Pick { list: .Symbols }); a.refill() }
+        .Choose { index } => { if index < a.choices.len() { let x = a.choices[index].act.clone(); a.close_modal(); a.act(x) } }
+        .Find => { a.open_modal(.Find); a.back = .Editor; if a.buf() is .Some(i) { let t = a.s.open[i].doc.selected(); if !t.is_empty() && !t.contains("\n") { a.field = pen.text.Doc.new(t); a.field.sel = pen.text.Sel { anchor: pen.text.Pos {}, caret: a.field.end() } } } }
+        .FindNext => a.find_in_file(true, false)
+        .SearchAll => { a.act(.ShowSide { tab: .Search }); a.query.sel = pen.text.Sel { anchor: pen.text.Pos {}, caret: a.query.end() } }
+        .Explain => {
+            let .Some(i) = a.buf() else { return }
+            a.asked = true
+            if !a.ask_hover(a.s.open[i].doc.sel.caret) { a.say(if a.lsp.ready { "ここには、表示できる型や説明がありません" } else { "コンパイラの解析を準備しています。少し待ってからもう一度試してください" }, .Info) }
+        }
+        .Definition => {
+            let .Some(i) = a.buf() else { return }
+            let path = a.s.open[i].path.clone()
+            if a.lsp.ready && path.ends_with(".blood") {
+                a.sync_lsp()
+                a.lsp.want_def = a.lsp.next
+                a.lsp.next += 1
+                a.tell(pen.lsp.at(a.lsp.want_def, "definition", pen.lsp.uri(a.s.root, path), a.s.open[i].doc.sel.caret))
+            } else { a.find_definition() }
+        }
+        .Link => { if a.buf() is .Some(i) { let key = a.s.selected.clone(); if key.is_empty() { a.say("紐付ける指摘を選んでください", .Info); return }; a.s.link(key, i); a.say("選択行を、この指摘の位置として紐付けました", .Good); a.later() } }
+        .Unlink => { if a.s.peek(a.s.selected) is .Some(w) { a.s.works[w].manual = .None; a.say("手動の紐付けを解除しました", .Info); a.later() } }
+        .Similar => a.open_modal(.Similar)
+        .Merge { key } => { let mine = a.s.selected.clone(); a.s.merge_into(mine, key); a.close_modal(); a.say("統合しました。元の指摘は残っているので、いつでも解除できます", .Good); a.later() }
+        .Split => { let mine = a.s.selected.clone(); a.s.merge_into(mine, ""); a.say("統合を解除しました", .Info); a.later() }
+        .KeepMine => a.resolve(.Mine)
+        .KeepDisk => a.resolve(.Disk)
+        .Trust => { a.s.trusted = true; a.close_modal(); a.start_lsp(); a.persist(); a.say("このフォルダを信頼しました。検証は、実行を選んだときだけ行います", .Info); if !a.s.selected.is_empty() { a.verify(.After) } }
+        .Import => a.out.push(.Pick { import: true })
+        .OpenFolder => a.out.push(.Pick { import: false })
+        .Demo => a.folder = .Some("")
+        .ResetDemo => {
+            let _ = pen.demo.reset(a.home) catch { pen.demo.Failed { message } => { a.say(message.clone(), .Bad); return } }
+            // 前のデモの記録が残らないよう、作業状態も退避する。
+            let area = pen.store.area(a.home, std.sys.Fs.resolve(std.path.join(a.home, "demo/contacts")) ?? "")
+            if pen.paths.exists(area) { std.sys.Fs.rename(area, "${area}-${a.now}") catch { std.sys.IoError { .. } => {} } }
+            a.folder = .Some("reset")
+        }
+        .Language => { a.set.lang = if a.english() { "ja" } else { "en" }; a.save_settings(); if a.modal is .Pick(_) { a.refill() } }
+        .Theme => { a.set.dark = !a.set.dark; a.out.push(.Look { dark: a.set.dark }); a.save_settings() }
+        .Settings => { a.open_modal(.Settings); a.load_setting_field() }
+        .SetEngine { engine } => { a.keep_setting_field(); a.set.engine = engine; a.load_setting_field(); a.save_settings() }
+        .Consent => { a.set.consent = !a.set.consent; a.save_settings() }
+        .Purge => { a.s.purge() catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }; a.say("復元用の内容を削除しました。原本と未保存の編集は残っています", .Info) }
+        .Keys => a.open_modal(.Keys)
+        .Reveal { path } => a.out.push(.Reveal { path: path.clone() })
+        .Cancel => { if a.modal is .Settings { a.keep_setting_field(); a.save_settings() }; a.close_modal() }
+    }
+}
+
+/// 設定画面の入力欄は「ポート モデル名」または「コマンド」の 1 行。
+priv fn App.load_setting_field(mut a: App) {
+    let t = match a.set.engine { .Off => "", .Local => "${a.set.port} ${a.set.model}", .Command => a.set.command.clone() }
+    a.field = pen.text.Doc.new(t)
+    a.field.sel = pen.text.Sel.at(a.field.end())
+}
+priv fn App.keep_setting_field(mut a: App) {
+    let t = a.field.text().trim()
+    match a.set.engine {
+        .Off => {}
+        .Local => {
+            let ps = t.split_whitespace()
+            if ps.len() > 0 { let n = std.text.parse_u64(ps[0]) catch { _ => 0 }; if n > 0 && n < 65536 { a.set.port = n } }
+            a.set.model = if ps.len() > 1 { ps[1].clone() } else { "" }
+        }
+        .Command => { if a.set.command != t { a.set.command = move t; a.set.consent = false } }
+    }
+}
+
+priv fn App.save(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.buf() else { return }
+    let r = a.s.save(i) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    if r is .Conflict { a.say("保存していません。このファイルは外部でも変更されています", .Bad) }
+    else if r is .Done { a.toast = .None; a.out.push(.Announce { text: "保存しました" }) }
+    a.recheck_at = .Some(a.now)
+    a.later()
+}
+priv fn App.resolve(mut a: App, k: pen.session.Keep) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.buf() else { return }
+    a.s.resolve_conflict(i, k) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    a.edited()
+    a.say(if k is .Mine { "自分の編集を残しました。⌘S で保存すると、外部の内容を置き換えます" } else { "外部の内容を読み込みました。⌘Z で自分の編集に戻せます" }, .Info)
+}
+
+pub fn App.import_from(mut a: App, dir: str) needs { std.sys.Fs, std.sys.Clock } {
+    let runs = pen.strix.discover(dir)
+    if runs.is_empty() { a.say("Strix の実行結果（run.json / vulnerabilities.json）が見つかりません", .Bad); return }
+    let (added, updated, same, lost) = (0u64, 0u64, 0u64, 0u64)
+    for r in runs {
+        let i = pen.strix.load(r) catch { pen.strix.Unreadable { message } => { a.say(message.clone(), .Bad); continue } }
+        let m = a.s.merge(i)
+        added += m.added
+        updated += m.updated
+        same += m.same
+        lost += m.run.skipped
+    }
+    a.act(.ShowSide { tab: .Findings })
+    let more = if lost > 0 { "。読めなかった ${lost} 件は一覧の下に示しています" } else { "" }
+    a.say("${runs.len()} 件の実行を読み込みました（新規 ${added}、更新 ${updated}、変更なし ${same}）${more}", if lost > 0 { .Info } else { .Good })
+    if !a.s.selected.is_empty() { a.go_finding(a.s.selected.clone()) }
+    a.later()
+}
+
+/// 絞り込みに合う指摘の番号。
+pub fn App.listed(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if a.recent {
+        let at: Vec<(str, u64)> = []
+        for w in a.s.works { if w.events.len() > 0 { if a.s.finding(w.key) is .Some(i) { at.push((w.events[w.events.len() - 1].at.clone(), i)) } } }
+        at.sort_by { x, y => std.text.cmp(y.0, x.0) }
+        for x in at { out.push(x.1) }
+        return move out
+    }
+    for i in 0..a.s.findings.len() {
+        if a.filter is .Some(f) { if a.s.status(a.s.findings[i].key) != f { continue } }
+        out.push(i)
+    }
+    move out
+}
+
+// ---- キーと文字 ----
+
+priv fn App.target(mut a: App) -> u64 { match a.focus { .Editor => 0, .Modal => 1, .Search => 2, .Ask => 3, _ => 9 } }
+
+pub fn App.text(mut a: App, s: str) needs { std.sys.Fs, std.sys.Clock } {
+    a.pre = Pre {}
+    if s.is_empty() { return }
+    a.awake()
+    match a.target() {
+        0 => {
+            let .Some(i) = a.buf() else { return }
+            // 閉じ括弧を打ったときは、空白だけの行の字下げを 1 段戻す。
+            let c = a.s.open[i].doc.sel.caret
+            let blank = c.col >= 4 && a.s.open[i].doc.line(c.line).trim_view().is_empty()
+            if s == "}" && blank { a.s.open[i].doc.sel = pen.text.Sel { anchor: pen.text.pos(c.line, c.col - 4), caret: c } }
+            penetra.input.insert(mut a.s.open[i].doc, s, a.now)
+            a.edited()
+            if s.len() == 1 && penetra.lexer.is_word(s.byte(0)) { a.suggest() } else { a.close_words() }
+            // 自動の補完は、このパソコンのモデルを使うときだけ。外部へは、頼まれたときしか送らない。
+            if a.set.engine is .Local && a.s.open[i].path.ends_with(".blood") { let e = a.s.open[i].doc.sel.caret; if e.col == a.s.open[i].doc.line_len(e.line) { a.comp_at = .Some(a.now + 600) } }
+            a.reveal_caret()
+        }
+        1 => { if a.has_field() { penetra.input.insert(mut a.field, one_line(s), a.now); a.field_changed() } }
+        2 => { penetra.input.insert(mut a.query, one_line(s), a.now); a.search() }
+        3 => penetra.input.insert(mut a.ask, one_line(s), a.now)
+        _ => {}
+    }
+}
+priv fn one_line(s: str) -> str { s.replace("\r", "").replace("\n", " ") }
+priv fn App.field_changed(mut a: App) needs { std.sys.Fs } { if a.modal is .Pick(_) { a.refill() } else if a.modal is .Find { a.find_in_file(false, false) }; a.dirty = true }
+
+pub fn App.preedit(mut a: App, s: str, from: u64, to: u64) { a.pre = Pre { text: s.clone(), from, to }; a.close_words(); a.awake(); a.reveal_caret() }
+
+pub fn App.key(mut a: App, k: penetra.input.Key, f: penetra.gfx.Frame<Do>) needs { std.sys.Fs, std.sys.Clock } {
+    // 変換中のキーは入力方式のもの。確定も取り消しも奪わない。
+    if !a.pre.text.is_empty() { return }
+    a.awake()
+    if a.shortcut(k) { a.anchor_focus(); return }
+    if a.focus is .Modal { a.key_modal(k, f); return }
+    if k.code is .Esc { a.escape(); return }
+    match a.focus {
+        .Editor => a.key_editor(k)
+        .Search => {
+            if k.code is .Enter || k.code is .Down { a.focus = .Side; a.at = "side/hit0"; return }
+            if k.code is .Tab { a.focus = .Side; return }
+            if penetra.input.motion(mut a.query, k, 0, a.now) { a.search() }
+        }
+        .Ask => {
+            if k.code is .Enter { a.request_answer(); return }
+            if k.code is .Tab { a.focus = .Inspector; a.at = ""; return }
+            let _ = penetra.input.motion(mut a.ask, k, 0, a.now)
+        }
+        _ => a.key_panel(k, f)
+    }
+}
+
+priv fn App.escape(mut a: App) needs { std.sys.Fs } {
+    if !a.words.is_empty() { a.close_words(); return }
+    if a.ghost is .Some(_) || a.comp is .Some(_) { a.stop_completion(); return }
+    if a.hover is .Some(_) { a.hover = .None; return }
+    if !(a.focus is .Editor) { a.focus = .Editor; a.at = ""; return }
+    if a.toast is .Some(_) { a.toast = .None; return }
+    if a.buf() is .Some(i) { a.s.open[i].doc.sel = pen.text.Sel.at(a.s.open[i].doc.sel.caret) }
+}
+
+/// どこにいても効くキー。
+priv fn App.shortcut(mut a: App, k: penetra.input.Key) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !k.cmd || k.ctrl { return false }
+    let d: Option<Do> = match k.code {
+        .Enter => if k.shift { .Some(.Confirm) } else { .Some(.Verify) }
+        .Down => if k.alt { .Some(.NextHunk) } else { .None }
+        .Up => if k.alt { .Some(.PrevHunk) } else { .None }
+        .Char => match k.ch {
+            'p' => if k.shift { .Some(.PickCommand) } else { .Some(.PickFile) }
+            'o' => if k.shift { .Some(.PickSymbol) } else { .Some(.OpenFolder) }
+            'k' => if k.alt { .Some(.Continue) } else { .Some(.Edit) }, 'l' => .Some(.Ask), 's' => .Some(.Save), 'e' => .Some(.Export), 'i' => .Some(.Import), 'j' => .Some(.ToggleBottom)
+            'b' => if k.shift { .Some(.Explain) } else { .Some(.Definition) }, 'y' => if k.shift { .Some(.AcceptAll) } else { .Some(.AcceptHere) }, 'n' => .Some(.RejectHere)
+            'f' => if k.shift { .Some(.SearchAll) } else { .Some(.Find) }, 'g' => if k.shift { a.find_in_file(false, true); .Some(.Nothing) } else { .Some(.FindNext) }
+            '.' => .Some(.Stop), ',' => .Some(.Settings), '/' => if k.shift { .Some(.Keys) } else { .None }
+            'z' => if k.alt { .Some(.RevertAll) } else { .None }
+            'w' => if a.s.active is .Some(i) { .Some(.Close { index: i }) } else { .Some(.Nothing) }
+            '1' => if k.alt { .Some(.ToggleSide) } else { .Some(.ShowSide { tab: .Findings }) }
+            '2' => if k.alt { .Some(.ToggleInsp) } else { .Some(.ShowSide { tab: .Files }) }
+            '3' => .Some(.ShowInsp { tab: .Finding }), '4' => .Some(.ShowInsp { tab: .Proposal })
+            '5' => .Some(.ShowBottom { tab: .Verify }), '6' => .Some(.ShowBottom { tab: .Problems })
+            '0' => { a.focus = .Editor; .Some(.Nothing) }
+            '[' => if k.shift { a.turn_tab(true); .Some(.Nothing) } else { .None }
+            ']' => if k.shift { a.turn_tab(false); .Some(.Nothing) } else { .None }
+            _ => .None
+        }
+        _ => .None
+    }
+    let .Some(x) = d else { return false }
+    // 入力欄を開いたまま別の操作へ移るときは、先に閉じる。
+    if a.focus is .Modal && x != .Nothing { if a.modal is .Find && x == .FindNext { a.act(x.clone()); return true }; a.act(.Cancel) }
+    a.act(x.clone())
+    true
+}
+priv fn App.turn_tab(mut a: App, back: bool) {
+    let n = a.s.open.len()
+    if n > 1 { let i = a.s.active ?? 0; a.s.active = .Some((i + if back { n - 1 } else { 1 }) % n); a.focus = .Editor; a.close_words(); a.later() }
+}
+
+priv fn App.key_editor(mut a: App, k: penetra.input.Key) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.buf() else { return }
+    if !a.words.is_empty() && !k.cmd && !k.alt && !k.ctrl {
+        match k.code {
+            .Tab => { a.take_word(); return }
+            .Down => { a.word_pick = (a.word_pick + 1) % a.words.len(); return }
+            .Up => { a.word_pick = (a.word_pick + a.words.len() - 1) % a.words.len(); return }
+            _ => {}
+        }
+    }
+    let ghost = a.ghost_lines()
+    if !ghost.is_empty() {
+        if k.code is .Tab && !k.shift {
+            let _ = a.s.open[i].doc.replace(a.s.open[i].doc.sel.range(), std.text.join(ghost, "\n"), .Other, a.now)
+            a.edited()
+            a.reveal_caret()
+            return
+        }
+        a.ghost = .None
+    }
+    let rev = a.s.open[i].doc.rev
+    let page = std.num.max((a.editor_rect().h / LINE).to_u64(), 3) - 2
+    match k.code {
+        .Enter => penetra.input.newline(mut a.s.open[i].doc, a.now)
+        .Tab => {
+            if k.shift { penetra.input.indent(mut a.s.open[i].doc, true, a.now) }
+            else if a.s.open[i].doc.sel.anchor.line != a.s.open[i].doc.sel.caret.line { penetra.input.indent(mut a.s.open[i].doc, false, a.now) }
+            else { let c = pen.text.vcol(a.s.open[i].doc.line(a.s.open[i].doc.sel.caret.line), a.s.open[i].doc.sel.caret.col); penetra.input.insert(mut a.s.open[i].doc, std.text.repeat(" ", 4 - c % 4), a.now) }
+        }
+        .Space => { if !k.cmd && !k.ctrl { penetra.input.insert(mut a.s.open[i].doc, " ", a.now) } }
+        .F8 => a.next_problem()
+        _ => {
+            if k.cmd && k.code is .Char && k.ch == '/' { penetra.input.comment(mut a.s.open[i].doc, a.now) }
+            else if k.cmd && k.code is .Char && k.ch == ']' { penetra.input.indent(mut a.s.open[i].doc, false, a.now) }
+            else if k.cmd && k.code is .Char && k.ch == '[' { penetra.input.indent(mut a.s.open[i].doc, true, a.now) }
+            else if k.cmd && k.code is .Char && (k.ch == 'c' || k.ch == 'x') { a.yank(k.ch == 'x') }
+            else if !penetra.input.motion(mut a.s.open[i].doc, k, page, a.now) { return }
+        }
+    }
+    a.close_words()
+    a.hover = .None
+    a.rest = .None
+    if a.s.open[i].doc.rev != rev { a.edited() } else { a.later() }
+    a.reveal_caret()
+}
+
+priv fn App.next_problem(mut a: App) {
+    let .Some(i) = a.buf() else { return }
+    let ds = a.diags(a.s.open[i].path)
+    if ds.is_empty() { a.say("このファイルに、コンパイラの診断はありません", .Info); return }
+    let c = a.s.open[i].doc.sel.caret
+    let n = ds.find_index({ d => c.before(d.range.start) }) ?? 0
+    a.s.open[i].doc.sel = pen.text.Sel.at(a.s.open[i].doc.clamp(ds[n].range.start))
+    a.hover = .Some((a.s.open[i].path.clone(), ds[n].range.start, ds[n].message.clone()))
+    a.reveal(ds[n].range.start, true)
+}
+
+pub fn App.yank(mut a: App, cut: bool) needs { std.sys.Fs, std.sys.Clock } {
+    let t = match a.target() {
+        0 => {
+            let .Some(i) = a.buf() else { return }
+            if a.s.open[i].doc.sel.is_empty() { let l = a.s.open[i].doc.sel.caret.line; a.s.open[i].doc.sel = pen.text.Sel { anchor: pen.text.pos(l, 0), caret: a.s.open[i].doc.clamp(pen.text.pos(l + 1, 0)) } }
+            let t = a.s.open[i].doc.selected()
+            if cut { let _ = a.s.open[i].doc.replace(a.s.open[i].doc.sel.range(), "", .Other, a.now); a.edited() }
+            t
+        }
+        1 => cut_field(mut a.field, cut, a.now), 2 => cut_field(mut a.query, cut, a.now), 3 => cut_field(mut a.ask, cut, a.now), _ => ""
+    }
+    if !t.is_empty() { a.out.push(.Copy { text: move t }) }
+}
+priv fn cut_field(mut d: pen.text.Doc, cut: bool, now: u64) -> str {
+    let t = d.selected()
+    if cut { let _ = d.replace(d.sel.range(), "", .Other, now) }
+    move t
+}
+pub fn App.paste(mut a: App, s: str) needs { std.sys.Fs, std.sys.Clock } {
+    if a.focus is .Editor {
+        let .Some(i) = a.buf() else { return }
+        let _ = a.s.open[i].doc.replace(a.s.open[i].doc.sel.range(), s, .Other, a.now)
+        a.edited()
+        a.reveal_caret()
+    } else { a.text(s) }
+}
+
+priv fn App.key_modal(mut a: App, k: penetra.input.Key, f: penetra.gfx.Frame<Do>) needs { std.sys.Fs, std.sys.Clock } {
+    if k.code is .Esc { a.act(.Cancel); return }
+    match a.modal {
+        .Pick(_) => {
+            let n = std.num.max(a.choices.len(), 1)
+            match k.code {
+                .Down => { a.pick = (a.pick + 1) % n; a.follow_pick(); return }
+                .Up => { a.pick = (a.pick + n - 1) % n; a.follow_pick(); return }
+                .Enter => { a.act(.Choose { index: a.pick }); return }
+                _ => {}
+            }
+        }
+        .Prompt => { if k.code is .Enter { a.request_edit(); return }; if k.code is .Tab { a.act(.CycleScope); return } }
+        .Find => { if k.code is .Enter { a.find_in_file(true, k.shift); return } }
+        .Trust => { if k.code is .Enter && a.at.is_empty() { a.act(.Trust); return } }
+        _ => {}
+    }
+    if k.code is .Tab || (!a.has_field() && (k.code is .Down || k.code is .Up)) { a.move_at(f, "modal/", k.shift || k.code is .Up); return }
+    if k.code is .Enter || (k.code is .Space && !a.has_field()) { if a.at.is_empty() { if a.modal is .Settings || a.modal is .Keys { a.act(.Cancel) } } else { a.trigger(f) }; return }
+    if a.has_field() { if k.code is .Space { a.text(" ") } else if k.cmd && (k.ch == 'c' || k.ch == 'x') { a.yank(k.ch == 'x') } else if penetra.input.motion(mut a.field, k, 0, a.now) { a.field_changed() } }
+}
+priv fn App.follow_pick(mut a: App) {
+    let y = a.pick.to_f32() * 34.0
+    if y < a.scroll[0] { a.scroll[0] = y }
+    if y + 34.0 > a.scroll[0] + 408.0 { a.scroll[0] = y + 34.0 - 408.0 }
+}
+
+priv fn prefix(f: Focus) -> str { match f { .Side => "side/", .Inspector => "insp/", .Bottom => "bot/", .Modal => "modal/", _ => "top/" } }
+
+priv fn App.key_panel(mut a: App, k: penetra.input.Key, f: penetra.gfx.Frame<Do>) needs { std.sys.Fs, std.sys.Clock } {
+    let p = prefix(a.focus)
+    if a.focus is .Side && a.side is .Findings && (k.code is .Down || k.code is .Up || k.code is .Home || k.code is .End) && !a.at.starts_with("side/f") {
+        a.move_finding(k)
+        return
+    }
+    match k.code {
+        .Tab => a.move_at(f, p, k.shift)
+        .Down => a.move_at(f, p, false)
+        .Up => a.move_at(f, p, true)
+        .Enter => { if a.focus is .Side && a.side is .Findings && a.at.is_empty() { a.focus = .Editor } else { a.trigger(f) } }
+        .Space => a.trigger(f)
+        .PgDn => a.scroll_by(f, 240.0)
+        .PgUp => a.scroll_by(f, -240.0)
+        .Left => { if a.focus is .Inspector { a.act(.ShowInsp { tab: match a.insp { .Finding => .Finding, .Proposal => .Finding, .Ask => .Proposal } }) } }
+        .Right => { if a.focus is .Inspector { a.act(.ShowInsp { tab: match a.insp { .Finding => .Proposal, .Proposal => .Ask, .Ask => .Ask } }) } }
+        _ => {}
+    }
+}
+priv fn App.move_finding(mut a: App, k: penetra.input.Key) needs { std.sys.Fs, std.sys.Clock } {
+    let l = a.listed()
+    if l.is_empty() { return }
+    let at = l.find_index({ i => a.s.findings[i].key == a.s.selected })
+    let n = l.len()
+    let to = match k.code { .Home => 0, .End => n - 1, .Down => if at is .Some(i) { std.num.min(i + 1, n - 1) } else { 0 }, _ => if at is .Some(i) { i - std.num.min(i, 1) } else { 0 } }
+    a.go_finding(a.s.findings[l[to]].key.clone())
+    a.focus = .Side
+    let y = to.to_f32() * 64.0
+    let h = a.h - TOP - HEAD - 40.0 - STATUS
+    if y < a.scroll[1] { a.scroll[1] = y }
+    if y + 64.0 > a.scroll[1] + h { a.scroll[1] = y + 64.0 - h }
+}
+
+priv fn App.move_at(mut a: App, f: penetra.gfx.Frame<Do>, p: str, back: bool) {
+    let keys: Vec<u64> = []
+    for i in 0..f.hits.len() { if f.hits[i].stop && f.hits[i].key.starts_with(p) { keys.push(i) } }
+    let n = keys.len()
+    if n == 0 { return }
+    let now = keys.find_index({ i => f.hits[i].key == a.at })
+    let to = if now is .Some(i) { (i + if back { n - 1 } else { 1 }) % n } else if back { n - 1 } else { 0 }
+    a.at = f.hits[keys[to]].key.clone()
+    a.out.push(.Announce { text: f.hits[keys[to]].label.clone() })
+    // 見えない位置なら、その欄を動かす。
+    let r = f.hits[keys[to]].r
+    if f.hits[keys[to]].clip is .Some(c) {
+        if r.y < c.y + 8.0 { a.scroll_by(f, r.y - c.y - 16.0) } else if r.bottom() > c.bottom() - 8.0 { a.scroll_by(f, r.bottom() - c.bottom() + 16.0) }
+    }
+}
+priv fn App.trigger(mut a: App, f: penetra.gfx.Frame<Do>) needs { std.sys.Fs, std.sys.Clock } {
+    for h in f.hits { if h.stop && h.key == a.at { a.act(h.act.clone()); return } }
+}
+fn pane(f: Focus) -> u64 { match f { .Side => 1, .Search => 1, .Inspector => 2, .Ask => 2, .Bottom => 3, _ => 0 } }
+priv fn App.scroll_by(mut a: App, _f: penetra.gfx.Frame<Do>, dy: f32) {
+    let i = pane(a.focus)
+    a.scroll[i] = std.num.clamp(a.scroll[i] + dy, 0.0, a.limit[i])
+    a.dirty = true
+}
+
+// ---- ポインター ----
+
+/// 読み上げソフトから部品を押す。
+pub fn App.press(mut a: App, f: penetra.gfx.Frame<Do>, i: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let key = f.hits[i].key.clone()
+    if key == "editor" { if a.modal is .None { a.focus = .Editor; a.dirty = true }; return }
+    if key.starts_with("edge/") || !(a.modal is .None) && !key.starts_with("modal/") { return }
+    a.awake()
+    if key.starts_with("side/") { a.focus = if key == "side/query" { .Search } else { .Side } }
+    if key.starts_with("insp/") { a.focus = if key == "insp/ask" { .Ask } else { .Inspector } }
+    if key.starts_with("bot/") { a.focus = .Bottom }
+    a.act(f.hits[i].act.clone())
+    a.dirty = true
+}
+
+pub fn App.pointer_down(mut a: App, f: penetra.gfx.Frame<Do>, x: f32, y: f32, shift: bool, cmd: bool) needs { std.sys.Fs, std.sys.Clock } {
+    a.clicks = if a.now - std.num.min(a.press_at, a.now) < 400 && near(a.px, x) && near(a.py, y) { a.clicks % 3 + 1 } else { 1 }
+    a.press_at = a.now
+    a.px = x
+    a.py = y
+    a.awake()
+    a.close_words()
+    let hit = f.at(x, y)
+    if !(a.modal is .None) {
+        if hit is .Some(i) { if f.hits[i].key.starts_with("modal/") { a.field_click(f, i, x, shift); a.act(f.hits[i].act.clone()); return } }
+        a.act(.Cancel)
+        return
+    }
+    let .Some(i) = hit else { return }
+    let key = f.hits[i].key.clone()
+    if key == "edge/side" { a.drag = .SideEdge; return }
+    if key == "edge/insp" { a.drag = .InspEdge; return }
+    if key == "edge/bottom" { a.drag = .BottomEdge; return }
+    if key == "editor" {
+        let .Some(b) = a.buf() else { return }
+        a.focus = .Editor
+        a.hover = .None
+        a.rest = .None
+        let p = a.pos_at(f.m, x, y)
+        let d = a.s.open[b].doc.sel
+        if a.clicks == 2 { let r = penetra.input.word_at(a.s.open[b].doc, p); a.s.open[b].doc.sel = pen.text.Sel { anchor: r.start, caret: r.end }; a.drag = .Word }
+        else if a.clicks == 3 { a.s.open[b].doc.sel = pen.text.Sel { anchor: pen.text.pos(p.line, 0), caret: a.s.open[b].doc.clamp(pen.text.pos(p.line + 1, 0)) } }
+        else { a.s.open[b].doc.sel = if shift { pen.text.Sel { anchor: d.anchor, caret: p } } else { pen.text.Sel.at(p) }; a.drag = .Select }
+        a.s.open[b].doc.seal()
+        if cmd { a.drag = .None; a.act(.Definition) }
+        a.later()
+        return
+    }
+    if key.starts_with("side/") { a.focus = if key == "side/query" { .Search } else { .Side } }
+    if key.starts_with("insp/") { a.focus = if key == "insp/ask" { .Ask } else { .Inspector } }
+    if key.starts_with("bot/") { a.focus = .Bottom }
+    a.field_click(f, i, x, shift)
+    a.at = ""
+    a.act(f.hits[i].act.clone())
+}
+priv fn near(a: f32, b: f32) -> bool { a - b < 4.0 && b - a < 4.0 }
+priv fn App.field_click(mut a: App, f: penetra.gfx.Frame<Do>, i: u64, x: f32, shift: bool) {
+    if !(f.hits[i].act is .Text) { return }
+    let dx = std.num.max(x - f.hits[i].r.x - 10.0, 0.0)
+    match a.target() { 1 => place(mut a.field, f.m, dx, shift), 2 => place(mut a.query, f.m, dx, shift), 3 => place(mut a.ask, f.m, dx, shift), _ => {} }
+}
+priv fn place(mut d: pen.text.Doc, m: penetra.gfx.Metrics, x: f32, shift: bool) {
+    let s = d.line(0)
+    let i: u64 = 0
+    while i < s.len() {
+        let next = std.text.next_grapheme(s, i)
+        if (m.advance(s[0..i], 13.0, .Regular) + m.advance(s[0..next], 13.0, .Regular)) / 2.0 > x { break }
+        i = next
+    }
+    let p = pen.text.pos(0, i)
+    d.sel = if shift { pen.text.Sel { anchor: d.sel.anchor, caret: p } } else { pen.text.Sel.at(p) }
+}
+
+pub fn App.pointer_move(mut a: App, f: penetra.gfx.Frame<Do>, x: f32, y: f32) {
+    match a.drag {
+        .None => {
+            let h = f.at(x, y)
+            if h != a.hover_at { a.hover_at = h; a.dirty = true }
+            if a.px != x || a.py != y { a.rest_on(f, h, x, y) }
+        }
+        .Select => { if a.buf() is .Some(b) { let p = a.pos_at(f.m, x, y); a.s.open[b].doc.sel = pen.text.Sel { anchor: a.s.open[b].doc.sel.anchor, caret: p }; a.reveal(p, false) } }
+        .Word => { if a.buf() is .Some(b) { let r = penetra.input.word_at(a.s.open[b].doc, a.pos_at(f.m, x, y)); let s = a.s.open[b].doc.sel; a.s.open[b].doc.sel = if r.start.before(s.anchor) { pen.text.Sel { anchor: s.anchor, caret: r.start } } else { pen.text.Sel { anchor: s.anchor, caret: r.end } }; a.dirty = true } }
+        .SideEdge => { a.side_w = std.num.clamp(x, 200.0, std.num.max(a.w * 0.4, 200.0)); a.dirty = true }
+        .InspEdge => { a.insp_w = std.num.clamp(a.w - x, 260.0, std.num.max(a.w * 0.5, 260.0)); a.dirty = true }
+        .BottomEdge => { a.bottom_h = std.num.clamp(a.h - STATUS - y, 140.0, std.num.max(a.h - 280.0, 140.0)); a.dirty = true }
+    }
+    // 採用した行の「戻す」は、行に載せたときに出る。
+    if a.py != y && !(a.s.current(a.s.selected) is .None) && a.editor_rect().has(x, y) { a.dirty = true }
+    a.px = x
+    a.py = y
+}
+/// マウスが語の上で止まったら説明を出し、離れたら消す。
+priv fn App.rest_on(mut a: App, f: penetra.gfx.Frame<Do>, h: Option<u64>, x: f32, y: f32) {
+    a.rest = .None
+    let on = if h is .Some(i) { f.hits[i].key == "editor" } else { false }
+    let .Some(b) = a.buf() else { return }
+    let p = a.pos_at(f.m, x, y)
+    let r = penetra.input.word_at(a.s.open[b].doc, p)
+    let end = a.editor_rect().x + a.gutter() - a.view().left + pen.text.vcol(a.s.open[b].doc.line(p.line), a.s.open[b].doc.line_len(p.line)).to_f32() * f.m.mono_w * CODE
+    let word = on && r.start != r.end && x <= end && x > a.editor_rect().x + a.gutter()
+    if a.hover is .Some(g) { if word && g.1 == r.start { return }; a.hover = .None; a.lsp.want_hover = 0; a.dirty = true }
+    if word { a.asked = false; a.rest = .Some((a.now + 450, r.start)) }
+}
+pub fn App.pointer_up(mut a: App) { a.drag = .None }
+
+pub fn App.wheel(mut a: App, x: f32, y: f32, dx: f32, dy: f32) {
+    if !(a.modal is .None) { a.scroll[0] = std.num.clamp(a.scroll[0] - dy, 0.0, a.limit[0]); a.dirty = true; return }
+    let r = a.editor_rect()
+    if r.has(x, y) { a.hover = .None; a.rest = .None; let v = a.view(); a.set_view(v.top - dy, v.left - dx); return }
+    let i: u64 = if y > a.h - STATUS - a.bottom_h && a.bottom_open && x >= r.x && x < r.right() { 3 } else if x < r.x { 1 } else if x >= r.right() { 2 } else { 0 }
+    if i > 0 { a.scroll[i] = std.num.clamp(a.scroll[i] - dy, 0.0, a.limit[i]); a.dirty = true }
+}

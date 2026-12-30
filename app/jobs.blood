@@ -1,0 +1,93 @@
+/// 子プロセスを、画面を止めずに動かす。スレッドは使わず、画面の合間に少しずつ読み書きする。
+namespace penetra.jobs
+
+pub struct Job {
+    id: u64
+    child: std.sys.IoChild
+    input: Vec<u8>
+    keep_open: bool
+    closed: bool = false
+    out_done: bool = false
+    err_done: bool = false
+    until: u64
+}
+pub struct Jobs { pub list: Vec<Job> = [] }
+
+/// 起きたことの一覧。呼び出し側が順に画面へ伝える。
+pub enum News { Out { id: u64, bytes: Vec<u8>, err: bool }, End { id: u64, end: pen.verify.End } }
+
+pub fn Jobs.is_empty(j: Jobs) -> bool { j.list.is_empty() }
+
+pub fn Jobs.start(mut j: Jobs, id: u64, program: str, args: Vec<str>, dir: str, input: str, limit_ms: u64, open: bool, now: u64) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    for a in args { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, dir)
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => { return false } }
+    j.list.push(Job { id, child: move child, input: std.bytes.of_str(input), keep_open: open, until: if limit_ms == 0 { std.u64.MAX } else { now + limit_ms } })
+    true
+}
+
+pub fn Jobs.write(mut j: Jobs, id: u64, text: str) { for x in mut j.list { if x.id == id { x.input.push_bytes(text) } } }
+
+pub fn Jobs.stop(mut j: Jobs, id: u64) needs { std.sys.Process } {
+    if (j.list.find_index { x => x.id == id }) is .Some(i) { drop_at(mut j, i) }
+}
+fn drop_at(mut j: Jobs, i: u64) needs { std.sys.Process } {
+    match j.list.try_remove(i) { .Some(x) => { let Job { child, .. } = move x; child.abort() }, .None => {} }
+}
+
+pub fn Jobs.stop_all(mut j: Jobs) needs { std.sys.Process } { while !j.list.is_empty() { drop_at(mut j, 0) } }
+pub fn Jobs.close(move j: Jobs) needs { std.sys.Process } {
+    let Jobs { list } = move j
+    list.drain_with { move x => let Job { child, .. } = move x; child.abort() }
+}
+
+/// 進められるだけ進める。どれも待たない。
+pub fn Jobs.poll(mut j: Jobs, now: u64) -> Vec<News> needs { std.sys.Process } {
+    let news: Vec<News> = []
+    let i: u64 = 0
+    while i < j.list.len() {
+        let id = j.list[i].id
+        feed(mut j.list[i])
+        drain(mut j.list[i], mut news)
+        let over: Option<pen.verify.End> = .None
+        if now >= j.list[i].until { over = .Some(.TimedOut) }
+        else {
+            let e: Option<std.sys.Exit> = j.list[i].child.try_wait() catch { std.sys.IoError { .. } => .Some(.Unknown) }
+            if e is .Some(x) {
+                // 終了後に残っている出力を読み切ってから知らせる。
+                drain(mut j.list[i], mut news)
+                over = .Some(match x { .Code { code } => pen.verify.End.Exit { code }, _ => pen.verify.End.Killed })
+            }
+        }
+        if over is .Some(e) { drop_at(mut j, i); news.push(.End { id, end: e }) } else { i += 1 }
+    }
+    move news
+}
+
+fn feed(mut x: Job) needs { std.sys.Process } {
+    while x.input.len() > 0 {
+        let n = x.child.write_some(x.input.view_of()) catch { std.sys.IoError { kind } => { if !(kind is .WouldBlock) { x.input.clear() }; break } }
+        x.input.drop_front(n)
+    }
+    if x.input.is_empty() && !x.keep_open && !x.closed { x.child.close_stdin(); x.closed = true }
+}
+
+fn drain(mut x: Job, mut news: Vec<News>) {
+    // 出力が続いても画面を長く止めないよう、1 回に読む量に上限を置く。
+    let rounds: u64 = 0
+    while !x.out_done && rounds < 64 {
+        rounds += 1
+        let b = std.bytes.Bytes.new()
+        let n = x.child.read_stdout_within(mut b, 0) catch { std.sys.IoError { kind } => { if !(kind is .TimedOut) { x.out_done = true }; break } }
+        if n == 0 { x.out_done = true; break }
+        news.push(.Out { id: x.id, bytes: b.view_of().to_vec(), err: false })
+    }
+    while !x.err_done && rounds < 80 {
+        rounds += 1
+        let b = std.bytes.Bytes.new()
+        let n = x.child.read_stderr_within(mut b, 0) catch { std.sys.IoError { kind } => { if !(kind is .TimedOut) { x.err_done = true }; break } }
+        if n == 0 { x.err_done = true; break }
+        news.push(.Out { id: x.id, bytes: b.view_of().to_vec(), err: true })
+    }
+}

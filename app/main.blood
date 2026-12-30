@@ -1,0 +1,392 @@
+/// ウィンドウ、子プロセス、クリップボードと、アプリの状態をつなぐ。
+namespace penetra
+
+pub const VERSION: str = "0.1.0"
+
+struct Start { dir: Option<str>, script: str = "", bench: str = "", w: f32 = 1440.0, h: f32 = 900.0, light: bool = false }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net } {
+    let o = Start { dir: .None }
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(s) {
+        i += 1
+        match s {
+            "--model-worker" => return worker()
+            "--version" => { say("Penetra ${VERSION}\n"); return 0 }
+            "--script" => { o.script = std.sys.Env.arg(i) ?? ""; i += 1 }
+            "--bench" => { o.bench = std.sys.Env.arg(i) ?? ""; i += 1 }
+            _ => { if s.starts_with("-") { std.sys.Stdio.eprintln("使い方: penetra [フォルダ]"); return 2 }; o.dir = .Some(s.clone()) }
+        }
+    }
+    provide { ui.WindowHost, ui.desktop.Host.Live } { run(o) }
+}
+
+/// 別プロセスで動く、モデルとの通信役。画面のプロセスは通信の権限を使わない。
+fn worker() -> u8 needs { std.sys.Stdio, std.sys.Net } {
+    let raw = std.sys.Stdio.read_all_bytes(16 * 1024 * 1024) catch { std.sys.IoError { .. } => { return 1 } }
+    let c: Option<pen.local.Call> = try std.json.decode(std.text.from_utf8_lossy(raw.view_of()))
+    let .Some(call) = c else { std.sys.Stdio.eprintln("依頼の形式が違います"); return 1 }
+    pen.local.chat(call) { t => say(t) } catch { pen.local.Failed { message } => { std.sys.Stdio.eprintln(message); return 1 } }
+    0
+}
+
+fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(s) catch { std.sys.IoError { .. } => {} } }
+
+fn home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("PENETRA_HOME") is .Some(p) { return p.clone() }
+    std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Library/Application Support/Penetra")
+}
+fn self_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let raw: str = if std.sys.Env.arg0_bytes() is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "" }
+    std.sys.Fs.resolve(raw) catch { std.sys.IoError { .. } => raw.clone() }
+}
+
+/// 固定版の Blood を探す。版が違うものは使わない。
+fn find_blood(me: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let list: Vec<str> = []
+    if std.sys.Env.var_non_empty("PENETRA_BLOOD") is .Some(p) { list.push(p.clone()) }
+    let base: str = std.path.parent(me) ?? "/"
+    list.push(std.path.join(std.path.parent(base) ?? "/", "Resources/blood/blood"))
+    // 開発中は、リポジトリの中にある固定版を使う。
+    let up = base.clone()
+    for _ in 0u64..5u64 { list.push(std.path.join(up, ".toolchain/blood-0.0.27/blood")); up = std.path.parent(up) ?? "/" }
+    for p in (std.sys.Env.var("PATH") ?? "").split(":") { if !p.is_empty() { list.push(std.path.join(p, "blood")) } }
+    for p in list { if pen.paths.exists(p) && right_version(p) { return p.clone() } }
+    ""
+}
+/// この Mac の優先言語に日本語があれば日本語、なければ英語で表示する。設定からいつでも変えられる。
+fn system_language() -> str needs { std.sys.Process } {
+    let c = std.sys.command("/usr/bin/defaults")
+    for x in ["read", "-g", "AppleLanguages"] { std.sys.arg(mut c, x) }
+    std.sys.timeout(mut c, 2000000000)
+    let o = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => { return "ja" } }
+    if o.stdout.is_empty() || o.stdout.contains("ja") || o.stdout.contains("-JP") { "ja" } else { "en" }
+}
+fn right_version(p: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(p)
+    std.sys.arg(mut c, "-V")
+    std.sys.timeout(mut c, 5000000000)
+    let o = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => { return false } }
+    o.stdout.contains("0.0.27")
+}
+
+
+fn run(o: Start) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+    let me = self_path()
+    let where = home()
+    let blood = find_blood(me)
+    let headless = !o.script.is_empty() || !o.bench.is_empty()
+    let app = penetra.app.open(where, o.dir, blood, me, o.w, o.h) catch { pen.session.Failed { message } => { std.sys.Stdio.eprintln(message); return 1 } }
+    if app.set.lang.is_empty() { app.set.lang = system_language() }
+    let mode = if headless { ui.SurfaceMode.Headless {} } else { ui.SurfaceMode.Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 900.0, min_h_pt: 560.0 } }
+    let sh = ui.Window.open(o.w, o.h, "Penetra", if app.set.dark { .Dark } else { .Light }, mode)
+    let m = penetra.gfx.measure(mut sh)
+    let scene = ui.Scene.open<u8>(65536, o.w, o.h)
+    let k = Loop { app: move app, frame: penetra.gfx.frame(o.w, o.h, move m), dir: o.dir.clone() }
+    let code: u8 = if !o.script.is_empty() { k.script(mut sh, mut scene, o.script) }
+        else if !o.bench.is_empty() { k.bench(mut sh, mut scene, o.bench) }
+        else { k.live(mut sh, mut scene); 0 }
+    k.app.persist()
+    let Loop { jobs, .. } = move k
+    jobs.close()
+    scene.close()
+    sh.close()
+    code
+}
+
+struct Loop {
+    app: penetra.app.App
+    frame: penetra.gfx.Frame<penetra.app.Do>
+    jobs: penetra.jobs.Jobs = penetra.jobs.Jobs {}
+    dir: Option<str>
+    px: f32 = 0.0
+    py: f32 = 0.0
+    cursor: penetra.gfx.Pointer = .Arrow
+    ime: bool = false
+    /// 読み上げ用の部品。前回渡した番号と、次に渡す時刻
+    told: Vec<u64> = []
+    tell_at: Option<u64> = .None
+    told_mark: str = ""
+    shown: bool = false
+    open: bool = true
+}
+
+fn ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+/// アプリが積んだ依頼を実行する。
+fn Loop.effects(mut k: Loop, mut sh: ui.Window) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+    while !k.app.out.is_empty() {
+        for e in std.mem.replace(mut k.app.out, []) {
+            match e {
+                .Run { id, program, args, dir, input, limit_ms, open } => { if !k.jobs.start(id, program, args, dir, input, limit_ms, open, ms()) { k.app.exited(id, .Killed) } }
+                .Write { id, text } => k.jobs.write(id, text)
+                .Stop { id } => { k.jobs.stop(id); k.app.exited(id, .Stopped) }
+                .Copy { text } => { let _ = sh.clipboard_write(text) }
+                .Announce { text } => { if !text.is_empty() { let _ = sh.a11y_announce(k.app.word(text), true) } }
+                .Look { dark } => { let _ = sh.set_theme(if dark { .Dark } else { .Light }) }
+                .Reveal { path } => ui.desktop.reveal_file(path) catch { _ => {} }
+                .Pick { import } => {
+                    let got = ui.desktop.open_files(ui.desktop.OpenFileOptions {
+                        title: .Some(k.app.word(if import { "Strix の実行結果" } else { "フォルダを開く" })), prompt: .Some(k.app.word(if import { "取り込む" } else { "開く" }))
+                        directory: .Some(k.app.s.root.clone()), can_choose_files: false, can_choose_directories: true
+                    }) catch { _ => .None }
+                    if got is .Some(ps) { if ps.len() > 0 { if import { k.app.import_from(ps[0]) } else { k.app.folder = .Some(ps[0].clone()) } } }
+                }
+            }
+        }
+    }
+    if k.app.folder.take() is .Some(d) { k.reopen(d) }
+}
+
+/// 別のフォルダへ切り替える。いまの作業状態は先に保存する。
+fn Loop.reopen(mut k: Loop, d: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    if d != "reset" { k.app.persist() }
+    let to: Option<str> = if d.is_empty() || d == "reset" { .None } else { .Some(d.clone()) }
+    let next = penetra.app.open(k.app.home, to, k.app.blood, k.app.self_path, k.app.w, k.app.h) catch { pen.session.Failed { message } => { k.app.say(message, .Bad); return } }
+    k.jobs.stop_all()
+    k.app = move next
+    k.dir = move to
+}
+
+fn Loop.pump(mut k: Loop) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    for n in k.jobs.poll(ms()) {
+        match n {
+            .Out { id, bytes, err } => k.app.output(id, bytes.view_of(), err)
+            .End { id, end } => k.app.exited(id, end)
+        }
+    }
+}
+
+/// 状態から画面を組み立て、実際に描く。
+fn Loop.draw(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, offscreen: bool) needs { std.sys.Fs, ui.WindowHost } {
+    k.app.dirty = false
+    k.app.prepare()
+    k.frame = penetra.view.draw(k.app, std.mem.replace(mut k.frame.m, penetra.gfx.Metrics {}))
+    k.app.limit = k.frame.limits
+    for i in 0u64..4u64 { if k.app.scroll[i] > k.app.limit[i] { k.app.scroll[i] = k.app.limit[i]; k.app.dirty = true } }
+    scene.invalidate()
+    let kind = scene.step_host_with(k.frame, mut sh) { f, mut v => penetra.gfx.paint(f, mut v) }
+    if offscreen { let _ = sh.present_offscreen(mut scene, kind, false) }
+    else if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
+    if !offscreen && !k.shown { sh.set_visible(true); k.shown = true }
+}
+
+fn Loop.sync_ime(mut k: Loop, mut sh: ui.Window) needs { ui.WindowHost } {
+    if k.frame.caret is .Some(r) { k.ime = sh.set_ime_cursor(ui.ImeCursor.at(ui.Rect.new(r.x, r.y, r.w, r.h), 0u32, 0u32)) }
+    else if k.ime { let _ = sh.set_ime_cursor(ui.ImeCursor.inactive()); k.ime = false }
+}
+
+fn Loop.live(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+    let ev: Vec<ui.engine.HostEvent> = std.Vec.filled(256, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0 })
+    while k.open && sh.is_open() {
+        k.pump()
+        k.effects(mut sh)
+        let wait = k.app.tick(ms())
+        k.effects(mut sh)
+        if k.app.dirty || !k.shown || sh.has_pending_submit() {
+            k.draw(mut sh, mut scene, false)
+            k.sync_ime(mut sh)
+            if k.tell_at is .None { k.tell_at = .Some(ms() + 120) }
+            if k.app.dirty { wait = 0 }
+        }
+        if k.tell_at is .Some(t) { if ms() >= t { k.tell_at = .None; k.tell(mut sh) } else { wait = std.num.min(wait, t - ms()) } }
+        if !k.jobs.is_empty() { wait = std.num.min(wait, if k.app.busy() { 12 } else { 250 }) }
+        let n = sh.poll(wait, mut ev[0..256])
+        for i in 0..n { k.event(mut sh, mut scene, ev[i]) }
+    }
+}
+
+/// 読み上げソフトへ、いまの画面の部品を伝える。変わっていなければ何もしない。
+fn Loop.tell(mut k: Loop, mut sh: ui.Window) needs { ui.WindowHost } {
+    let items = penetra.access.items(k.app, k.frame)
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let bytes: Vec<u8> = []
+    let ids: Vec<u64> = []
+    let focus: u64 = 0
+    for i in items {
+        if ids.contains(i.id) { continue }
+        let label_at = bytes.len().to_u32()
+        bytes.push_bytes(i.label)
+        let value_at = bytes.len().to_u32()
+        bytes.push_bytes(i.value)
+        let role = match i.role { .Text => ui.engine.Role.Label, .Button => ui.engine.Role.Button, .Field => ui.engine.Role.TextField }
+        nodes.push(ui.engine.A11yNode { id: i.id, parent: 0, x: i.r.x, y: i.r.y, w: i.r.w, h: i.r.h, label_at, label_len: i.label.len().to_u32(), value_at, value_len: i.value.len().to_u32(), pos_in_set: 0, set_size: 0, role: role.raw(), flags: 0, reserved: 0, pad: 0 })
+        ids.push(i.id)
+        if i.on { focus = i.id }
+    }
+    let mark = pen.digest("${nodes}${std.text.from_utf8_lossy(bytes.view_of())}${focus}")
+    if mark == k.told_mark { return }
+    let gone: Vec<u64> = []
+    for x in k.told { if !ids.contains(x) { gone.push(x) } }
+    if ui.WindowHost.a11y_update(sh.host_handle(), nodes.view_of(), gone.view_of(), bytes.view_of(), focus, 1) == 1 { k.told = move ids; k.told_mark = move mark }
+}
+
+fn Loop.event(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, e: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    k.app.now = ms()
+    let x = e.a.to_f32() / 16.0
+    let y = e.b.to_f32() / 16.0
+    match e.kind {
+        ui.engine.EV_QUIT => { k.open = false }
+        ui.engine.EV_RESIZE => k.resize(mut scene, x, y)
+        ui.engine.EV_KEY => {
+            let .Some(key) = penetra.input.from_host(e.a, e.mods) else { return }
+            if key.cmd && !key.ctrl && !key.alt && key.ch == 'v' { if sh.clipboard_read() is .Some(t) { k.app.paste(t) }; return }
+            k.app.key(key, k.frame)
+        }
+        ui.engine.EV_TEXT => { let t = ui.field_ime_text(sh.host_handle(), e); if t.is_empty() && e.b > 0i32 { k.app.text(std.text.from_scalar(e.b.to_u32())) } else { k.app.text(t) } }
+        ui.engine.EV_COMMIT => k.app.text(ui.field_ime_text(sh.host_handle(), e))
+        ui.engine.EV_PREEDIT => k.app.preedit(ui.field_ime_text(sh.host_handle(), e), std.num.max(e.a, 0i32).to_u64(), std.num.max(e.b, 0i32).to_u64())
+        ui.engine.EV_DOWN => { if ui.engine.button_from_mods(e.mods) is .Left { k.app.pointer_down(k.frame, x, y, (e.mods & 2u32) != 0u32, (e.mods & 1u32) != 0u32) } }
+        ui.engine.EV_UP => k.app.pointer_up()
+        ui.engine.EV_MOVE => {
+            k.px = x
+            k.py = y
+            k.app.pointer_move(k.frame, x, y)
+            let p = if k.frame.at(x, y) is .Some(i) { k.frame.hits[i].pointer } else { penetra.gfx.Pointer.Arrow }
+            if p != k.cursor { k.cursor = p; let _ = sh.set_cursor(match p { .Arrow => .Default, .Hand => .Pointer, .IBeam => .Text, .Across => .ResizeEW, .Down => .ResizeNS }) }
+        }
+        ui.engine.EV_SCROLL => k.app.wheel(k.px, k.py, x, y)
+        ui.engine.EV_A11Y_ACTION => {
+            let id = ui.engine.a11y_event_id(e).bits
+            let hit = k.frame.hits.find_index { h => penetra.access.id_of(h.key) == id }
+            if hit is .Some(i) { k.app.press(k.frame, i) }
+        }
+        ui.engine.EV_FOCUS => { k.app.poll_at = 0; k.app.dirty = true }
+        ui.engine.EV_BLUR => { k.app.pointer_up(); k.app.persist_at = .Some(k.app.now) }
+        _ => {}
+    }
+}
+
+fn Loop.resize(mut k: Loop, mut scene: ui.Scene<u8>, w: f32, h: f32) needs { ui.WindowHost } {
+    if w <= 0.0 || h <= 0.0 { return }
+    k.app.resize(w, h)
+    scene.input_with(mut k.frame, ui.Input.Resize { width: w, height: h }, paint_frame) { mut _f, move _m, move c => move c }
+}
+fn paint_frame(f: penetra.gfx.Frame<penetra.app.Do>, mut v: ui.View<u8>) { penetra.gfx.paint(f, mut v) }
+
+// ---- 台本による操作（試験と画像の記録用） ----
+
+/// `cmd+shift+p` のような表記を読む。
+fn Loop.settle(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, limit: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+    let from = ms()
+    loop {
+        k.pump()
+        k.effects(mut sh)
+        let _ = k.app.tick(ms())
+        k.effects(mut sh)
+        let waiting = k.app.job is .Some(_) || k.app.trial is .Some(_) || k.app.talk is .Some(_) || k.app.recheck_at is .Some(_)
+        if !waiting || ms() - from > limit { break }
+        std.sys.Clock.sleep(std.time.millis(4))
+    }
+    // 送り量の補正が落ち着くまで描く。
+    for _ in 0u64..3u64 { k.draw(mut sh, mut scene, true); if !k.app.dirty { break } }
+}
+
+fn Loop.script(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+    let text = std.sys.Fs.read_text(path) catch { _ => { std.sys.Stdio.eprintln("台本を読めません"); return 2 } }
+    k.settle(mut sh, mut scene, 0)
+    let n: u64 = 0
+    let began = ms()
+    for raw in text.split("\n") {
+        n += 1
+        let l = raw.trim()
+        if l.is_empty() || l.starts_with("#") { continue }
+        let cut = pen.find(l, " ") ?? l.len()
+        let cmd: str = l[0..cut].clone()
+        let arg: str = l[cut..l.len()].trim()
+        k.app.now = ms()
+        match cmd {
+            "key" => { let .Some(c) = penetra.input.chord(arg) else { std.sys.Stdio.eprintln("${n}: 不明なキー ${arg}"); return 2 }; k.app.key(c, k.frame) }
+            "text" => k.app.text(arg)
+            "preedit" => k.app.preedit(arg, arg.len(), arg.len())
+            "open" => k.app.folder = .Some(arg.clone())
+            "import" => k.app.import_from(arg)
+            "wait" => { k.settle(mut sh, mut scene, 180000); continue }
+            "sleep" => { let until = ms() + (std.text.parse_u64(arg) catch { _ => 0 }); while ms() < until { k.pump(); k.effects(mut sh); let _ = k.app.tick(ms()); std.sys.Clock.sleep(std.time.millis(4)) } }
+            "size" => {
+                let p = arg.split(" ")
+                if p.len() != 2 { return 2 }
+                let w = (std.text.parse_u64(p[0]) catch { _ => 1440 }).to_f32()
+                let h = (std.text.parse_u64(p[1]) catch { _ => 900 }).to_f32()
+                sh.set_logical_size(w.to_u32(), h.to_u32())
+                k.resize(mut scene, w, h)
+            }
+            "lang" => { k.app.set.lang = arg.clone() }
+            "theme" => { if k.app.set.dark != (arg == "dark") { k.app.act(.Theme) } }
+            "click" => {
+                let hit = k.frame.hits.find_index { h => h.key == arg || h.label == arg }
+                let .Some(i) = hit else { std.sys.Stdio.eprintln("${n}: 押せる場所がありません: ${arg}"); return 1 }
+                let r = k.frame.hits[i].r
+                k.app.pointer_down(k.frame, r.x + r.w / 2.0, r.y + r.h / 2.0, false, false)
+                k.app.pointer_up()
+            }
+            "shot" => { k.settle(mut sh, mut scene, 0); if !sh.screenshot(arg) { std.sys.Stdio.eprintln("画像を保存できません"); return 1 } }
+            "expect" => { if !k.frame.words().contains(arg) { std.sys.Stdio.eprintln("${n}: 画面にありません: ${arg}\n${k.frame.words()}"); return 1 } }
+            "code" => { let t = if k.app.buf() is .Some(b) { k.app.s.open[b].doc.text() } else { "" }; if !t.contains(arg) { std.sys.Stdio.eprintln("${n}: コードにありません: ${arg}"); return 1 } }
+            "absent" => { if k.frame.words().contains(arg) { std.sys.Stdio.eprintln("${n}: 画面に残っています: ${arg}"); return 1 } }
+            "trust" => k.app.act(.Trust)
+            // 強制終了の試験用: 画面の外でファイルが書き換わった状況と、いまの内容の書き出し。
+            "outside" => {
+                if k.app.buf() is .Some(b) {
+                    let at = std.path.join(k.app.s.root, k.app.s.open[b].path)
+                    let old = std.sys.Fs.read_text(at) catch { _ => "" }
+                    std.sys.Fs.write_atomic(at, "${old}${arg}\n") catch { std.sys.IoError { .. } => { return 1 } }
+                    let _ = k.app.s.poll_disk()
+                    k.app.s.sync()
+                }
+            }
+            "dump" => {
+                if k.app.buf() is .Some(b) {
+                    let at = std.path.join(k.app.s.root, k.app.s.open[b].path)
+                    let both: Vec<str> = [k.app.s.open[b].doc.text(), std.sys.Fs.read_text(at) catch { _ => "" }]
+                    say("${std.json.encode(both)}\n")
+                }
+            }
+            "report" => say("${std.json.encode(k.app.sum_up())}\n")
+            "fits" => { if !k.frame.cuts.is_empty() { std.sys.Stdio.eprintln("${n}: 収まらない文言: ${std.text.join(k.frame.cuts, " / ")}"); return 1 } }
+            "clear" => { let bad = k.frame.clashes(); if !bad.is_empty() { bad.truncate(4); std.sys.Stdio.eprintln("${n}: 画面に文字が重なっています: ${std.text.join(bad, " / ")}"); return 1 } }
+            "words" => say("${k.frame.words()}\n")
+            "time" => say("${arg} ${ms() - began} ms\n")
+            _ => { std.sys.Stdio.eprintln("${n}: 不明な命令 ${cmd}"); return 2 }
+        }
+        k.settle(mut sh, mut scene, 0)
+    }
+    0
+}
+
+/// 1 万行の編集と 1,000 件の指摘で、入力から描画完了までを測る。
+fn Loop.bench(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+    let .Some(b) = k.app.buf() else { std.sys.Stdio.eprintln("開いているファイルがありません"); return 1 }
+    k.settle(mut sh, mut scene, 0)
+    let lines = k.app.s.open[b].doc.lines.len()
+    k.app.focus = .Editor
+    let typed: Vec<u64> = []
+    let word = "let value = count + 1 "
+    for i in 0u64..200u64 {
+        if i % 20 == 0 { k.app.s.open[b].doc.sel = pen.text.Sel.at(k.app.s.open[b].doc.clamp(pen.text.pos(lines / 10 * (i / 20), 0))) }
+        let c: str = word[i % word.len()..i % word.len() + 1].clone()
+        let from = std.sys.Clock.now()
+        k.app.now = from / 1000000
+        k.app.text(c)
+        let _ = k.app.tick(k.app.now)
+        k.draw(mut sh, mut scene, true)
+        typed.push(std.sys.Clock.now() - from)
+        std.sys.Clock.sleep(std.time.millis(4))
+    }
+    let picked: Vec<u64> = []
+    let n = k.app.s.findings.len()
+    if n > 1 {
+        for i in 0u64..100u64 {
+            let key = k.app.s.findings[i * 37 % n].key.clone()
+            let from = std.sys.Clock.now()
+            k.app.now = from / 1000000
+            k.app.go_finding(key)
+            k.draw(mut sh, mut scene, true)
+            picked.push(std.sys.Clock.now() - from)
+        }
+    }
+    let out = "{\"lines\":${lines},\"findings\":${n},\"typing_us\":${micros(typed)},\"select_us\":${micros(picked)}}\n"
+    std.sys.Fs.write_atomic(path, out) catch { std.sys.IoError { .. } => { return 1 } }
+    0
+}
+fn micros(v: Vec<u64>) -> str { std.json.encode([x / 1000 for x in v]) }

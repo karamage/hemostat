@@ -1,0 +1,131 @@
+/// このパソコンで動くモデルとの通信。接続先はループバックに固定し、外部へ送る経路を持たない。
+/// OpenAI 互換の `/v1/chat/completions` を使う（LM Studio、llama.cpp、Ollama など）。
+namespace pen.local
+
+pub struct Failed { pub message: str }
+
+@derive(std.Json) pub struct Call {
+    pub port: u16
+    pub path: str = "/v1/chat/completions"
+    pub model: str
+    pub system: str
+    pub user: str
+    pub max_tokens: u64 = 4096
+}
+
+@derive(std.Json) priv struct Msg { role: str, content: str }
+@derive(std.Json) priv struct Body { model: str, messages: Vec<Msg>, max_tokens: u64, temperature: f64, stream: bool }
+
+priv const LIMIT: u64 = 4 * 1024 * 1024
+
+/// 応答を少しずつ `on_text` に渡す。最後まで届いたときだけ成功する。
+pub fn chat(c: Call, on_text: str -> ()) needs { std.sys.Net } fails { Failed } {
+    let body = std.json.encode(Body {
+        model: c.model.clone(), max_tokens: c.max_tokens, temperature: 0.0, stream: true
+        messages: [Msg { role: "system", content: c.system.clone() }, Msg { role: "user", content: c.user.clone() }]
+    })
+    let req = "POST ${c.path} HTTP/1.1\r\nHost: 127.0.0.1:${c.port}\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\nConnection: close\r\nContent-Length: ${body.len()}\r\n\r\n${body}"
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(c.port), .Some(std.os.Timespec { sec: 3, nsec: 0 })) catch {
+        std.sys.IoError { .. } => fail Failed { message: "127.0.0.1:${c.port} のモデルに接続できません" }
+    }
+    let r = try exchange(fd, req, on_text)
+    std.sys.Net.close_quiet(move fd)
+    r?
+}
+
+priv fn exchange(fd: std.os.Fd, req: str, on_text: str -> ()) needs { std.sys.Net } fails { Failed } {
+    std.sys.Net.send(fd, req) catch { std.sys.IoError { .. } => fail Failed { message: "モデルへの送信に失敗しました" } }
+    let raw = std.bytes.Bytes.new()
+    let w = Wire {}
+    let total: u64 = 0
+    loop {
+        raw.clear()
+        let n = std.sys.Net.recv(fd, mut raw) catch { std.sys.IoError { .. } => fail Failed { message: "モデルとの通信が切れました" } }
+        if n == 0 { break }
+        total += n
+        if total > LIMIT { fail Failed { message: "応答が長すぎるため中止しました" } }
+        for t in w.feed(raw.view_of())? { on_text(t) }
+        if w.done { break }
+    }
+    if !w.done { fail Failed { message: "応答が途中で終わりました" } }
+    if w.cut { fail Failed { message: "応答が長さの上限に達して途中で終わりました" } }
+}
+
+/// HTTP 応答とイベント列の読み取り。ネットワークなしで試験できるよう分けている。
+pub struct Wire {
+    pub done: bool = false
+    pub cut: bool = false
+    priv buf: Vec<u8> = []
+    priv text: Vec<u8> = []
+    priv head: bool = true
+    priv chunked: bool = false
+    priv left: u64 = 0
+    priv ended: bool = false
+}
+
+pub fn Wire.feed(mut w: Wire, bytes: [u8]) -> Vec<str> fails { Failed } {
+    if w.ended { return [] }
+    w.buf.push_bytes(bytes)
+    if w.head {
+        let s = std.text.from_utf8_lossy(w.buf.view_of())
+        let .Some(end) = pen.find(s, "\r\n\r\n") else { return [] }
+        let start: str = s[0..end].clone()
+        let head = std.text.ascii_lower_str(start)
+        if !head.starts_with("http/1.") || !(head.contains(" 200 ") || head.contains(" 200\r")) {
+            let line = head.split("\r\n")[0].clone()
+            fail Failed { message: "モデルがエラーを返しました（${line}）" }
+        }
+        w.chunked = head.contains("transfer-encoding: chunked")
+        w.head = false
+        w.buf.drop_front(end + 4)
+    }
+    if w.chunked { w.unchunk()? } else { let b = std.mem.take(mut w.buf); w.text.push_bytes(b.view_of()) }
+    w.events()
+}
+
+priv fn Wire.unchunk(mut w: Wire) fails { Failed } {
+    let at: u64 = 0
+    while at < w.buf.len() {
+        if w.left > 0 {
+            let n = std.num.min(w.left, w.buf.len() - at)
+            // チャンク末尾の CRLF 2 バイトも left に含めて数え、本文だけを移す。
+            let body = if w.left > 2 { std.num.min(n, w.left - 2) } else { 0 }
+            let piece = w.buf.view_range(at, at + body).to_vec()
+            w.text.push_bytes(piece.view_of())
+            w.left -= n
+            at += n
+            continue
+        }
+        let nl = at
+        while nl + 1 < w.buf.len() && !(w.buf[nl] == '\r' && w.buf[nl + 1] == '\n') { nl += 1 }
+        if nl + 1 >= w.buf.len() { break }
+        let size = std.text.from_utf8_lossy(w.buf.view_range(at, nl)).split(";")[0].trim()
+        let n = std.num.parse_u64_radix(size, 16u8) catch { _ => fail Failed { message: "応答の形式を読み取れません" } }
+        if n > LIMIT { fail Failed { message: "応答が長すぎるため中止しました" } }
+        at = nl + 2
+        if n == 0 { w.ended = true; break }
+        w.left = n + 2
+    }
+    w.buf.drop_front(at)
+}
+
+priv fn Wire.events(mut w: Wire) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..w.text.len() {
+        if w.text[i] != '\n' { continue }
+        let line = std.text.from_utf8_lossy(w.text.view_range(from, i)).trim()
+        from = i + 1
+        if !line.starts_with("data:") { continue }
+        let data = line[5..line.len()].trim()
+        if data == "[DONE]" { w.done = true; break }
+        let doc = std.json.Doc.parse(data) catch { std.json.Bad { .. } => continue }
+        let root = doc.root()
+        let .Some(cs) = root.get("choices") else { continue }
+        let .Some(c) = cs.at(0) else { continue }
+        if c.get("delta") is .Some(d) { if d.get("content") is .Some(t) { if t.as_str() is .Some(s) { if !s.is_empty() { out.push(s.clone()) } } } }
+        if c.get("finish_reason") is .Some(f) { if f.as_str() is .Some(why) { w.done = true; w.cut = why == "length" } }
+    }
+    w.text.drop_front(from)
+    move out
+}

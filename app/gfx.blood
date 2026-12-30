@@ -1,0 +1,261 @@
+/// 描画命令の一覧。画面の内容をデータとして組み立てるため、ウィンドウなしでも試験できる。
+namespace penetra.gfx
+
+@derive(Copy, Eq, Show) pub struct R { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> R { R { x, y, w, h } }
+pub fn R.right(r: R) -> f32 { r.x + r.w }
+pub fn R.bottom(r: R) -> f32 { r.y + r.h }
+pub fn R.has(r: R, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
+pub fn R.inset(r: R, dx: f32, dy: f32) -> R { R { x: r.x + dx, y: r.y + dy, w: r.w - dx * 2.0, h: r.h - dy * 2.0 } }
+
+/// 0xRRGGBB と不透明度。
+@derive(Copy, Eq, Show) pub struct Ink { pub rgb: u32, pub a: f32 = 1.0 }
+pub const CLEAR: Ink = Ink { rgb: 0u32, a: 0.0 }
+pub fn Ink.fade(i: Ink, a: f32) -> Ink { Ink { rgb: i.rgb, a: i.a * a } }
+
+@derive(Copy, Eq, Show) pub enum Face { Regular, Medium, Bold, Mono, MonoBold }
+
+pub enum Cmd {
+    Fill { r: R, ink: Ink, radius: f32, border: Ink, width: f32 }
+    Text { r: R, text: str, size: f32, face: Face, ink: Ink }
+}
+
+@derive(Copy, Eq, Show) pub enum Pointer { Arrow, Hand, IBeam, Across, Down }
+
+/// 押せる場所。`key` はキーボードで移動するときの目印、`label` は読み上げにも使う名前。
+pub struct Hit<A> { pub r: R, pub act: A, pub key: str, pub label: str, pub pointer: Pointer, pub stop: bool, pub clip: Option<R> = .None }
+
+/// 書体ごとの ASCII の送り幅。全角は 1em とみなす。
+pub struct Metrics { pub en: bool = false, pub tables: Vec<Table> = [], pub mono_w: f32 = 0.6012, pub ascent: f32 = 0.95 }
+pub struct Table { pub face: Face, pub size: f32, pub adv: Vec<f32>, pub wide: f32, pub marks: Vec<f32> = [] }
+/// 送り幅を個別に測る記号
+const MARKS: str = "⌘⇧⌥↩↓↑→✓✕–−…・■"
+
+/// 画面の文言として描くときの文字列。等幅で描くコードは訳さない。
+pub fn Metrics.say(m: Metrics, s: str, face: Face) -> str { if face is .Mono || face is .MonoBold { s.clone() } else { pen.words.say(s, m.en) } }
+pub fn Metrics.width(m: Metrics, s: str, size: f32, face: Face) -> f32 { m.advance(m.say(s, face), size, face) }
+/// 訳さずに測る。
+pub fn Metrics.advance(m: Metrics, s: str, size: f32, face: Face) -> f32 {
+    let mono = face is .Mono || face is .MonoBold
+    let t: Option<u64> = if mono { .None } else { m.tables.find_index { k => k.face == face && k.size == size } }
+    let w: f32 = 0.0
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b < 128 {
+            w += if mono { m.mono_w * size } else if t is .Some(k) { if b >= 32 && b < 127 { m.tables[k].adv[(b - 32).to_u64()] } else { 0.0 } } else { size * 0.54 }
+            i += 1
+        } else {
+            let next = std.text.next_grapheme(s, i)
+            let special: Option<u64> = if mono || t is .None { .None } else { let g: str = s[i..next].clone(); try MARKS.find(g) }
+            if special is .Some(p) && t is .Some(k) { w += m.tables[k].marks[p / 3]; i = next; continue }
+            let wide = std.text.str_width_range(s, i, next)
+            w += if mono { m.mono_w * size * std.num.max(wide, 1).to_f32() } else if wide >= 2 { if t is .Some(k) { m.tables[k].wide } else { size } } else { size * 0.6 }
+            i = next
+        }
+    }
+    w
+}
+
+/// 幅に収まらなければ末尾を「…」にする。
+pub fn Metrics.fit(m: Metrics, s0: str, size: f32, face: Face, max: f32) -> str {
+    let own = pen.words.is_raw(s0)
+    let s = m.say(s0, face)
+    if m.advance(s, size, face) <= max { return if own { s0.clone() } else { move s } }
+    let w: f32 = size
+    let i: u64 = 0
+    while i < s.len() {
+        let next = if s.byte(i) < 128 { i + 1 } else { std.text.next_grapheme(s, i) }
+        let g: str = s[i..next].clone()
+        w += m.advance(g, size, face)
+        if w > max { break }
+        i = next
+    }
+    let cut = "${s[0..i]}…"
+    if own { pen.words.raw(cut) } else { move cut }
+}
+
+/// 折り返し。英単語の途中では切らず、日本語は禁則（行頭に句読点を置かない）を守る。
+pub fn Metrics.wrap(m: Metrics, s0: str, size: f32, face: Face, max: f32) -> Vec<str> {
+    let own = pen.words.is_raw(s0)
+    let s = m.say(s0, face)
+    let out: Vec<str> = []
+    for para in s.split("\n") {
+        let from: u64 = 0
+        let i: u64 = 0
+        let w: f32 = 0.0
+        let brk: u64 = 0
+        while i < para.len() {
+            let b = para.byte(i)
+            let next = if b < 128 { i + 1 } else { std.text.next_grapheme(para, i) }
+            let g: str = para[i..next].clone()
+            let gw = m.advance(g, size, face)
+            if w + gw > max && i > from {
+                let hang = "、。，．）」』】！？ー…,.)]".contains(g)
+                if !hang {
+                    let cut = if brk > from { brk } else { i }
+                    // 開き括弧は次の行へ送る。
+                    while cut > from + 3 && ["（", "「", "『", "【"].any({ c => std.text.matches_at(para, cut - 3, c) }) { cut -= 3 }
+                    out.push(std.text.trim_end(para[from..cut]))
+                    from = cut
+                    while from < para.len() && para.byte(from) == ' ' { from += 1 }
+                    if from > i { i = from; w = 0.0; brk = from; continue }
+                    w = m.advance(para[from..i], size, face)
+                    brk = from
+                }
+            }
+            w += gw
+            i = next
+            if b == ' ' || b >= 128 { brk = i }
+            else if i < para.len() && para.byte(i) >= 128 { brk = i }
+        }
+        out.push(para[from..para.len()].clone())
+    }
+    if own { for l in mut out { l = pen.words.raw(l) } }
+    move out
+}
+
+pub struct Frame<A> {
+    /// 幅に収まらなかった画面の文言。試験で空であることを確かめる。
+    pub cuts: Vec<str> = []
+    pub w: f32
+    pub h: f32
+    pub m: Metrics
+    pub layers: Vec<Vec<Cmd>> = []
+    pub hits: Vec<Hit<A>> = []
+    /// 欄の中だけに描くときの範囲
+    pub clip: Option<R> = .None
+    pub on: u64 = 0
+    /// 変換候補の窓を出す位置
+    pub caret: Option<R> = .None
+    /// 各欄をどこまで送れるか。0 重ねる画面、1 左、2 右、3 下
+    pub limits: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+pub fn frame<A>(w: f32, h: f32, move m: Metrics) -> Frame<A> { Frame { w, h, m, layers: [[], [], [], [], [], []] } }
+
+/// 以降の描画先。数が大きいほど手前。0 本文、1 欄の中身、2 欄の枠と見出し、3 浮く部品、4 重ねる画面、5 知らせ。
+pub fn Frame.layer<A>(mut f: Frame<A>, n: u64) { f.on = n; f.clip = .None }
+priv fn Frame.put<A>(mut f: Frame<A>, move c: Cmd) { f.layers[f.on].push(move c) }
+/// 上下にはみ出すものは描かず、塗りは範囲で切る。
+priv fn Frame.cut<A>(f: Frame<A>, r: R) -> Option<R> {
+    let .Some(c) = f.clip else { return .Some(r) }
+    if r.bottom() <= c.y || r.y >= c.bottom() || r.x >= c.right() || r.right() <= c.x { return .None }
+    let x = std.num.max(r.x, c.x)
+    let y = std.num.max(r.y, c.y)
+    .Some(R { x, y, w: std.num.min(r.right(), c.right()) - x, h: std.num.min(r.bottom(), c.bottom()) - y })
+}
+
+pub fn Frame.fill<A>(mut f: Frame<A>, r: R, ink: Ink) { if r.w > 0.0 && r.h > 0.0 { if f.cut(r) is .Some(q) { f.put(.Fill { r: q, ink, radius: 0.0, border: CLEAR, width: 0.0 }) } } }
+pub fn Frame.round<A>(mut f: Frame<A>, r: R, ink: Ink, radius: f32) { f.boxed(r, ink, radius, CLEAR, 0.0) }
+pub fn Frame.boxed<A>(mut f: Frame<A>, r: R, ink: Ink, radius: f32, border: Ink, width: f32) { if r.w > 0.0 && r.h > 0.0 && f.cut(r) is .Some(_) { f.put(.Fill { r, ink, radius, border, width }) } }
+
+/// `y` は行の箱の上端。`h` の中で上下中央にそろえる。
+pub fn Frame.text<A>(mut f: Frame<A>, x: f32, y: f32, h: f32, s0: str, size: f32, face: Face, ink: Ink) -> f32 {
+    let s = f.m.say(s0, face)
+    let w = f.m.advance(s, size, face)
+    if !s.is_empty() && f.cut(rect(x, y, w + 1.0, h)) is .Some(_) {
+        let edge = if f.clip is .Some(c) { c.right() } else { f.w }
+        if x + w > edge + 1.0 && !(face is .Mono || face is .MonoBold || pen.words.is_raw(s0)) { f.cuts.push(s.clone()) }
+        let lh = size * 1.5
+        f.put(.Text { r: rect(x, y + (h - lh) / 2.0, w + size, lh), text: move s, size, face, ink })
+    }
+    w
+}
+pub fn Frame.text_in<A>(mut f: Frame<A>, x: f32, y: f32, h: f32, max: f32, s: str, size: f32, face: Face, ink: Ink) -> f32 {
+    if max < size { return 0.0 }
+    let t = f.m.fit(s, size, face, max)
+    if t.ends_with("…") && !(face is .Mono || face is .MonoBold || pen.words.is_raw(s)) && !f.m.say(s, face).ends_with("…") { f.cuts.push(f.m.say(s, face)) }
+    f.text(x, y, h, t, size, face, ink)
+}
+/// 右端 `x` にそろえる。
+pub fn Frame.text_right<A>(mut f: Frame<A>, x: f32, y: f32, h: f32, s: str, size: f32, face: Face, ink: Ink) -> f32 {
+    let w = f.m.width(s, size, face)
+    let _ = f.text(x - w, y, h, s, size, face, ink)
+    w
+}
+
+pub fn Frame.hit<A>(mut f: Frame<A>, r: R, move act: A, key: str, label: str) { f.hits.push(Hit { r, act, key: key.clone(), label: f.m.say(label, .Regular), pointer: .Hand, stop: true, clip: f.clip }) }
+pub fn Frame.area<A>(mut f: Frame<A>, r: R, move act: A, key: str, pointer: Pointer) { f.hits.push(Hit { r, act, key: key.clone(), label: "", pointer, stop: false, clip: f.clip }) }
+
+/// 手前に描いたものを優先して探す。
+pub fn Frame.at<A>(f: Frame<A>, x: f32, y: f32) -> Option<u64> {
+    let i = f.hits.len()
+    while i > 0 { i -= 1; let seen = if f.hits[i].clip is .Some(c) { c.has(x, y) } else { true }; if seen && f.hits[i].r.has(x, y) { return .Some(i) } }
+    .None
+}
+
+/// 試験用。同じ層で文字どうしが重なっている組を返す。
+pub fn Frame.clashes<A>(f: Frame<A>) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in f.layers {
+        let ts: Vec<(R, str)> = []
+        for c in l { if c is .Text { r, text, size } { ts.push((rect(r.x, r.y + r.h * 0.3, r.w - size, r.h * 0.4), text.clone())) } }
+        for i in 0..ts.len() {
+            for j in (i + 1)..ts.len() {
+                let p = ts[i].0
+                let q = ts[j].0
+                if p.x + 1.0 < q.right() && q.x + 1.0 < p.right() && p.y < q.bottom() && q.y < p.bottom() { out.push("${ts[i].1} | ${ts[j].1}") }
+            }
+        }
+    }
+    move out
+}
+
+/// 試験用。画面に出ている文字をすべてつなげる。
+pub fn Frame.words<A>(f: Frame<A>) -> str {
+    let out = ""
+    for l in f.layers { for c in l { if c is .Text { text } { out.push(text); out.push("\n") } } }
+    move out
+}
+
+priv fn face_id(x: Face) -> u8 {
+    match x { .Regular => ui.FACE_REGULAR, .Medium => ui.FACE_MEDIUM, .Bold => ui.FACE_SEMIBOLD, .Mono => ui.FACE_USER, .MonoBold => ui.FACE_USER + 1u8 }
+}
+
+pub fn paint<A>(f: Frame<A>, mut v: ui.View<u8>) {
+    v.stack("root", ui.Box.fill()) { mut v =>
+        let i: u64 = 0
+        for l in f.layers {
+            i += 1
+            v.col("layer${i}", ui.Box.fill()) { mut v =>
+                for c in l {
+                    if c is .Fill { r, ink, radius, border, width } {
+                        let _ = v.paint_rect(ui.PaintRect {
+                            at: ui.Rect.new(r.x, r.y, r.w, r.h), fill: ui.Color.from_rgb(ink.rgb, ink.a), radius
+                            border_w: width, border_color: ui.Color.from_rgb(border.rgb, border.a)
+                        })
+                    }
+                }
+                for c in l {
+                    if c is .Text { r, text, size, face, ink } {
+                        let _ = v.paint_text(text, ui.PaintText {
+                            at: ui.Rect.new(r.x, r.y, r.w, r.h), color: ui.Color.from_rgb(ink.rgb, ink.a)
+                            font: ui.Font { face: face_id(face), size_pt: size, explicit_face: true }
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 実際の書体を測る。
+pub fn measure(mut sh: ui.Window) -> Metrics needs { ui.WindowHost } {
+    let _ = sh.font(ui.FACE_USER, "SF Mono", 0u8) || sh.font(ui.FACE_USER, "Menlo", 0u8)
+    let _ = sh.font(ui.FACE_USER + 1u8, "SF Mono Semibold", 0u8) || sh.font(ui.FACE_USER + 1u8, "Menlo-Bold", 0u8)
+    let m = Metrics {}
+    for face in [Face.Regular, Face.Medium, Face.Bold] {
+        for size in [10.5f32, 11.0, 12.0, 13.0, 15.0, 20.0] {
+            let adv: Vec<f32> = []
+            for c in 32u32..127u32 { adv.push(sh.measure_text(std.text.repeat(std.text.from_scalar(c), 8), size, face_id(face), "") / 8.0) }
+            let marks: Vec<f32> = []
+            let p: u64 = 0
+            // 表にあるのは、UTF-8 で 3 バイトになる文字だけ。
+            while p < MARKS.len() { let g: str = MARKS[p..p + 3].clone(); marks.push(sh.measure_text(std.text.repeat(g, 4), size, face_id(face), "") / 4.0); p += 3 }
+            m.tables.push(Table { face, size, marks: move marks, adv: move adv, wide: sh.measure_text("連絡先を伏せる確認", size, face_id(face), "") / 9.0 })
+        }
+    }
+    let w = sh.measure_text("MMMMMMMMMMMMMMMMMMMM", 13.0, ui.FACE_USER, "") / 20.0 / 13.0
+    if w > 0.4 && w < 0.8 { m.mono_w = w }
+    move m
+}

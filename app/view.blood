@@ -1,0 +1,1473 @@
+/// 状態から画面を組み立てる。ここでは状態を変えず、押せる場所には必ず `Do` を付ける。
+namespace penetra.view
+
+@derive(Copy, Eq) enum Look { Solid, Plain, Ghost }
+
+fn raw(s: str) -> str { pen.words.raw(s) }
+/// 直前に置いた「押せる場所」に、読み上げ用の名前を付ける。
+fn named(mut f: penetra.gfx.Frame<penetra.app.Do>, s: str) { let n = f.hits.len(); if n > 0 { f.hits[n - 1].label = f.m.say(s, .Regular) } }
+fn r4(x: f32, y: f32, w: f32, h: f32) -> penetra.gfx.R { penetra.gfx.rect(x, y, w, h) }
+
+pub fn draw(a: penetra.app.App, move m: penetra.gfx.Metrics) -> penetra.gfx.Frame<penetra.app.Do> {
+    let t = if a.set.dark { penetra.theme.dark() } else { penetra.theme.light() }
+    let f: penetra.gfx.Frame<penetra.app.Do> = penetra.gfx.frame(a.w, a.h, move m)
+    f.m.en = a.english()
+    f.fill(r4(0.0, 0.0, a.w, a.h), t.bg)
+    editor(mut f, a, t)
+    if a.side_open { side(mut f, a, t) }
+    if a.insp_open { inspector(mut f, a, t) }
+    if a.bottom_open { bottom(mut f, a, t) }
+    f.layer(2)
+    top(mut f, a, t)
+    tabs(mut f, a, t)
+    banner(mut f, a, t)
+    status(mut f, a, t)
+    edges(mut f, a, t)
+    f.layer(3)
+    floating(mut f, a, t)
+    f.layer(4)
+    modal(mut f, a, t)
+    f.layer(5)
+    toast(mut f, a, t)
+    move f
+}
+
+// ---- 部品 ----
+
+fn over(f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App) -> bool { a.hover_at == .Some(f.hits.len()) }
+fn ring(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, key: str, radius: f32) {
+    if !a.at.is_empty() && a.at == key { f.boxed(r.inset(-2.0, -2.0), penetra.gfx.CLEAR, radius + 2.0, t.ring, 2.0) }
+}
+
+/// 文字のボタン。幅を返す。`hint` はキーの表記。
+fn button(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y: f32, h: f32, label: str, hint: str, key: str, act: penetra.app.Do, look: Look) -> f32 {
+    let w = button_width(f.m, label, hint)
+    let r = r4(x, y, w, h)
+    let hot = over(f, a)
+    let ink = match look {
+        .Solid => { f.round(r, if hot { t.text } else { t.compiler }, 5.0); t.on_solid }
+        .Plain => { f.boxed(r, if hot { t.hover } else { t.raised }, 5.0, t.line, 1.0); t.text }
+        .Ghost => { if hot { f.round(r, t.hover, 5.0) }; t.soft }
+    }
+    ring(mut f, a, t, r, key, 5.0)
+    let tw = f.text(x + 10.0, y, h, label, 12.0, .Medium, ink)
+    if !hint.is_empty() { let _ = f.text(x + 10.0 + tw + 7.0, y, h, hint, 11.0, .Regular, if look is .Solid { ink } else { t.faint }) }
+    f.hit(r, act.clone(), key, label)
+    w
+}
+fn button_width(m: penetra.gfx.Metrics, label: str, hint: str) -> f32 { m.width(label, 12.0, .Medium) + 20.0 + if hint.is_empty() { 0.0 } else { m.width(hint, 11.0, .Regular) + 7.0 } }
+
+fn tab(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y: f32, h: f32, label: str, count: u64, on: bool, key: str, act: penetra.app.Do) -> f32 {
+    let c: str = if count > 0 { "${count}" } else { "" }
+    let w = f.m.width(label, 12.0, .Medium) + 20.0 + if count > 0 { f.m.width(c, 11.0, .Regular) + 6.0 } else { 0.0 }
+    let r = r4(x, y, w, h)
+    if over(f, a) && !on { f.fill(r, t.hover) }
+    let tw = f.text(x + 10.0, y, h, label, 12.0, .Medium, if on { t.text } else { t.soft })
+    if count > 0 { let _ = f.text(x + 16.0 + tw, y, h, c, 11.0, .Regular, t.faint) }
+    if on { f.fill(r4(x + 10.0, y + h - 2.0, w - 20.0, 2.0), t.text) }
+    ring(mut f, a, t, r.inset(3.0, 5.0), key, 4.0)
+    f.hit(r, act.clone(), key, label)
+    w
+}
+
+/// 折り返した文章。次の y を返す。
+fn prose(mut f: penetra.gfx.Frame<penetra.app.Do>, x: f32, y0: f32, w: f32, s: str, size: f32, face: penetra.gfx.Face, ink: penetra.gfx.Ink) -> f32 {
+    let lh = (size * 1.6).round()
+    let y = y0
+    for l in f.m.wrap(s, size, face, w) { let _ = f.text(x, y, lh, l, size, face, ink); y += lh }
+    y
+}
+/// 出典の印。色だけに頼らず、必ず文字でも書く。
+fn origin(mut f: penetra.gfx.Frame<penetra.app.Do>, x: f32, y: f32, s: str, ink: penetra.gfx.Ink) -> f32 {
+    f.round(r4(x, y + 5.0, 6.0, 6.0), ink, 3.0)
+    let _ = f.text(x + 12.0, y, 16.0, s, 11.0, .Medium, ink)
+    y + 20.0
+}
+
+/// 1 行の入力欄。
+fn field(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, d: pen.text.Doc, hint: str, key: str, on: bool, ink: penetra.gfx.Ink) {
+    f.boxed(r, t.bg, 5.0, if on { ink } else { t.line }, if on { 1.5 } else { 1.0 })
+    let s = d.line(0)
+    let c = d.sel.caret.col
+    let pre: str = if on { a.pre.text.clone() } else { "" }
+    let shown = "${s[0..c]}${pre}${s[c..s.len()]}"
+    let at = c + if pre.is_empty() { 0 } else { std.num.min(a.pre.to, pre.len()) }
+    let cx = f.m.advance(shown[0..at], 13.0, .Regular)
+    let room = r.w - 20.0
+    let shift = std.num.max(cx - room + 2.0, 0.0)
+    // はみ出す左側は文字単位で落とす。
+    let from: u64 = 0
+    while from < shown.len() && f.m.advance(shown[0..from], 13.0, .Regular) < shift { from = std.text.next_grapheme(shown, from) }
+    let cut = f.m.advance(shown[0..from], 13.0, .Regular)
+    let x = r.x + 10.0
+    if on && pre.is_empty() && !d.sel.is_empty() {
+        let q = d.sel.range()
+        let x1 = x + std.num.max(f.m.advance(s[0..q.start.col], 13.0, .Regular) - cut, 0.0)
+        let x2 = x + std.num.min(f.m.advance(s[0..q.end.col], 13.0, .Regular) - cut, room)
+        f.fill(r4(x1, r.y + (r.h - 20.0) / 2.0, x2 - x1, 20.0), t.select)
+    }
+    if shown.is_empty() { let _ = f.text_in(x, r.y, r.h, room, hint, 13.0, .Regular, t.faint) }
+    else { let v: str = shown[from..shown.len()].clone(); let _ = f.text_in(x, r.y, r.h, room, raw(v), 13.0, .Regular, t.text) }
+    if !pre.is_empty() { let x1 = x + f.m.advance(s[0..c], 13.0, .Regular) - cut; f.fill(r4(x1, r.bottom() - 7.0, f.m.advance(pre, 13.0, .Regular), 1.0), t.text) }
+    if on {
+        let k = r4(x + cx - cut, r.y + (r.h - 18.0) / 2.0, 2.0, 18.0)
+        if a.blink { f.fill(k, t.text) }
+        f.caret = .Some(k)
+    }
+    f.hits.push(penetra.gfx.Hit { r, act: .Text, key: key.clone(), label: hint.clone(), pointer: .IBeam, stop: true, clip: f.clip })
+}
+
+fn severity_ink(t: penetra.theme.Theme, s: pen.finding.Severity) -> penetra.gfx.Ink {
+    match s { .Critical => t.bad, .High => t.bad, .Medium => t.report, _ => t.faint }
+}
+fn status_ink(t: penetra.theme.Theme, s: pen.finding.Status) -> penetra.gfx.Ink {
+    match s { .Open => t.faint, .Working => t.soft, .Recheck => t.report, .Confirmed => t.good }
+}
+fn outcome_ink(t: penetra.theme.Theme, o: pen.verify.Outcome) -> penetra.gfx.Ink {
+    match o { .Passed => t.good, .Failed => t.bad, .NotRun => t.faint, _ => t.report }
+}
+fn mark_of(o: pen.verify.Outcome) -> str { match o { .Passed => "✓", .Failed => "✕", .NotRun => "–", .Stopped => "■", .TimedOut => "■" } }
+
+/// 欄の見出しの背景と下線。
+fn head(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, r: penetra.gfx.R) {
+    f.fill(r, t.panel)
+    f.fill(r4(r.x, r.bottom() - 1.0, r.w, 1.0), t.line)
+}
+/// 欄の右端に、いま見えている割合を示す。
+fn bar(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, r: penetra.gfx.R, scroll: f32, total: f32) {
+    if total <= r.h + 1.0 { return }
+    let h = std.num.max(r.h * r.h / total, 24.0)
+    f.round(r4(r.right() - 7.0, r.y + (r.h - h) * std.num.clamp(scroll / (total - r.h), 0.0, 1.0), 4.0, h), t.faint.fade(0.5), 2.0)
+}
+
+// ---- 上の帯とタブ ----
+
+fn top(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let h = penetra.app.TOP
+    f.fill(r4(0.0, 0.0, a.w, h), t.panel)
+    f.fill(r4(0.0, h - 1.0, a.w, 1.0), t.line)
+    let demo = pen.demo.is_demo(a.s)
+    let name: str = std.path.file_name(a.s.root) ?? a.s.root
+    let x = 88.0 + f.text_in(88.0, 0.0, h, 220.0, name, 13.0, .Bold, t.text) + 10.0
+    if demo { x += f.text(x, 0.0, h, "同梱デモ（合成データ）", 11.0, .Regular, t.faint) + 12.0 }
+    // 中央: 何でも探せる入口
+    let w = std.num.min(a.w * 0.32, 420.0)
+    let r = r4(std.num.max((a.w - w) / 2.0, x + 8.0), 9.0, w, 26.0)
+    f.boxed(r, if over(f, a) { t.hover } else { t.bg }, 5.0, t.line, 1.0)
+    let _ = f.text_in(r.x + 10.0, r.y, r.h, w - 60.0, "ファイルを開く", 12.0, .Regular, t.faint)
+    let _ = f.text_right(r.right() - 10.0, r.y, r.h, "⌘P", 11.0, .Regular, t.faint)
+    f.hit(r, .PickFile, "top/files", "ファイルを開く")
+    // 右: 開閉と操作一覧
+    let right = a.w - 10.0
+    let items: Vec<(str, str, bool, penetra.app.Do)> = [
+        ("右", "右の欄を開閉", a.insp_open, .ToggleInsp), ("下", "下の欄を開閉", a.bottom_open, .ToggleBottom), ("左", "左の欄を開閉", a.side_open, .ToggleSide)
+    ]
+    for i in items {
+        right -= 28.0
+        let q = r4(right, 9.0, 26.0, 26.0)
+        if over(f, a) { f.round(q, t.hover, 5.0) }
+        pane_icon(mut f, r4(right + 5.0, 15.0, 16.0, 14.0), i.0, if i.2 { t.text } else { t.faint })
+        ring(mut f, a, t, q, "top/${i.0}", 5.0)
+        f.hit(q, i.3.clone(), "top/${i.0}", i.1)
+    }
+    let bw = button_width(f.m, "操作", "⇧⌘P")
+    let _ = button(mut f, a, t, right - bw - 6.0, 9.0, 26.0, "操作", "⇧⌘P", "top/commands", .PickCommand, .Ghost)
+}
+fn pane_icon(mut f: penetra.gfx.Frame<penetra.app.Do>, r: penetra.gfx.R, which: str, ink: penetra.gfx.Ink) {
+    f.boxed(r, penetra.gfx.CLEAR, 2.5, ink, 1.2)
+    let q = if which == "左" { r4(r.x, r.y, 6.0, r.h) } else if which == "右" { r4(r.right() - 6.0, r.y, 6.0, r.h) } else { r4(r.x, r.bottom() - 5.0, r.w, 5.0) }
+    f.round(q, ink, 2.0)
+}
+
+fn tabs(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let e = a.editor_rect()
+    let y = penetra.app.TOP
+    let h = penetra.app.TABS
+    f.fill(r4(e.x, y, e.w, h), t.panel)
+    let end = e.right()
+    // 右の欄を閉じているときは、次の一歩をここに出す。
+    if !a.insp_open {
+        if a.step() is .Some(s) {
+            let w = button_width(f.m, s.text, s.key)
+            if e.w > w + 160.0 { end -= w + 8.0; let _ = button(mut f, a, t, end, y + 5.0, 24.0, s.text, s.key, "top/step", s.act, .Solid) }
+        }
+    }
+    let x = e.x
+    let i: u64 = 0
+    let n = a.s.open.len()
+    let each = if n > 0 { std.num.min((end - e.x) / n.to_f32(), 220.0) } else { 0.0 }
+    for b in a.s.open {
+        let on = a.s.active == .Some(i)
+        let name: str = std.path.file_name(b.path) ?? b.path
+        let w = std.num.min(f.m.width(name, 12.0, .Regular) + 48.0, each)
+        let r = r4(x, y, w, h)
+        if on { f.fill(r, t.bg); f.fill(r4(x, y, w, 2.0), t.text) } else if over(f, a) { f.fill(r, t.hover) }
+        f.fill(r4(x + w - 1.0, y, 1.0, h), t.line)
+        let ink = if b.conflict is .Some(_) || b.missing { t.bad } else if on { t.text } else { t.soft }
+        let _ = f.text_in(x + 12.0, y, h, w - 40.0, name, 12.0, .Regular, ink)
+        f.hit(r, .Tab { index: i }, "top/tab${i}", b.path)
+        let q = r4(x + w - 25.0, y + 8.0, 18.0, 18.0)
+        let hot = over(f, a)
+        if hot { f.round(q, t.hover, 4.0) }
+        if b.dirty() && !hot { f.round(r4(q.x + 5.5, q.y + 5.5, 7.0, 7.0), ink, 3.5) } else if on || hot { let _ = f.text(q.x + 4.5, q.y, 18.0, "×", 13.0, .Regular, t.soft) }
+        f.area(q, .Close { index: i }, "top/close${i}", .Hand)
+        named(mut f, "閉じる")
+        x += w
+        i += 1
+    }
+    f.fill(r4(e.x, y + h - 1.0, e.w, 1.0), t.line)
+}
+
+fn banner(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let .Some(kind) = a.banner() else { return }
+    let e = a.editor_rect()
+    let r = r4(e.x, penetra.app.TOP + penetra.app.TABS, e.w, 38.0)
+    f.fill(r, t.raised)
+    f.fill(r4(r.x, r.y, 3.0, r.h), t.bad)
+    f.fill(r4(r.x, r.bottom() - 1.0, r.w, 1.0), t.line)
+    if kind == 1 { let _ = f.text_in(r.x + 14.0, r.y, r.h, r.w - 28.0, "このファイルは外部で削除されました。⌘S で保存すると作り直します", 12.0, .Regular, t.text); return }
+    let w1 = button_width(f.m, "自分の編集を残す", "")
+    let w2 = button_width(f.m, "外部の内容にする", "")
+    let x = r.right() - w1 - w2 - 18.0
+    let _ = f.text_in(r.x + 14.0, r.y, r.h, x - r.x - 24.0, "未保存の編集がある間に、外部でも変更されました", 12.0, .Regular, t.text)
+    let _ = button(mut f, a, t, x, r.y + 7.0, 24.0, "自分の編集を残す", "", "top/mine", .KeepMine, .Plain)
+    let _ = button(mut f, a, t, x + w1 + 8.0, r.y + 7.0, 24.0, "外部の内容にする", "", "top/disk", .KeepDisk, .Plain)
+}
+
+fn status(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let h = penetra.app.STATUS
+    let y = a.h - h
+    f.fill(r4(0.0, y, a.w, h), t.panel)
+    f.fill(r4(0.0, y, a.w, 1.0), t.line)
+    let x = 12.0
+    if a.job is .Some(j) { x += f.text(x, y, h, "${if j.testing { "テスト" } else { "型検査" }}を実行中 ${(a.now - std.num.min(j.since, a.now)) / 1000} 秒", 11.0, .Medium, t.compiler) + 16.0 }
+    if a.talk is .Some(k) { x += f.text(x, y, h, "AI の応答を待っています ${(a.now - std.num.min(k.since, a.now)) / 1000} 秒", 11.0, .Medium, t.model) + 16.0 }
+    if a.comp is .Some(_) { x += f.text(x, y, h, "続きを考えています", 11.0, .Regular, t.model) + 16.0 }
+    if a.trial is .Some(_) { x += f.text(x, y, h, "提案を写しで確認中", 11.0, .Regular, t.compiler) + 16.0 }
+    let lsp = if !a.s.trusted { "制限モード（コードは実行しません）" } else if !a.lsp.note.is_empty() { a.lsp.note.clone() } else if a.lsp.ready { "Blood v0.0.27" } else if a.lsp.id != 0 { "解析サーバーを準備中" } else { "解析なし" }
+    x += f.text(x, y, h, lsp, 11.0, .Regular, t.faint) + 16.0
+    let ex = a.w - 12.0
+    let sent = a.set.engine is .Command && a.set.consent
+    let net = if sent { "AI の依頼時だけ外部コマンドへ送信" } else { "外部への送信なし" }
+    let nw = f.m.width(net, 11.0, .Medium)
+    let r = r4(ex - nw - 8.0, y + 2.0, nw + 16.0, h - 4.0)
+    if over(f, a) { f.round(r, t.hover, 4.0) }
+    let _ = f.text(ex - nw, y, h, net, 11.0, .Medium, if sent { t.report } else { t.good })
+    f.hit(r, .Settings, "top/net", "送信の設定")
+    ex -= nw + 20.0
+    if a.buf() is .Some(i) {
+        let c = a.s.open[i].doc.sel.caret
+        let col = std.text.str_width(a.s.open[i].doc.line(c.line)[0..c.col]) + 1
+        let (p, q) = a.s.open[i].doc.selected_lines()
+        let more = if a.s.open[i].doc.sel.is_empty() { "" } else { "（${q - p + 1} 行を選択）" }
+        let at = "${c.line + 1} 行 ${col} 桁${more}${if a.s.open[i].doc.crlf { "　CRLF" } else { "" }}"
+        if ex - x > f.m.width(at, 11.0, .Regular) { let _ = f.text_right(ex, y, h, at, 11.0, .Regular, t.soft) }
+    }
+}
+
+fn edges(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let y = penetra.app.TOP
+    let h = a.h - y - penetra.app.STATUS
+    let e = a.editor_rect()
+    if a.side_open { f.fill(r4(a.side_w - 1.0, y, 1.0, h), t.line); f.area(r4(a.side_w - 4.0, y, 7.0, h), .Resize, "edge/side", .Across) }
+    if a.insp_open { f.fill(r4(e.right(), y, 1.0, h), t.line); f.area(r4(e.right() - 3.0, y, 7.0, h), .Resize, "edge/insp", .Across) }
+    if a.bottom_open { f.fill(r4(e.x, e.bottom(), e.w, 1.0), t.line); f.area(r4(e.x, e.bottom() - 3.0, e.w, 7.0), .Resize, "edge/bottom", .Down) }
+    // どの欄がキー入力を受けているかを、欄の上端の線で示す。
+    let r: Option<penetra.gfx.R> = match a.focus {
+        .Side => .Some(r4(0.0, y, a.side_w - 1.0, 2.0)), .Search => .Some(r4(0.0, y, a.side_w - 1.0, 2.0))
+        .Inspector => .Some(r4(e.right() + 1.0, y, a.insp_w - 1.0, 2.0)), .Ask => .Some(r4(e.right() + 1.0, y, a.insp_w - 1.0, 2.0))
+        .Bottom => .Some(r4(e.x, e.bottom(), e.w, 2.0)), _ => .None
+    }
+    if r is .Some(q) { f.fill(q, t.ring) }
+}
+
+// ---- 左の欄 ----
+
+fn side(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let y = penetra.app.TOP
+    let w = a.side_w - 1.0
+    let r = r4(0.0, y, w, a.h - y - penetra.app.STATUS)
+    f.layer(1)
+    f.fill(r, t.panel)
+    f.layer(2)
+    head(mut f, t, r4(0.0, y, w, penetra.app.HEAD))
+    let x = 4.0
+    x += tab(mut f, a, t, x, y, penetra.app.HEAD, "指摘", a.s.findings.len(), a.side is .Findings, "side/t1", .ShowSide { tab: .Findings })
+    x += tab(mut f, a, t, x, y, penetra.app.HEAD, "ファイル", 0, a.side is .Files, "side/t2", .ShowSide { tab: .Files })
+    let _ = tab(mut f, a, t, x, y, penetra.app.HEAD, "検索", 0, a.side is .Search, "side/t3", .ShowSide { tab: .Search })
+    let body = r4(0.0, y + penetra.app.HEAD, w, r.h - penetra.app.HEAD)
+    match a.side { .Findings => findings(mut f, a, t, body), .Files => files(mut f, a, t, body), .Search => search(mut f, a, t, body) }
+}
+
+fn findings(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) {
+    // 絞り込み
+    f.layer(2)
+    let counts: [u64; 4] = [0, 0, 0, 0]
+    for w in a.s.works { let k: u64 = match w.status { .Open => 0, .Working => 1, .Recheck => 2, .Confirmed => 3 }; if k > 0 { counts[k] += 1 } }
+    counts[0] = a.s.findings.len() - std.num.min(counts[1] + counts[2] + counts[3], a.s.findings.len())
+    let chips: Vec<(str, Option<pen.finding.Status>, u64)> = [("すべて", .None, 0), ("未確認", .Some(.Open), counts[0]), ("対応中", .Some(.Working), counts[1]), ("要再確認", .Some(.Recheck), counts[2]), ("確認済み", .Some(.Confirmed), counts[3])]
+    let x = r.x + 10.0
+    let y = r.y + 8.0
+    let k: u64 = 0
+    for c in chips {
+        let s: str = if c.2 > 0 { "${c.0} ${c.2}" } else { c.0.clone() }
+        let w = f.m.width(s, 11.0, .Regular) + 16.0
+        if x + w > r.right() - 8.0 { x = r.x + 10.0; y += 26.0 }
+        let on = a.filter == c.1 && !a.recent
+        let q = r4(x, y, w, 22.0)
+        f.boxed(q, if on { t.hover } else if over(f, a) { t.raised } else { penetra.gfx.CLEAR }, 11.0, if on { t.soft } else { t.line }, 1.0)
+        let _ = f.text(x + 8.0, y, 22.0, s, 11.0, .Regular, if on { t.text } else { t.soft })
+        ring(mut f, a, t, q, "side/f${k}", 11.0)
+        f.hit(q, .Filter { status: c.1 }, "side/f${k}", s)
+        x += w + 5.0
+        k += 1
+    }
+    let rw = f.m.width("最近", 11.0, .Regular) + 16.0
+    if x + rw > r.right() - 8.0 { x = r.x + 10.0; y += 26.0 }
+    let rq = r4(x, y, rw, 22.0)
+    f.boxed(rq, if a.recent { t.hover } else if over(f, a) { t.raised } else { penetra.gfx.CLEAR }, 11.0, if a.recent { t.soft } else { t.line }, 1.0)
+    let _ = f.text(x + 8.0, y, 22.0, "最近", 11.0, .Regular, if a.recent { t.text } else { t.soft })
+    ring(mut f, a, t, rq, "side/f9", 11.0)
+    f.hit(rq, .Recent, "side/f9", "最近扱った指摘")
+    let body = r4(r.x, y + 30.0, r.w, r.bottom() - y - 30.0)
+    // 見出しと重なる部分は、奥の層を隠すために塗り直す。
+    f.fill(r4(r.x, body.y - 1.0, r.w, 1.0), t.line)
+    f.layer(1)
+    f.clip = .Some(body)
+    let list = a.listed()
+    let top = body.y - a.scroll[1]
+    if a.s.findings.is_empty() {
+        let z = prose(mut f, r.x + 14.0, body.y + 16.0, r.w - 28.0, "Strix の実行結果を取り込むと、ここに指摘が並びます。元のファイルは変更しません。", 12.0, .Regular, t.soft) + 12.0
+        let _ = button(mut f, a, t, r.x + 14.0, z, 28.0, "結果を取り込む", "⌘I", "side/import", .Import, .Solid)
+        let _ = button(mut f, a, t, r.x + 14.0, z + 36.0, 28.0, "同梱デモを開く", "", "side/demo", .Demo, .Plain)
+        return
+    }
+    if list.is_empty() { let _ = prose(mut f, r.x + 14.0, body.y + 16.0, r.w - 28.0, "この状態の指摘はありません。", 12.0, .Regular, t.soft); return }
+    let first = (a.scroll[1] / 64.0).to_u64()
+    for i in first..std.num.min(first + (body.h / 64.0).to_u64() + 2, list.len()) {
+        let z = top + i.to_f32() * 64.0
+        let q = r4(r.x, z, r.w, 64.0)
+        let key = a.s.findings[list[i]].key.clone()
+        let on = key == a.s.selected
+        if on { f.fill(q, t.select) } else if over(f, a) { f.fill(q, t.hover) }
+        if on { f.fill(r4(q.x, q.y, 3.0, q.h), if a.focus is .Side { t.ring } else { t.soft }) }
+        f.fill(r4(q.x + 14.0, q.bottom() - 1.0, q.w - 14.0, 1.0), t.line)
+        let _ = f.text_in(q.x + 14.0, z + 9.0, 20.0, q.w - 26.0, raw(a.s.findings[list[i]].title), 13.0, .Medium, t.text)
+        let sev = a.s.findings[list[i]].severity
+        let w1 = f.text(q.x + 14.0, z + 33.0, 18.0, sev.label(), 11.0, .Bold, severity_ink(t, sev))
+        let st = a.s.status(key)
+        let label: str = if a.s.peek(key) is .Some(w) { if a.s.works[w].merged.is_empty() { st.label() } else { "統合済み" } } else { st.label() }
+        let w2 = f.text_right(q.right() - 12.0, z + 33.0, 18.0, label, 11.0, .Medium, status_ink(t, st))
+        let ls = a.s.locations(key)
+        let at: str = if ls.is_empty() || ls[0].start == 0 { "位置未確認" } else { "${std.path.file_name(ls[0].file) ?? ls[0].file}:${ls[0].start}${if ls.len() > 1 { " ほか ${ls.len() - 1}" } else { "" }}" }
+        let _ = f.text_in(q.x + 22.0 + w1, z + 33.0, 18.0, q.w - 46.0 - w1 - w2, at, 11.0, .Regular, if on { t.soft } else { t.faint })
+        f.area(q, .Select { key: key.clone() }, "side/x${i}", .Hand)
+        named(mut f, raw("${a.s.findings[list[i]].title} ${f.m.say(sev.label(), .Regular)} ${f.m.say(at, .Regular)} ${f.m.say(label, .Regular)}"))
+    }
+    let z = top + list.len().to_f32() * 64.0 + 14.0
+    if z < body.bottom() {
+        for run in a.s.runs {
+            let _ = f.text_in(r.x + 14.0, z, 18.0, r.w - 26.0, "取込元 ${run.name}", 11.0, .Medium, t.report)
+            z += 18.0
+            let _ = f.text_in(r.x + 14.0, z, 18.0, r.w - 26.0, "${run.restored} 件を復元${if run.skipped > 0 { "、${run.skipped} 件は読めず" } else { "" }}", 11.0, .Regular, if run.skipped > 0 { t.bad } else { t.faint })
+            z += 20.0
+            for w in run.warnings { z = prose(mut f, r.x + 14.0, z, r.w - 26.0, w, 11.0, .Regular, t.soft) + 4.0; if z > body.bottom() { break } }
+            z += 8.0
+            if z > body.bottom() { break }
+        }
+    }
+    bar(mut f, t, body, a.scroll[1], list.len().to_f32() * 64.0)
+}
+
+fn files(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) {
+    f.layer(1)
+    f.clip = .Some(r)
+    let y = r.y + 6.0 - a.scroll[1]
+    let dir = ""
+    let active: str = if a.buf() is .Some(i) { a.s.open[i].path.clone() } else { "" }
+    // ルート直下を先に、続けてフォルダごとに並べる。
+    for pass in 0u64..2u64 {
+        for p in a.s.files {
+            let cut = pen.rfind(p, "/")
+            if (cut is .None) != (pass == 0) { continue }
+            let d: str = if cut is .Some(c) { p[0..c].clone() } else { "" }
+            if d != dir {
+                if y > r.y - 30.0 && y < r.bottom() { let _ = f.text_in(r.x + 14.0, y + 4.0, 22.0, r.w - 26.0, d, 11.0, .Medium, t.faint) }
+                y += 28.0
+                dir = d.clone()
+            }
+            if y > r.y - 26.0 && y < r.bottom() {
+                let q = r4(r.x, y, r.w, 26.0)
+                let on = p == active
+                if on { f.fill(q, t.select) } else if over(f, a) { f.fill(q, t.hover) }
+                let name: str = std.path.file_name(p) ?? p
+                let x = r.x + if d.is_empty() { 14.0 } else { 26.0 }
+                let n = a.s.findings.count { g => g.locations.any { l => l.file == p } }
+                let dirty = if a.s.find(p) is .Some(i) { a.s.open[i].dirty() } else { false }
+                if n > 0 { let _ = f.text_right(q.right() - 14.0, y, 26.0, "${n}", 11.0, .Medium, t.report) }
+                if dirty { f.round(r4(q.right() - 38.0, y + 10.0, 6.0, 6.0), t.text, 3.0) }
+                let _ = f.text_in(x, y, 26.0, q.right() - x - 44.0, name, 12.0, .Regular, if on { t.text } else { t.soft })
+                ring(mut f, a, t, q.inset(4.0, 2.0), "side/${p}", 4.0)
+                f.hit(q, .Open { path: p.clone() }, "side/${p}", p)
+            }
+            y += 26.0
+        }
+    }
+    bar(mut f, t, r, a.scroll[1], y + a.scroll[1] - r.y + 20.0)
+    f.limits[1] = std.num.max(y + a.scroll[1] - r.y + 20.0 - r.h, 0.0)
+}
+
+fn search(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) {
+    f.layer(2)
+    f.fill(r4(r.x, r.y, r.w, 66.0), t.panel)
+    field(mut f, a, t, r4(r.x + 10.0, r.y + 9.0, r.w - 20.0, 28.0), a.query, "作業領域を検索", "side/query", a.focus is .Search, t.ring)
+    let q = a.query.text()
+    let _ = f.text(r.x + 12.0, r.y + 41.0, 18.0, if q.len() < 2 { "2 文字以上で検索します" } else if a.hits.len() >= 500 { "500 件以上（先頭だけを表示）" } else { "${a.hits.len()} 件" }, 11.0, .Regular, t.faint)
+    let body = r4(r.x, r.y + 66.0, r.w, r.h - 66.0)
+    f.layer(1)
+    f.clip = .Some(body)
+    let y = body.y - a.scroll[1]
+    let path = ""
+    let i: u64 = 0
+    for h in a.hits {
+        if h.path != path { path = h.path.clone(); if y > body.y - 30.0 && y < body.bottom() { let _ = f.text_in(r.x + 12.0, y + 4.0, 20.0, r.w - 24.0, path, 11.0, .Medium, t.soft) }; y += 26.0 }
+        if y > body.y - 26.0 && y < body.bottom() {
+            let g = r4(r.x, y, r.w, 24.0)
+            if over(f, a) { f.fill(g, t.hover) }
+            let w = f.text(r.x + 20.0, y, 24.0, "${h.line + 1}", 11.0, .Regular, t.faint)
+            let _ = f.text_in(r.x + 28.0 + w, y, 24.0, r.w - 40.0 - w, h.text, 12.0, .Mono, t.text)
+            ring(mut f, a, t, g.inset(4.0, 2.0), "side/hit${i}", 4.0)
+            f.hit(g, .Jump { path: h.path.clone(), line: h.line, col: h.col }, "side/hit${i}", "${h.path} ${h.line + 1} 行 ${h.text}")
+        }
+        y += 24.0
+        i += 1
+    }
+    f.limits[1] = std.num.max(y + a.scroll[1] - body.y + 10.0 - body.h, 0.0)
+    bar(mut f, t, body, a.scroll[1], y + a.scroll[1] - body.y + 10.0)
+}
+
+// ---- エディタ ----
+
+fn token_ink(t: penetra.theme.Theme, k: penetra.lexer.Kind) -> penetra.gfx.Ink {
+    match k {
+        .Plain => t.text, .Keyword => t.keyword, .Effect => t.model, .Type => t.kind, .Call => t.call
+        .Str => t.string, .Num => t.number, .Comment => t.comment, .Attr => t.soft
+    }
+}
+
+/// 色分けした 1 行。見えない左右は描かない。
+fn code(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x: f32, y: f32, s: str, block: bool, blood: bool, left: f32, right: f32) {
+    let b = block
+    let cell = f.m.mono_w * penetra.app.CODE
+    for k in penetra.lexer.lex(s, mut b, blood) {
+        let x1 = x + pen.text.vcol(s, k.from).to_f32() * cell
+        if x1 > right { break }
+        let part: str = s[k.from..k.to].clone()
+        if part.trim_view().is_empty() { continue }
+        if x1 + (part.len().to_f32() + 1.0) * cell < left { continue }
+        // 長い行の 1 語も、画面の幅を大きく超える分は切る。
+        if part.len() > 1200 { let c = std.text.floor_char_boundary(part, 1200); part = part[0..c].clone() }
+        let shown: str = if part.contains("\t") { part.replace("\t", "    ") } else { move part }
+        let _ = f.text(x1, y, penetra.app.LINE, shown, penetra.app.CODE, .Mono, token_ink(t, k.kind))
+    }
+}
+
+fn editor(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let r = a.editor_rect()
+    f.layer(0)
+    let .Some(b) = a.buf() else {
+        let y = r.y + r.h / 2.0 - 60.0
+        let w = std.num.min(r.w - 60.0, 380.0)
+        let x = r.x + (r.w - w) / 2.0
+        let z = prose(mut f, x, y, w, "左の一覧から指摘を選ぶか、ファイルを開いてください。", 13.0, .Regular, t.soft) + 12.0
+        let bw = button(mut f, a, t, x, z, 28.0, "ファイルを開く", "⌘P", "top/open", .PickFile, .Plain)
+        let _ = button(mut f, a, t, x + bw + 8.0, z, 28.0, "フォルダを開く", "⌘O", "top/folder", .OpenFolder, .Plain)
+        return
+    }
+    f.clip = .Some(r)
+    f.area(r, .Text, "editor", .IBeam)
+    let v = a.view()
+    let gaps = a.gaps()
+    let lh = penetra.app.LINE
+    let cell = f.m.mono_w * penetra.app.CODE
+    let gx = a.gutter()
+    let x0 = r.x + gx - v.left
+    let path = a.s.open[b].path.clone()
+    let blood = path.ends_with(".blood")
+    let n = a.s.open[b].doc.lines.len()
+    let total = penetra.app.row_of(gaps, n - 1) + 1
+    let first = (v.top / lh).to_u64()
+    let last = std.num.min(first + (r.h / lh).to_u64() + 2, total)
+        let sel = a.s.open[b].doc.sel.range()
+    let caret = a.s.open[b].doc.sel.caret
+    let on = a.focus is .Editor
+    let change = a.file_change(path)
+    let spans = reported(a, a.s.open[b].doc, path)
+    let diags = a.diags(path)
+    let find: str = if a.modal is .Find { a.field.text() } else { "" }
+    let gut = r4(r.x, r.y, gx - 8.0, r.h)
+    f.layer(1)
+    f.fill(gut, t.bg)
+    f.layer(0)
+    f.clip = .Some(r)
+    for row in first..last {
+        let y = r.y + row.to_f32() * lh - v.top
+        match penetra.app.row_at(gaps, row, n - 1) {
+            .Gap { index, k } => gap_row(mut f, a, t, r, gaps[index], k, change ?? (0, 0, 0), y, x0, blood)
+            .Line { n: l } => {
+                let s = a.s.open[b].doc.line(l)
+                let ink = t.faint
+                // 行の背景: 報告された行、消える行、採用した行
+                let tag = line_state(a, a.s.open[b].doc, change, l)
+                if tag == 1 {
+                    f.fill(r4(r.x, y, r.w, lh), wash(t, t.bad))
+                    if partner(a, a.s.open[b].doc, change, l) is .Some(o) { changed(mut f, s, o, x0, y, t.bad) }
+                }
+                if tag == 2 { f.fill(r4(r.x, y, r.w, lh), t.good.fade(if t.dark { 0.04 } else { 0.08 })) }
+                let hit = spans.any { p => l >= p.0 && l < p.1 }
+                if hit && tag != 1 { f.fill(r4(r.x, y, r.w, lh), t.report.fade(if t.dark { 0.06 } else { 0.14 })) }
+                if on && caret.line == l && a.s.open[b].doc.sel.is_empty() && tag == 0 && !hit { f.fill(r4(r.x, y, r.w, lh), t.panel) }
+                if !find.is_empty() { matches(mut f, t, s, find, x0, y, cell) }
+                if !a.s.open[b].doc.sel.is_empty() && l >= sel.start.line && l <= sel.end.line {
+                    let p = if l == sel.start.line { pen.text.vcol(s, sel.start.col) } else { 0 }
+                    let q = if l == sel.end.line { pen.text.vcol(s, sel.end.col) } else { pen.text.vcol(s, s.len()) + 1 }
+                    f.fill(r4(x0 + p.to_f32() * cell, y, (q - p).to_f32() * cell, lh), if on { t.select } else { t.select.fade(0.6) })
+                }
+                for d in diags {
+                    if l < d.range.start.line || l > d.range.end.line { continue }
+                    let p = if l == d.range.start.line { pen.text.vcol(s, std.num.min(d.range.start.col, s.len())) } else { 0 }
+                    let q = if l == d.range.end.line { pen.text.vcol(s, std.num.min(d.range.end.col, s.len())) } else { pen.text.vcol(s, s.len()) }
+                    wave(mut f, x0 + p.to_f32() * cell, y + lh - 3.0, std.num.max(q, p + 1).to_f32() * cell - p.to_f32() * cell, if d.level is .Error { t.bad } else { t.compiler })
+                }
+                if on && !a.pre.text.is_empty() && caret.line == l {
+                    let shown = "${s[0..caret.col]}${a.pre.text}${s[caret.col..s.len()]}"
+                    code(mut f, t, x0, y, shown, l < a.inside.2.len() && a.inside.2[l], blood, r.x, r.right())
+                    let p = pen.text.vcol(shown, caret.col).to_f32()
+                    let q = pen.text.vcol(shown, caret.col + a.pre.text.len()).to_f32()
+                    f.fill(r4(x0 + p * cell, y + lh - 2.0, (q - p) * cell, 1.0), t.text)
+                    let k = pen.text.vcol(shown, caret.col + std.num.min(a.pre.to, a.pre.text.len())).to_f32()
+                    cursor(mut f, a, t, r4(x0 + k * cell, y + 1.0, 2.0, lh - 2.0), true)
+                } else {
+                    code(mut f, t, x0, y, s, l < a.inside.2.len() && a.inside.2[l], blood, r.x, r.right())
+                    if caret.line == l {
+                        let gs = a.ghost_lines()
+                        if gs.len() > 0 {
+                            let gw = f.text(x0 + pen.text.vcol(s, caret.col).to_f32() * cell, y, lh, gs[0], penetra.app.CODE, .Mono, t.model.fade(0.75))
+                            let _ = f.text(x0 + pen.text.vcol(s, caret.col).to_f32() * cell + gw + 16.0, y, lh, "Tab で採用（AI の推測）", 11.0, .Regular, t.faint)
+                        }
+                    }
+                    if caret.line == l && !(a.modal is .Prompt) { cursor(mut f, a, t, r4(x0 + pen.text.vcol(s, caret.col).to_f32() * cell, y + 1.0, 2.0, lh - 2.0), on) }
+                }
+                if tag == 2 { accepted_mark(mut f, a, t, r, change, l, y, x0 + pen.text.vcol(s, s.len()).to_f32() * cell, a.s.open[b].doc) }
+                f.layer(1)
+                f.clip = .Some(r)
+                if tag == 1 { f.fill(r4(r.x, y, gx - 8.0, lh), wash(t, t.bad)); let _ = f.text(r.x + 6.0, y, lh, "−", 12.0, .Mono, t.bad) }
+                if tag == 2 { f.fill(r4(r.x + gx - 12.0, y, 3.0, lh), t.good) }
+                if hit { f.round(r4(r.x + 7.0, y + 6.0, 8.0, 8.0), t.report, 4.0) }
+                let worst = diags.any { d => d.range.start.line == l }
+                if worst && !hit { f.fill(r4(r.x + 7.0, y + 6.0, 8.0, 8.0), if diags.any({ d => d.range.start.line == l && d.level is .Error }) { t.bad } else { t.compiler }) }
+                if on && caret.line == l { ink = t.text }
+                let _ = f.text_right(r.x + gx - 18.0, y, lh, "${l + 1}", 11.0, .Mono, ink)
+                f.layer(0)
+                f.clip = .Some(r)
+            }
+        }
+    }
+    f.layer(1)
+    f.clip = .Some(r)
+    let tall = total.to_f32() * lh
+    if tall > r.h { bar(mut f, t, r, v.top, tall + r.h * 0.5) }
+}
+
+/// 1 行の中で実際に変わる部分を濃くする。
+fn changed(mut f: penetra.gfx.Frame<penetra.app.Do>, s: str, other: str, x: f32, y: f32, ink: penetra.gfx.Ink) {
+    let cell = f.m.mono_w * penetra.app.CODE
+    for k in pen.propose.differs(s, other) {
+        let p = pen.text.vcol(s, k.0)
+        f.fill(r4(x + p.to_f32() * cell, y, (pen.text.vcol(s, k.1) - p).to_f32() * cell, penetra.app.LINE), ink.fade(0.22))
+    }
+}
+/// 提案で消える行に対応する、新しい行。
+fn partner(a: penetra.app.App, d: pen.text.Doc, c: Option<(u64, u64, u64)>, l: u64) -> Option<str> {
+    let .Some(k) = c else { return .None }
+    for h in a.s.works[k.0].proposals[k.1].files[k.2].hunks {
+        if !(h.state is .Pending) { continue }
+        let .Some(m) = d.mark(h.id) else { continue }
+        let from = m.start.line + if h.lead { 1 } else { 0 }
+        let ns = h.new_lines()
+        if l >= from && l < from + ns.len() && h.old_lines().len() == ns.len() { return .Some(ns[l - from].clone()) }
+    }
+    .None
+}
+
+/// 差分の地の色。暗い地と明るい地で同じ強さに見えるよう、濃さを変える。
+fn wash(t: penetra.theme.Theme, ink: penetra.gfx.Ink) -> penetra.gfx.Ink { ink.fade(if t.dark { 0.08 } else { 0.15 }) }
+
+/// 点を並べた下線。コンパイラの診断だけに使う。
+fn wave(mut f: penetra.gfx.Frame<penetra.app.Do>, x: f32, y: f32, w: f32, ink: penetra.gfx.Ink) {
+    let i: f32 = 0.0
+    let up = false
+    while i < std.num.min(w, 1600.0) { f.fill(r4(x + i, if up { y } else { y + 1.0 }, 2.0, 1.5), ink); i += 2.0; up = !up }
+}
+fn cursor(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, on: bool) {
+    if !on { return }
+    if a.blink { f.fill(r, t.text) }
+    f.caret = .Some(r)
+}
+fn matches(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, s: str, q: str, x: f32, y: f32, cell: f32) {
+    let p: u64 = 0
+    loop {
+        let h: Option<u64> = try std.text.find_fold_from(s, q, p)
+        let .Some(c) = h else { break }
+        let end = std.num.min(c + q.len(), s.len())
+        let from = pen.text.vcol(s, c)
+        f.boxed(r4(x + from.to_f32() * cell, y + 1.0, (pen.text.vcol(s, end) - from).to_f32() * cell, 18.0), t.report.fade(0.25), 2.0, t.report.fade(0.6), 1.0)
+        p = std.num.max(end, c + 1)
+        if p >= s.len() { break }
+    }
+}
+
+/// 選択中の指摘が指す行（現在の位置に読み替えたもの）。
+fn reported(a: penetra.app.App, d: pen.text.Doc, path: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for l in a.s.locations(a.s.selected) {
+        if l.file != path { continue }
+        match pen.finding.place(d, l) { .Exact { line, end } => out.push((line, end)), .Moved { line, end } => out.push((line, end)), .Changed { line, end } => out.push((line, end)), _ => {} }
+    }
+    move out
+}
+
+/// 0 変更なし、1 提案で消える行、2 採用した行
+fn line_state(a: penetra.app.App, d: pen.text.Doc, c: Option<(u64, u64, u64)>, l: u64) -> u64 {
+    let .Some(k) = c else { return 0 }
+    for h in a.s.works[k.0].proposals[k.1].files[k.2].hunks {
+        if h.state is .Rejected || h.state is .Stale { continue }
+        let .Some(m) = d.mark(h.id) else { continue }
+        let from = m.start.line + if h.lead { 1 } else { 0 }
+        let n = if h.state is .Pending { h.old_lines().len() } else { h.new_lines().len() }
+        if l >= from && l < from + n { return if h.state is .Pending { 1 } else { 2 } }
+    }
+    0
+}
+
+fn accepted_mark(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, c: Option<(u64, u64, u64)>, l: u64, y: f32, end: f32, d: pen.text.Doc) {
+    let .Some(k) = c else { return }
+    let i: u64 = 0
+    for h in a.s.works[k.0].proposals[k.1].files[k.2].hunks {
+        if h.state is .Accepted {
+            if d.mark(h.id) is .Some(m) {
+                if m.start.line + (if h.lead { 1 } else { 0 }) == l {
+                    let w = f.m.width("戻す", 11.0, .Medium) + 16.0
+                    let x = r.right() - w - 12.0
+                    // コードに重なる行では、マウスを載せたときだけ出す。右の欄からはいつでも戻せる。
+                    if end > x - 4.0 && !r4(r.x, y, r.w, penetra.app.LINE).has(a.px, a.py) { i += 1; continue }
+                    f.layer(1)
+                    f.clip = .Some(r)
+                    f.boxed(r4(x, y + 1.0, w, 18.0), if over(f, a) { t.hover } else { t.raised }, 4.0, t.line, 1.0)
+                    let _ = f.text(x + 8.0, y, 20.0, "戻す", 11.0, .Medium, t.good)
+                    f.area(r4(x, y + 1.0, w, 18.0), .Revert { file: k.2, hunk: i }, "top/undo${i}", .Hand)
+                    named(mut f, raw("${f.m.say("戻す", .Regular)} ${f.m.say("${l + 1} 行", .Regular)}"))
+                    f.layer(0)
+                    f.clip = .Some(r)
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+fn gap_row(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, g: penetra.app.Gap, k: u64, c: (u64, u64, u64), y: f32, x0: f32, blood: bool) {
+    let lh = penetra.app.LINE
+    if g.hunk == std.u64.MAX {
+        let ls = a.ghost_lines()
+        if k + 1 < ls.len() { let _ = f.text(x0, y, lh, ls[k + 1], penetra.app.CODE, .Mono, t.model.fade(0.75)) }
+        return
+    }
+    if !g.bar {
+        f.fill(r4(r.x, y, r.w, lh), wash(t, t.good))
+        let ls = a.s.works[c.0].proposals[c.1].files[c.2].hunks[g.hunk].new_lines()
+        if k < ls.len() {
+            let os = a.s.works[c.0].proposals[c.1].files[c.2].hunks[g.hunk].old_lines()
+            if os.len() == ls.len() { changed(mut f, ls[k], os[k], x0, y, t.good) }
+        }
+        if k < ls.len() { code(mut f, t, x0, y, ls[k], false, blood, r.x, r.right()) }
+        f.layer(1)
+        f.clip = .Some(r)
+        f.fill(r4(r.x, y, a.gutter() - 8.0, lh), wash(t, t.good))
+        let _ = f.text(r.x + 6.0, y, lh, "+", 12.0, .Mono, t.good)
+        f.layer(0)
+        f.clip = .Some(r)
+        return
+    }
+    let all = a.hunks()
+    let at = all.find_index { h => h.0 == c.2 && h.1 == g.hunk }
+    let on = a.hunk.0 == c.2 && a.hunk.1 == g.hunk
+    f.layer(1)
+    f.clip = .Some(r)
+    f.fill(r4(r.x, y, r.w, lh), t.raised)
+    f.fill(r4(r.x, y, 3.0, lh), if on { t.model } else { t.line })
+    let x = r.x + 14.0
+    let who = if a.s.works[c.0].proposals[c.1].source is .Recorded { "収録済みの提案" } else { "AI の提案" }
+    x += f.text(x, y, lh, "${who} ${(at ?? 0) + 1} / ${all.len()}", 11.0, .Medium, t.model) + 14.0
+    let bs: Vec<(str, str, penetra.app.Do)> = [("採用", "⌘Y", .Accept { file: c.2, hunk: g.hunk }), ("却下", "⌘N", .Reject { file: c.2, hunk: g.hunk })]
+    for b in bs {
+        let hint: str = if on { b.1.clone() } else { "" }
+        let w = f.m.width(b.0, 11.0, .Medium) + 14.0 + if on { f.m.width(hint, 10.5, .Regular) + 5.0 } else { 0.0 }
+        if over(f, a) { f.round(r4(x, y + 1.0, w, 18.0), t.hover, 4.0) }
+        let tw = f.text(x + 7.0, y, lh, b.0, 11.0, .Medium, t.text)
+        if on { let _ = f.text(x + 12.0 + tw, y, lh, hint, 10.5, .Regular, t.faint) }
+        f.area(r4(x, y, w, lh), b.2.clone(), "top/hunk", .Hand)
+        named(mut f, b.0)
+        x += w + 4.0
+    }
+    f.layer(0)
+    f.clip = .Some(r)
+}
+
+// ---- 右の欄 ----
+
+fn inspector(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let y = penetra.app.TOP
+    let x = a.w - a.insp_w + 1.0
+    let w = a.insp_w - 1.0
+    let r = r4(x, y, w, a.h - y - penetra.app.STATUS)
+    f.layer(1)
+    f.fill(r, t.panel)
+    f.layer(2)
+    head(mut f, t, r4(x, y, w, penetra.app.HEAD))
+    let tx = x + 4.0
+    let pending = if a.s.current(a.s.selected) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Pending) } else { 0 }
+    tx += tab(mut f, a, t, tx, y, penetra.app.HEAD, "元の指摘", 0, a.insp is .Finding, "insp/t1", .ShowInsp { tab: .Finding })
+    tx += tab(mut f, a, t, tx, y, penetra.app.HEAD, "提案", pending, a.insp is .Proposal, "insp/t2", .ShowInsp { tab: .Proposal })
+    let _ = tab(mut f, a, t, tx, y, penetra.app.HEAD, "質問", 0, a.insp is .Ask, "insp/t3", .ShowInsp { tab: .Ask })
+    let foot = if a.insp is .Ask { ask_box(mut f, a, t, r) } else { next_card(mut f, a, t, r) }
+    let body = r4(x, y + penetra.app.HEAD, w, foot - y - penetra.app.HEAD)
+    f.layer(1)
+    f.clip = .Some(body)
+    let top = body.y + 14.0 - if a.insp is .Ask { std.num.min(a.scroll[2], a.limit[2]) } else { a.scroll[2] }
+    let end = match a.insp { .Finding => finding(mut f, a, t, x + 16.0, top, w - 32.0), .Proposal => proposal(mut f, a, t, x + 16.0, top, w - 32.0), .Ask => talk(mut f, a, t, x + 16.0, top, w - 32.0) }
+    let tall = end - top + 30.0
+    f.limits[2] = std.num.max(tall - body.h, 0.0)
+    bar(mut f, t, body, a.scroll[2], tall)
+}
+
+/// 次にすることをひとつだけ示す。上端の y を返す。
+fn next_card(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) -> f32 {
+    let .Some(s) = a.step() else { return r.bottom() }
+    let ls = f.m.wrap(s.why, 12.0, .Regular, r.w - 32.0)
+    let h = ls.len().to_f32() * 19.0 + 62.0
+    let y = r.bottom() - h
+    f.fill(r4(r.x, y, r.w, h), t.panel)
+    f.fill(r4(r.x, y, r.w, 1.0), t.line)
+    let z = y + 11.0
+    for l in ls { let _ = f.text(r.x + 16.0, z, 19.0, l, 12.0, .Regular, t.soft); z += 19.0 }
+    let q = r4(r.x + 16.0, z + 7.0, r.w - 32.0, 32.0)
+    let hot = over(f, a)
+    f.round(q, if hot { t.text } else { t.compiler }, 6.0)
+    ring(mut f, a, t, q, "insp/next", 6.0)
+    let _ = f.text(q.x + 12.0, q.y, q.h, s.text, 13.0, .Bold, t.on_solid)
+    let _ = f.text_right(q.right() - 12.0, q.y, q.h, s.key, 12.0, .Regular, t.on_solid)
+    f.hit(q, s.act.clone(), "insp/next", s.text)
+    y
+}
+
+fn finding(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+    let y = y0
+    let .Some(i) = a.s.finding(a.s.selected) else { return prose(mut f, x, y, w, "左の一覧から指摘を選ぶと、元の報告、該当行、期待値をここで確かめられます。", 12.0, .Regular, t.soft) }
+    let key = a.s.selected.clone()
+    y = prose(mut f, x, y, w, raw(a.s.findings[i].title), 15.0, .Bold, t.text) + 6.0
+    let sev = a.s.findings[i].severity
+    let st = a.s.status(key)
+    let fx = x + f.text(x, y, 18.0, "深刻度 ${sev.label()}", 11.0, .Bold, severity_ink(t, sev)) + 12.0
+    fx += f.text(fx, y, 18.0, st.label(), 11.0, .Medium, status_ink(t, st)) + 12.0
+    let cwe = a.s.findings[i].fact("CWE").to_owned()
+    if !cwe.is_empty() { let _ = f.text_in(fx, y, 18.0, x + w - fx, raw(cwe), 11.0, .Regular, t.faint) }
+    y += 30.0
+    if a.s.peek(key) is .Some(k) {
+        if !a.s.works[k].merged.is_empty() {
+            let into: str = if a.s.finding(a.s.works[k].merged) is .Some(m) { a.s.findings[m].title.clone() } else { "別の指摘" }
+            y = prose(mut f, x, y, w, "「${into}」に統合しています。", 12.0, .Regular, t.soft) + 4.0
+            let _ = button(mut f, a, t, x, y, 24.0, "統合を解除", "", "insp/split", .Split, .Plain)
+            y += 36.0
+        }
+    }
+    // 該当箇所
+    y = label(mut f, t, x, y, "該当箇所")
+    let ls = a.s.locations(key)
+    let manual = if a.s.peek(key) is .Some(k) { a.s.works[k].manual is .Some(_) } else { false }
+    for n in 0..ls.len() {
+        let q = r4(x - 8.0, y, w + 16.0, 42.0)
+        if over(f, a) { f.round(q, t.hover, 5.0) }
+        let missing = !a.s.files.contains(ls[n].file)
+        let (note, ink) = if missing { ("この作業領域にないファイルです", t.bad) } else if ls[n].start == 0 { ("行番号がありません。位置未確認", t.bad) } else if a.s.find(ls[n].file) is .Some(b) {
+            match pen.finding.place(a.s.open[b].doc, ls[n]) {
+                .None => ("位置未確認", t.bad), .Exact { .. } => (if manual { "手動で紐付けた位置" } else { "報告された内容と一致" }, t.good), .Moved { .. } => ("報告時から行が移動。現在の行を示しています", t.report)
+                .Changed { .. } => ("報告時と内容が違います", t.report), .OutOfRange => ("報告された行はファイルの範囲外。位置未確認", t.bad)
+            }
+        } else { ("選ぶと位置を確かめます", t.faint) }
+        let at: str = if ls[n].start == 0 { ls[n].file.clone() } else { "${ls[n].file}:${ls[n].start}${if ls[n].end > ls[n].start { "–${ls[n].end}" } else { "" }}" }
+        let _ = f.text_in(x, y + 2.0, 20.0, w, at, 12.0, .Mono, t.text)
+        let _ = f.text_in(x, y + 21.0, 18.0, w, note, 11.0, .Regular, ink)
+        ring(mut f, a, t, q, "insp/loc${n}", 5.0)
+        f.hit(q, .Location { index: n }, "insp/loc${n}", "${at} ${note}")
+        y += 44.0
+    }
+    if ls.is_empty() { y = prose(mut f, x, y, w, "位置未確認。報告に行番号がありません。コードの行を選んで紐付けられます。", 12.0, .Regular, t.soft) + 4.0 }
+    y += 2.0
+    if manual { let _ = button(mut f, a, t, x, y, 24.0, "紐付けを解除", "", "insp/unlink", .Unlink, .Plain) }
+    else { let _ = button(mut f, a, t, x, y, 24.0, "選択行に紐付ける", "", "insp/link", .Link, .Plain) }
+    let near = a.s.candidates(key).len()
+    if near > 0 { let bw = button_width(f.m, if manual { "紐付けを解除" } else { "選択行に紐付ける" }, ""); let _ = button(mut f, a, t, x + bw + 8.0, y, 24.0, "似ている指摘 ${near} 件", "", "insp/near", .Similar, .Plain) }
+    y += 40.0
+    // 期待値はテストに書かれたものだけを示す。
+    if !a.expected.is_empty() {
+        y = origin(mut f, x, y, "テストが求める結果", t.compiler)
+        for n in 0..std.num.min(a.expected.len(), 4) {
+            let from = y
+            let h = f.m.wrap(a.expected[n].value, 11.0, .Mono, w).len().to_f32() * 18.0 + 26.0
+            let q = r4(x - 8.0, from, w + 16.0, h)
+            if over(f, a) { f.round(q, t.hover, 5.0) }
+            y = prose(mut f, x, from + 3.0, w, raw(a.expected[n].name), 12.0, .Medium, t.text)
+            y = prose(mut f, x, y, w, a.expected[n].value, 11.0, .Mono, t.soft) + 6.0
+            ring(mut f, a, t, q, "insp/want${n}", 5.0)
+            f.hit(q, .Jump { path: a.expected[n].path.clone(), line: a.expected[n].line - std.num.min(a.expected[n].line, 1), col: 0 }, "insp/want${n}", a.expected[n].name)
+        }
+        y += 12.0
+    }
+    y = origin(mut f, x, y, "取り込んだ報告（内容は未検証）", t.report)
+    for s in a.s.findings[i].sections {
+        let _ = f.text(x, y, 18.0, s.name, 11.0, .Bold, t.soft)
+        y = prose(mut f, x, y + 19.0, w, raw(s.body), 12.0, .Regular, t.text) + 12.0
+    }
+    for s in a.s.findings[i].facts { y = prose(mut f, x, y, w, raw("${f.m.say(s.name, .Regular)}: ${s.body}"), 11.0, .Regular, t.soft) }
+    y = prose(mut f, x, y, w, "取込元: ${a.s.findings[i].run} / ${a.s.findings[i].id}", 11.0, .Regular, t.soft)
+    for s in a.s.findings[i].notes { y = prose(mut f, x, y + 4.0, w, s, 11.0, .Regular, t.report) }
+    y
+}
+fn label(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x: f32, y: f32, s: str) -> f32 { let _ = f.text(x, y, 16.0, s, 11.0, .Bold, t.soft); y + 20.0 }
+
+fn proposal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+    let y = y0
+    let .Some(c) = a.s.current(a.s.selected) else {
+        y = prose(mut f, x, y, w, "提案はまだありません。直したい行を選び、⌘K で変え方を伝えてください。提案は、採用するまでコードを変えません。", 12.0, .Regular, t.soft) + 10.0
+        let _ = button(mut f, a, t, x, y, 28.0, "選択範囲を編集", "⌘K", "insp/edit", .Edit, .Plain)
+        return y + 36.0
+    }
+    let recorded = a.s.works[c.0].proposals[c.1].source is .Recorded
+    y = origin(mut f, x, y, pen.session.source_name(a.s.works[c.0].proposals[c.1].source), t.model)
+    if recorded { y = prose(mut f, x, y, w, "デモ用に収録した文面です。AI の応答ではありません。", 11.0, .Regular, t.faint) + 4.0 }
+    y = prose(mut f, x, y, w, raw(if a.english() { "“${a.s.works[c.0].proposals[c.1].instruction}”" } else { "「${a.s.works[c.0].proposals[c.1].instruction}」" }), 13.0, .Medium, t.text) + 10.0
+    // 変更箇所
+    let left = a.s.works[c.0].proposals[c.1].count(.Pending)
+    let taken = a.s.works[c.0].proposals[c.1].count(.Accepted)
+    y = label(mut f, t, x, y, "変更箇所（未判断 ${left}・採用 ${taken}）")
+    let fi: u64 = 0
+    for g in a.s.works[c.0].proposals[c.1].files {
+        let _ = f.text_in(x, y, 20.0, w, g.path, 11.0, .Mono, t.soft)
+        y += 22.0
+        let hi: u64 = 0
+        for h in g.hunks {
+            let on = a.hunk.0 == fi && a.hunk.1 == hi
+            let q = r4(x - 8.0, y, w + 16.0, 46.0)
+            if on { f.round(q, t.raised, 5.0) } else if over(f, a) { f.round(q, t.hover, 5.0) }
+            f.hit(q, .Hunk { file: fi, hunk: hi }, "insp/h${fi}-${hi}", "${g.path} ${h.shown_line() + 1} 行の変更 ${pen.report.state(h.state)}")
+            ring(mut f, a, t, q, "insp/h${fi}-${hi}", 5.0)
+            let line = if a.s.find(g.path) is .Some(b) { if a.s.open[b].doc.mark(h.id) is .Some(m) { m.start.line + if h.lead { 1 } else { 0 } } else { h.shown_line() } } else { h.shown_line() }
+            let tx = x + f.text(x, y + 3.0, 20.0, "${line + 1} 行", 12.0, .Medium, t.text) + 8.0
+            tx += f.text(tx, y + 3.0, 20.0, "−${h.old_lines().len()}", 11.0, .Mono, t.bad) + 6.0
+            tx += f.text(tx, y + 3.0, 20.0, "+${h.new_lines().len()}", 11.0, .Mono, t.good)
+            let ns = h.new_lines()
+            let os = h.old_lines()
+            let peek: str = if (ns.find_index { l => !l.trim_view().is_empty() }) is .Some(k) { ns[k].trim() } else if os.is_empty() { "" } else { os[0].trim() }
+            let _ = f.text_in(x, y + 23.0, 18.0, w, peek, 11.0, .Mono, t.faint)
+            let bx = x + w
+            match h.state {
+                .Pending => {
+                    let w1 = f.m.width("却下", 12.0, .Medium) + 20.0
+                    let w2 = f.m.width("採用", 12.0, .Medium) + 20.0
+                    let _ = button(mut f, a, t, bx - w1 - w2 - 4.0, y + 2.0, 22.0, "採用", "", "insp/a${fi}-${hi}", .Accept { file: fi, hunk: hi }, .Plain)
+                    named(mut f, raw("${f.m.say("採用", .Regular)} ${f.m.say("${line + 1} 行", .Regular)}"))
+                    let _ = button(mut f, a, t, bx - w1, y + 2.0, 22.0, "却下", "", "insp/r${fi}-${hi}", .Reject { file: fi, hunk: hi }, .Plain)
+                    named(mut f, raw("${f.m.say("却下", .Regular)} ${f.m.say("${line + 1} 行", .Regular)}"))
+                }
+                .Accepted => {
+                    let w1 = f.m.width("戻す", 12.0, .Medium) + 20.0
+                    let _ = button(mut f, a, t, bx - w1, y + 2.0, 22.0, "戻す", "", "insp/u${fi}-${hi}", .Revert { file: fi, hunk: hi }, .Plain)
+                    named(mut f, raw("${f.m.say("戻す", .Regular)} ${f.m.say("${line + 1} 行", .Regular)}"))
+                    let _ = f.text_right(bx - w1 - 8.0, y + 3.0, 20.0, "採用済み", 11.0, .Medium, t.good)
+                }
+                .Rejected => { let _ = f.text_right(bx, y + 3.0, 20.0, "却下済み", 11.0, .Regular, t.faint) }
+                .Stale => { let _ = f.text_right(bx, y + 3.0, 20.0, "手編集と競合", 11.0, .Medium, t.bad) }
+            }
+            y += 48.0
+            if h.state is .Stale { y = conflict(mut f, a, t, x, y, w, g.path, h) }
+            hi += 1
+        }
+        fi += 1
+    }
+    y += 6.0
+    if left > 1 { let _ = button(mut f, a, t, x, y, 24.0, "残りをすべて採用", "⇧⌘Y", "insp/all", .AcceptAll, .Plain); y += 32.0 }
+    if taken > 0 { let _ = button(mut f, a, t, x, y, 24.0, "採用した変更を元に戻す", "⌥⌘Z", "insp/undo", .RevertAll, .Plain); y += 32.0 }
+    y += 6.0
+    if a.talk is .Some(k) { if k.round == 1 { y = prose(mut f, x, y, w, "検査に通らなかったため、エラーを添えて 1 回だけ直させています…", 12.0, .Regular, t.model) + 10.0 } }
+    if a.last is .Some(l) { if l.round == 1 && l.proposal == a.s.works[c.0].proposals[c.1].id { y = prose(mut f, x, y, w, "最初の提案は検査に通らず、エラーを添えて 1 回直させた版です。", 12.0, .Regular, t.soft) + 10.0 } }
+    // 写しでの試し
+    if a.trial is .Some(_) { y = prose(mut f, x, y, w, "すべて採用した場合を、写しの中で検査しています…", 12.0, .Regular, t.compiler) + 10.0 }
+    if a.trial_result is .Some(v) {
+        y = origin(mut f, x, y, "事前確認（すべて採用した場合を写しで実行）", t.compiler)
+        let o = v.outcome()
+        let s = if !(v.check is .Passed) { "型検査が${v.check.label()}でした" } else { "型検査 合格、テスト ${v.count(.Passed)} / ${v.cases.len()} 件合格" }
+        y = prose(mut f, x, y, w, s, 12.0, .Medium, outcome_ink(t, o))
+        for p in v.problems { y = prose(mut f, x, y, w, "${p.path}:${p.line} ${p.message}", 11.0, .Mono, t.soft) }
+        y = prose(mut f, x, y + 2.0, w, "修正後の検証としては記録しません。", 11.0, .Regular, t.faint) + 12.0
+    }
+    // 要件の増減
+    y = label(mut f, t, x, y, "needs / fails の増減")
+    if a.effect is .Some(es) {
+        if es.is_empty() { y = prose(mut f, x, y, w, "増減なし", 12.0, .Regular, t.soft) }
+        for e in es {
+            y = prose(mut f, x, y, w, e.name, 12.0, .Mono, t.text)
+            for s in e.needs_added { y = prose(mut f, x + 10.0, y, w - 10.0, "+ needs ${s}", 11.0, .Mono, t.report) }
+            for s in e.needs_removed { y = prose(mut f, x + 10.0, y, w - 10.0, "− needs ${s}", 11.0, .Mono, t.soft) }
+            for s in e.fails_added { y = prose(mut f, x + 10.0, y, w - 10.0, "+ fails ${s}", 11.0, .Mono, t.report) }
+            for s in e.fails_removed { y = prose(mut f, x + 10.0, y, w - 10.0, "− fails ${s}", 11.0, .Mono, t.soft) }
+        }
+    } else { y = prose(mut f, x, y, w, "解析不可。宣言を読み取れないため、増減を示せません", 12.0, .Regular, t.report) }
+    y += 14.0
+    if !a.s.works[c.0].proposals[c.1].reason.is_empty() {
+        y = origin(mut f, x, y, "変更の理由（${if recorded { "収録済み" } else { "AI の説明" }}）", t.model)
+        y = prose(mut f, x, y, w, raw(a.s.works[c.0].proposals[c.1].reason), 12.0, .Regular, t.text) + 12.0
+    }
+    if !a.s.works[c.0].proposals[c.1].assumptions.is_empty() {
+        y = origin(mut f, x, y, "未検証の仮定", t.model)
+        for s in a.s.works[c.0].proposals[c.1].assumptions { y = prose(mut f, x, y, w, raw(if a.english() { "– ${s}" } else { "・${s}" }), 12.0, .Regular, t.text) + 3.0 }
+    }
+    y
+}
+
+/// 手編集と重なった箇所は、書き換えずに 3 つの内容を並べる。
+fn conflict(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32, path: str, h: pen.propose.Hunk) -> f32 {
+    let y = prose(mut f, x, y0, w, "後からの手編集を残すため、自動では戻しません。必要な行を見比べて直してください。", 11.0, .Regular, t.soft) + 4.0
+    let now: str = if a.s.find(path) is .Some(b) { if a.s.open[b].doc.mark(h.id) is .Some(m) { a.s.open[b].doc.slice(pen.text.Range { start: m.start, end: m.end }) } else { "" } } else { "" }
+    let parts: Vec<(str, str, penetra.gfx.Ink)> = [("提案前", h.old.clone(), t.bad), ("提案", h.new.clone(), t.model), ("いまの内容", move now, t.text)]
+    for p in parts {
+        let _ = f.text(x, y, 16.0, p.0, 11.0, .Medium, p.2)
+        y += 17.0
+        let k: u64 = 0
+        for l in std.text.trim_end(p.1).split("\n") { if k >= 8 { break }; let _ = f.text_in(x + 8.0, y, 17.0, w - 8.0, l, 11.0, .Mono, t.soft); y += 17.0; k += 1 }
+        y += 4.0
+    }
+    y + 6.0
+}
+
+fn talk(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+    let y = y0
+    if a.turns.is_empty() {
+        y = prose(mut f, x, y, w, "選択しているコードについて質問できます。答えには出典の行番号が付き、実在しない出典は区別して表示します。", 12.0, .Regular, t.soft) + 10.0
+        if a.set.engine is .Off { y = prose(mut f, x, y, w, "質問には AI の設定が必要です。設定しない限り、コードは外部に送られません。", 12.0, .Regular, t.soft) + 10.0; let _ = button(mut f, a, t, x, y, 28.0, "AI を設定", "⌘,", "insp/set", .Settings, .Plain); y += 36.0 }
+    }
+    let n: u64 = 0
+    for q in a.turns {
+        y = prose(mut f, x, y, w, raw(q.question), 13.0, .Medium, t.text) + 6.0
+        y = origin(mut f, x, y, q.source, t.model)
+        if !q.failed.is_empty() { y = prose(mut f, x, y, w, q.failed, 12.0, .Regular, t.bad) }
+        for l in q.answer.claims { y = prose(mut f, x, y, w, raw(l), 12.0, .Regular, t.text) + 4.0 }
+        if q.failed.is_empty() && q.answer.cites.is_empty() { y = prose(mut f, x, y, w, "出典のない回答です。コードで確かめてください。", 11.0, .Medium, t.report) + 4.0 }
+        for l in q.answer.assumptions { y = prose(mut f, x, y, w, raw(if a.english() { l.replace("仮定:", "Unverified assumption:").replace("仮定：", "Unverified assumption: ") } else { "未検証の${l}" }), 12.0, .Regular, t.model) + 4.0 }
+        let k: u64 = 0
+        for c in q.answer.cites {
+            let s = "${c.path}:${c.line}"
+            if c.valid {
+                let r = r4(x - 6.0, y, std.num.min(f.m.width(s, 11.0, .Mono) + 12.0, w + 12.0), 22.0)
+                if over(f, a) { f.round(r, t.hover, 4.0) }
+                let _ = f.text_in(x, y, 22.0, w, s, 11.0, .Mono, t.compiler)
+                ring(mut f, a, t, r, "insp/c${n}-${k}", 4.0)
+                f.hit(r, .Jump { path: c.path.clone(), line: c.line - 1, col: 0 }, "insp/c${n}-${k}", s)
+            } else { let _ = f.text_in(x, y, 22.0, w, "${s}（渡した資料に存在しません）", 11.0, .Regular, t.bad) }
+            y += 23.0
+            k += 1
+        }
+        y += 18.0
+        n += 1
+    }
+    if a.talk is .Some(k) { if k.purpose is .Ask { y = prose(mut f, x, y, w, raw(k.ask.instruction), 13.0, .Medium, t.text) + 4.0; y = prose(mut f, x, y, w, "応答を待っています… ⌘. で停止", 12.0, .Regular, t.model) } }
+    y
+}
+fn ask_box(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) -> f32 {
+    let where: str = if a.buf() is .Some(i) { let s = a.s.open[i].doc.selected_lines(); "渡す範囲: ${a.s.open[i].path} 全体（${s.0 + 1}–${s.1 + 1} 行を強調）と選択中の指摘" } else { "ファイルが開かれていません" }
+    // 外へ渡す範囲は、省略せずにすべて見せる。
+    let tall = f.m.wrap(where, 11.0, .Regular, r.w - 32.0).len().to_f32() * 18.0
+    let y = r.bottom() - 66.0 - tall
+    f.fill(r4(r.x, y, r.w, 66.0 + tall), t.panel)
+    f.fill(r4(r.x, y, r.w, 1.0), t.line)
+    let _ = prose(mut f, r.x + 16.0, y + 8.0, r.w - 32.0, where, 11.0, .Regular, t.soft)
+    field(mut f, a, t, r4(r.x + 12.0, r.bottom() - 52.0, r.w - 24.0, 32.0), a.ask, "コードについて質問", "insp/ask", a.focus is .Ask, t.model)
+    y
+}
+
+// ---- 下の欄 ----
+
+fn bottom(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let e = a.editor_rect()
+    let r = r4(e.x, e.bottom(), e.w, a.bottom_h)
+    f.layer(1)
+    f.fill(r, t.panel)
+    f.layer(2)
+    head(mut f, t, r4(r.x, r.y, r.w, penetra.app.HEAD))
+    let x = r.x + 4.0
+    let n: u64 = 0
+    for d in a.lsp.diags { n += d.items.len() }
+    x += tab(mut f, a, t, x, r.y, penetra.app.HEAD, "検証", 0, a.bottom is .Verify, "bot/t1", .ShowBottom { tab: .Verify })
+    x += tab(mut f, a, t, x, r.y, penetra.app.HEAD, "コンパイラの診断", n, a.bottom is .Problems, "bot/t2", .ShowBottom { tab: .Problems })
+    x += tab(mut f, a, t, x, r.y, penetra.app.HEAD, "記録", 0, a.bottom is .History, "bot/t3", .ShowBottom { tab: .History })
+    let bx = r.right() - 10.0
+    if a.job is .Some(_) { let w = button_width(f.m, "停止", "⌘."); bx -= w; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "停止", "⌘.", "bot/stop", .Stop, .Plain) } }
+    else if !a.s.selected.is_empty() && a.bottom is .Verify {
+        let had = if a.s.peek(a.s.selected) is .Some(w) { a.s.works[w].before is .Some(_) } else { false }
+        let s = if had { "修正後を検証" } else { "修正前を確認" }
+        bx -= button_width(f.m, s, "⌘↩")
+        if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, s, "⌘↩", "bot/run", .Verify, .Plain) }
+        if had { bx -= button_width(f.m, "修正前を測り直す", "") + 6.0; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "修正前を測り直す", "", "bot/before", .VerifyBefore, .Ghost) } }
+    }
+    let body = r4(r.x, r.y + penetra.app.HEAD, r.w, r.h - penetra.app.HEAD)
+    f.layer(1)
+    f.clip = .Some(body)
+    let top = body.y + 12.0 - a.scroll[3]
+    let end = match a.bottom { .Verify => checks(mut f, a, t, r.x + 16.0, top, r.w - 32.0), .Problems => problems(mut f, a, t, r.x + 16.0, top, r.w - 32.0), .History => history(mut f, a, t, r.x + 16.0, top, r.w - 32.0) }
+    let tall = end - top + 26.0
+    f.limits[3] = std.num.max(tall - body.h, 0.0)
+    bar(mut f, t, body, a.scroll[3], tall)
+}
+
+fn summary(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y: f32, w: f32, name: str, r: Option<pen.verify.Result>, running: bool, stale: bool) {
+    let nx = x + f.text(x, y, 22.0, name, 12.0, .Medium, t.soft) + 10.0
+    if running {
+        let s = if a.job is .Some(j) { if j.testing { "型検査 合格、テストを実行中…" } else { "型検査を実行中…" } } else { "" }
+        let _ = f.text_in(nx, y, 22.0, x + w - nx, s, 13.0, .Medium, t.compiler)
+        return
+    }
+    let .Some(v) = r else { let _ = f.text(nx, y, 22.0, "未実行", 13.0, .Medium, t.faint); return }
+    let o = v.outcome()
+    let s = if !(v.check is .Passed) { "型検査 ${v.check.label()}" } else if v.cases.is_empty() { "型検査 合格、テスト ${v.tests.label()}" } else { "テスト ${v.count(.Passed)} / ${v.cases.len()} 件合格" }
+    nx += f.text(nx, y, 22.0, "${mark_of(o)} ${s}", 13.0, .Bold, outcome_ink(t, o)) + 10.0
+    if stale { let _ = f.text_in(nx, y, 22.0, x + w - nx, "要再確認（検証後に変更あり）", 11.0, .Medium, t.report) }
+    let _ = f.text_in(x, y + 21.0, 18.0, w, "${when(v.at)}　${v.ms / 1000}.${v.ms % 1000 / 100} 秒　${v.toolchain}", 11.0, .Regular, t.faint)
+}
+
+fn checks(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+    let y = y0
+    let key = a.s.selected.clone()
+    if key.is_empty() { return prose(mut f, x, y, w, "指摘を選ぶと、修正前後の検証結果をここで見比べられます。", 12.0, .Regular, t.soft) }
+    let k = a.s.peek(key)
+    let before: Option<pen.verify.Result> = if k is .Some(i) { a.s.works[i].before.clone() } else { .None }
+    let after: Option<pen.verify.Result> = if k is .Some(i) { a.s.works[i].after.clone() } else { .None }
+    let running: Option<pen.session.Phase> = if a.job is .Some(j) { .Some(j.plan.phase) } else { .None }
+    if before is .None && after is .None && running is .None { return prose(mut f, x, y, w, "まだ検証していません。⌘↩ で、いまのコードの型検査とテストを写しの中で実行します。元のフォルダには何も書き込みません。", 12.0, .Regular, t.soft) }
+    let fresh = if a.fresh is .Some(z) { z.0 == key && z.1 } else { true }
+    let half = w / 2.0
+    summary(mut f, a, t, x, y, half - 12.0, "修正前", before, running == .Some(.Before), false)
+    summary(mut f, a, t, x + half, y, half - 12.0, "修正後", after, running == .Some(.After), after is .Some(_) && !fresh)
+    y += 48.0
+    let changed = a.s.changed_tests(key)
+    if !changed.is_empty() { y = prose(mut f, x, y, w, "修正の途中でテスト自体が変わっています: ${std.text.join(changed, "、")}。同じ条件での比較ではありません。", 12.0, .Medium, t.report) + 8.0 }
+    for v in [before.clone(), after.clone()] {
+        if v is .Some(q) {
+            if !q.note.is_empty() { y = prose(mut f, x, y, w, q.note, 11.0, .Regular, t.soft) + 6.0 }
+            let n: u64 = 0
+            for p in q.problems {
+                y = origin(mut f, x, y, "コンパイラ ${p.path}:${p.line}", t.compiler)
+                let h = f.m.wrap(p.message, 12.0, .Mono, w).len().to_f32() * 19.0
+                let g = r4(x - 6.0, y - 20.0, w + 12.0, h + 22.0)
+                y = prose(mut f, x, y, w, p.message, 12.0, .Mono, t.text) + 8.0
+                if a.s.files.contains(p.path) { ring(mut f, a, t, g, "bot/p${n}", 4.0); f.hit(g, .Jump { path: p.path.clone(), line: p.line - std.num.min(p.line, 1), col: p.col - std.num.min(p.col, 1) }, "bot/p${n}", p.message) }
+                n += 1
+            }
+        }
+    }
+    // テストごとの対応
+    let names: Vec<str> = []
+    for v in [before.clone(), after.clone()] { if v is .Some(q) { for c in q.cases { if !names.contains(c.name) { names.push(c.name.clone()) } } } }
+    let i: u64 = 0
+    for name in names {
+        let b = pick(before, name)
+        let c = pick(after, name)
+        let q = r4(x - 8.0, y, w + 16.0, 26.0)
+        if over(f, a) { f.fill(q, t.hover) }
+        let ox = x + 2.0
+        let bo: pen.verify.Outcome = if b is .Some(z) { z.outcome } else { .NotRun }
+        let co: pen.verify.Outcome = if c is .Some(z) { z.outcome } else { .NotRun }
+        let _ = f.text(ox, y, 26.0, mark_of(bo), 12.0, .Bold, outcome_ink(t, bo))
+        let _ = f.text(ox + 18.0, y, 26.0, "→", 11.0, .Regular, t.faint)
+        let _ = f.text(ox + 36.0, y, 26.0, mark_of(co), 12.0, .Bold, outcome_ink(t, co))
+        let _ = f.text_in(ox + 60.0, y, 26.0, w - 64.0, name, 12.0, .Regular, t.text)
+        let at: Option<(str, u64)> = if c is .Some(z) { if z.path.is_empty() { .None } else { .Some((z.path.clone(), z.line)) } } else if b is .Some(z) { if z.path.is_empty() { .None } else { .Some((z.path.clone(), z.line)) } } else { .None }
+        ring(mut f, a, t, q, "bot/c${i}", 4.0)
+        if at is .Some(p) { f.hit(q, .Jump { path: p.0.clone(), line: p.1 - std.num.min(p.1, 1), col: 0 }, "bot/c${i}", "${name} 修正前${bo.label()} 修正後${co.label()}") }
+        y += 27.0
+        let want: str = if c is .Some(z) { if z.expected.is_empty() { if b is .Some(o) { o.expected.clone() } else { "" } } else { z.expected.clone() } } else if b is .Some(o) { o.expected.clone() } else { "" }
+        if !want.is_empty() {
+            let vx = x + 62.0 + std.num.max(std.num.max(f.m.width("修正後の値", 11.0, .Regular), f.m.width("修正前の値", 11.0, .Regular)), f.m.width("期待値", 11.0, .Regular)) + 12.0
+            let vw = x + w - vx
+            y = value(mut f, t, x + 62.0, vx, y, vw, "期待値", want, want, t.text)
+            if b is .Some(o) { if !o.actual.is_empty() { y = value(mut f, t, x + 62.0, vx, y, vw, "修正前の値", o.actual, want, t.bad) } }
+            if c is .Some(z) {
+                if z.outcome is .Passed { let _ = f.text(x + 62.0, y, 19.0, "修正後の値", 11.0, .Regular, t.faint); let _ = f.text(vx, y, 19.0, "期待値と一致", 12.0, .Medium, t.good); y += 20.0 }
+                else if !z.actual.is_empty() { y = value(mut f, t, x + 62.0, vx, y, vw, "修正後の値", z.actual, want, t.bad) }
+            }
+            y += 6.0
+        } else {
+            for z in [b.clone(), c.clone()] { if z is .Some(o) { if o.outcome is .Failed && !o.detail.is_empty() { y = prose(mut f, x + 62.0, y, w - 62.0, o.detail, 11.0, .Mono, t.soft) + 6.0 } } }
+        }
+        i += 1
+    }
+    // 採用した変更
+    if after is .Some(_) { if a.s.current(key) is .Some(p) {
+        if a.s.works[p.0].proposals[p.1].count(.Accepted) > 0 {
+            y = label(mut f, t, x, y + 10.0, "採用した変更")
+            for g in a.s.works[p.0].proposals[p.1].files {
+                for h in g.hunks {
+                    if !(h.state is .Accepted) { continue }
+                    let _ = f.text(x, y, 18.0, "${g.path}:${h.shown_line() + 1}", 11.0, .Mono, t.soft)
+                    y += 19.0
+                    for l in h.old_lines() { f.fill(r4(x, y, w, 18.0), t.bad.fade(0.12)); let _ = f.text_in(x + 6.0, y, 18.0, w - 12.0, "− ${l}", 11.0, .Mono, t.text); y += 18.0 }
+                    for l in h.new_lines() { f.fill(r4(x, y, w, 18.0), t.good.fade(0.12)); let _ = f.text_in(x + 6.0, y, 18.0, w - 12.0, "+ ${l}", 11.0, .Mono, t.text); y += 18.0 }
+                    y += 8.0
+                }
+            }
+        }
+    } }
+    y
+}
+/// 記録は世界時で持つので、表示にもそう書く。
+fn when(s: str) -> str { if s.len() < 19 { s.clone() } else { "${s[0..10]} ${s[11..19]} UTC" } }
+fn pick(r: Option<pen.verify.Result>, name: str) -> Option<pen.verify.Case> {
+    if r is .Some(v) { for c in v.cases { if c.name == name { return .Some(c.clone()) } } }
+    .None
+}
+
+/// 期待値と違う部分だけに色を付けて、値を 1 つ並べる。
+fn value(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x: f32, vx: f32, y0: f32, w: f32, name: str, s: str, want: str, ink: penetra.gfx.Ink) -> f32 {
+    let _ = f.text(x, y0, 19.0, name, 11.0, .Regular, t.faint)
+    let y = y0
+    let marks = pen.propose.differs(s, want)
+    let at: u64 = 0
+    for l in f.m.wrap(s, 12.0, .Mono, w) {
+        // 折り返しで落ちた空白を数えながら、元の位置を保つ。
+        while at < s.len() && !std.text.matches_at(s, at, l) { at += 1 }
+        let end = std.num.min(at + l.len(), s.len())
+        for k in marks {
+            let a = std.num.max(k.0, at)
+            let b = std.num.min(k.1, end)
+            if a < b { f.fill(r4(vx + f.m.width(s[at..a], 12.0, .Mono), y + 1.0, f.m.width(s[a..b], 12.0, .Mono), 17.0), ink.fade(0.26)) }
+        }
+        let _ = f.text(vx, y, 19.0, l, 12.0, .Mono, t.text)
+        y += 19.0
+        at = end
+    }
+    y + 1.0
+}
+
+fn problems(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+    let y = y0
+    let n: u64 = 0
+    for d in a.lsp.diags {
+        for i in d.items {
+            let h = f.m.wrap(raw(i.message), 12.0, .Regular, w).len().to_f32() * 19.0 + 24.0
+            let q = r4(x - 8.0, y, w + 16.0, h)
+            if over(f, a) { f.round(q, t.hover, 4.0) }
+            ring(mut f, a, t, q, "bot/d${n}", 4.0)
+            f.hit(q, .Jump { path: d.path.clone(), line: i.range.start.line, col: i.range.start.col }, "bot/d${n}", i.message)
+            let ink = if i.level is .Error { t.bad } else { t.compiler }
+            let _ = f.text_in(x, y + 2.0, 18.0, w, "${if i.level is .Error { "エラー" } else { "注意" }}　${d.path}:${i.range.start.line + 1}:${i.range.start.col + 1}　${i.code}", 11.0, .Medium, ink)
+            y = prose(mut f, x, y + 21.0, w, raw(i.message), 12.0, .Regular, t.text) + 8.0
+            n += 1
+        }
+    }
+    if n == 0 { y = prose(mut f, x, y, w, if a.lsp.ready { "開いているファイルに、コンパイラの診断はありません。" } else if a.s.trusted { "解析サーバーの応答を待っています。" } else { "このフォルダは信頼されていないため、解析サーバーを動かしていません。" }, 12.0, .Regular, t.soft) }
+    y
+}
+
+fn history(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+    let y = y0
+    let .Some(k) = a.s.peek(a.s.selected) else { return prose(mut f, x, y, w, "この指摘の作業記録はまだありません。", 12.0, .Regular, t.soft) }
+    let i = a.s.works[k].events.len()
+    while i > 0 {
+        i -= 1
+        let at = when(a.s.works[k].events[i].at)
+        let aw = f.text(x, y, 21.0, at, 11.0, .Mono, t.faint) + 14.0
+        y = prose(mut f, x + aw, y + 1.0, w - aw, a.s.works[k].events[i].what, 12.0, .Regular, t.text) + 3.0
+    }
+    if a.s.works[k].events.is_empty() { y = prose(mut f, x, y, w, "この指摘の作業記録はまだありません。", 12.0, .Regular, t.soft) }
+    y
+}
+
+// ---- 浮く部品と重ねる画面 ----
+
+/// 影の代わりに、地と区別できる縁を付けた面。
+fn sheet(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, r: penetra.gfx.R) {
+    f.round(r4(r.x - 1.0, r.y + 2.0, r.w + 2.0, r.h + 4.0), penetra.gfx.Ink { rgb: 0u32, a: if t.dark { 0.45 } else { 0.16 } }, 9.0)
+    f.boxed(r, t.raised, 8.0, t.line, 1.0)
+    f.area(r, .Nothing, "modal/", .Arrow)
+}
+
+/// 本文の位置を画面上の座標に直す。
+fn spot(f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, p: pen.text.Pos) -> (f32, f32) {
+    let r = a.editor_rect()
+    let v = a.view()
+    let s: str = ""
+    if a.buf() is .Some(i) { s = a.s.open[i].doc.line(p.line).to_owned() }
+    let x = r.x + a.gutter() - v.left + pen.text.vcol(s, std.num.min(p.col, s.len())).to_f32() * f.m.mono_w * penetra.app.CODE
+    (x, r.y + penetra.app.row_of(a.gaps(), p.line).to_f32() * penetra.app.LINE - v.top)
+}
+
+fn floating(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let .Some(b) = a.buf() else { return }
+    let e = a.editor_rect()
+    if !a.words.is_empty() && a.focus is .Editor {
+        let c = a.s.open[b].doc.sel.caret
+        let w0 = penetra.input.word_at(a.s.open[b].doc, c)
+        let (x, y) = spot(f, a, w0.start)
+        let w: f32 = 180.0
+        for s in a.words { w = std.num.max(w, f.m.width(s, 12.0, .Mono) + 60.0) }
+        let h = a.words.len().to_f32() * 24.0 + 8.0
+        let r = r4(std.num.min(x - 8.0, e.right() - w - 8.0), if y + 22.0 + h > e.bottom() { y - h - 2.0 } else { y + 22.0 }, w, h)
+        f.boxed(r, t.raised, 6.0, t.line, 1.0)
+        let i: u64 = 0
+        for s in a.words {
+            let q = r4(r.x + 4.0, r.y + 4.0 + i.to_f32() * 24.0, w - 8.0, 24.0)
+            if i == a.word_pick { f.round(q, t.select, 4.0); let _ = f.text_right(q.right() - 8.0, q.y, 24.0, "Tab", 11.0, .Regular, t.soft) }
+            let _ = f.text(q.x + 8.0, q.y, 24.0, s, 12.0, .Mono, t.text)
+            i += 1
+        }
+    }
+    if a.hover is .Some(h) {
+        if h.0 == a.s.open[b].path && !h.2.is_empty() {
+            let (x, y) = spot(f, a, h.1)
+            let w = std.num.min(460.0, e.w - 40.0)
+            // 囲みの中は宣言なので等幅のまま、外は説明文として折り返す。
+            let ls: Vec<(str, bool)> = []
+            let inside = false
+            for l in h.2.split("\n") {
+                if l.starts_with("```") { inside = !inside; continue }
+                if l == "---" || l.trim_view().is_empty() { continue }
+                for q in f.m.wrap(l, 12.0, if inside { .Mono } else { .Regular }, w - 24.0) { ls.push((q.clone(), inside)) }
+            }
+            let n = std.num.min(ls.len(), 12)
+            let hh = n.to_f32() * 19.0 + 36.0
+            let r = r4(std.num.clamp(x, e.x + 8.0, std.num.max(e.right() - w - 8.0, e.x + 8.0)), if y + 24.0 + hh > e.bottom() { y - hh - 4.0 } else { y + 24.0 }, w, hh)
+            f.boxed(r, t.raised, 6.0, t.line, 1.0)
+            let z = origin(mut f, r.x + 12.0, r.y + 8.0, "コンパイラ", t.compiler)
+            for i in 0..n { let _ = f.text(r.x + 12.0, z + i.to_f32() * 19.0, 19.0, raw(ls[i].0), 12.0, if ls[i].1 { .Mono } else { .Regular }, if ls[i].1 { t.text } else { t.soft }) }
+        }
+    }
+}
+
+fn modal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    match a.modal {
+        .None => {}
+        .Pick { list } => picker(mut f, a, t, list)
+        .Prompt => prompt(mut f, a, t)
+        .Find => find(mut f, a, t)
+        .Trust => trust(mut f, a, t)
+        .Settings => settings(mut f, a, t)
+        .Similar => similar(mut f, a, t)
+        .Keys => keys(mut f, a, t)
+    }
+}
+fn center(a: penetra.app.App, w0: f32, h: f32) -> penetra.gfx.R { let w = std.num.min(w0, a.w - 40.0); r4((a.w - w) / 2.0, std.num.max((a.h - h) * 0.36, 20.0), w, h) }
+
+fn picker(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, list: penetra.app.List) {
+    let shown = std.num.min(a.choices.len(), 12)
+    let w = std.num.min(620.0, a.w - 40.0)
+    let r = r4((a.w - w) / 2.0, 70.0, w, 58.0 + std.num.max(shown, 1).to_f32() * 34.0)
+    sheet(mut f, t, r)
+    let hint = match list { .Files => "ファイル名、または :行番号", .Commands => "操作を探す", .Symbols => "関数や型の名前" }
+    field(mut f, a, t, r4(r.x + 8.0, r.y + 8.0, r.w - 16.0, 34.0), a.field, hint, "modal/field", true, t.ring)
+    let body = r4(r.x, r.y + 50.0, r.w, shown.to_f32() * 34.0)
+    if a.choices.is_empty() { let _ = f.text(r.x + 18.0, body.y, 34.0, if list is .Symbols && !a.lsp.ready { "解析サーバーの準備ができると使えます" } else { "一致するものはありません" }, 12.0, .Regular, t.soft); return }
+    f.clip = .Some(body)
+    f.limits[0] = std.num.max(a.choices.len().to_f32() * 34.0 - body.h, 0.0)
+    // 半端な行が枠からはみ出さないよう、行の単位で動かす。
+    let first = std.num.min((a.scroll[0] / 34.0 + 0.5).to_u64(), a.choices.len() - shown)
+    for i in first..first + shown {
+        let q = r4(r.x + 8.0, body.y + (i - first).to_f32() * 34.0, r.w - 16.0, 34.0)
+        if i == a.pick { f.round(q, t.select, 5.0) } else if over(f, a) { f.round(q, t.hover, 5.0) }
+        let dw = f.m.width(a.choices[i].detail, 11.0, .Regular)
+        let _ = f.text_right(q.right() - 10.0, q.y, 34.0, a.choices[i].detail, 11.0, .Regular, t.soft)
+        marked(mut f, t, q.x + 10.0, q.y, q.w - dw - 30.0, a.choices[i].title, a.choices[i].marks)
+        f.area(q, .Choose { index: i }, "modal/x${i}", .Hand)
+        named(mut f, raw(a.choices[i].title))
+    }
+}
+/// 一致した文字を太くする。
+fn marked(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x0: f32, y: f32, max: f32, s: str, at: Vec<u64>) {
+    if at.is_empty() || f.m.advance(s, 13.0, .Bold) > max { let _ = f.text_in(x0, y, 34.0, max, raw(s), 13.0, .Regular, t.text); return }
+    let x = x0
+    let i: u64 = 0
+    while i < s.len() {
+        let on = at.contains(i)
+        let j = i
+        while j < s.len() && at.contains(j) == on { j += std.text.scalar_len(s.byte(j)) }
+        let part: str = s[i..j].clone()
+        x += f.text(x, y, 34.0, raw(part), 13.0, if on { .Bold } else { .Regular }, if on { t.text } else { t.soft })
+        i = j
+    }
+}
+
+fn prompt(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let .Some(b) = a.buf() else { return }
+    let e = a.editor_rect()
+    let (p, q) = a.s.open[b].doc.selected_lines()
+    let w = std.num.min(640.0, e.w - 24.0)
+    let h: f32 = 106.0
+    let (_, y1) = spot(f, a, pen.text.pos(q, 0))
+    let (_, y0) = spot(f, a, pen.text.pos(p, 0))
+    let y = if y1 + 26.0 + h < e.bottom() { y1 + 26.0 } else if y0 - h - 6.0 > e.y { y0 - h - 6.0 } else { e.y + 12.0 }
+    let r = r4(std.num.max(std.num.min(e.x + a.gutter() - 8.0, e.right() - w - 12.0), e.x + 8.0), std.num.max(y, e.y + 4.0), w, h)
+    sheet(mut f, t, r)
+    field(mut f, a, t, r4(r.x + 8.0, r.y + 8.0, r.w - 16.0, 34.0), a.field, "${a.s.open[b].path} の ${p + 1}${if q > p { "–${q + 1}" } else { "" }} 行をどう変えますか", "modal/field", true, t.model)
+    let demo = a.set.engine is .Off && pen.demo.is_demo(a.s)
+    let z = r.y + 48.0
+    if demo { let _ = f.text_in(r.x + 14.0, z, 20.0, r.w - 28.0, "収録済みの提案を使います。AI は呼び出しません", 11.0, .Medium, t.model) }
+    else {
+        let more = match a.scope { .Selection => "${p + 1}–${q + 1} 行だけを変更。周辺を読むため、ファイル全体を渡します", .File => "このファイル全体を変更の対象にします", .Related => "関連ファイルも変更の対象にします（最大 5 件）" }
+        let bw = button(mut f, a, t, r.x + 10.0, z - 2.0, 24.0, a.scope.label(), "Tab", "modal/scope", .CycleScope, .Plain)
+        let _ = f.text_in(r.x + 20.0 + bw, z, 20.0, r.w - bw - 32.0, more, 11.0, .Regular, t.soft)
+    }
+    let bw = button_width(f.m, "提案を作る", "↩")
+    let _ = button(mut f, a, t, r.right() - bw - 8.0, r.bottom() - 32.0, 24.0, "提案を作る", "↩", "modal/send", .Send, .Solid)
+    let _ = f.text_in(r.x + 14.0, r.bottom() - 32.0, 24.0, r.w - bw - 40.0, if demo { "採用するまで、コードは変わりません" } else { a.engine_name() }, 11.0, .Regular, t.faint)
+}
+
+fn find(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let e = a.editor_rect()
+    let w = std.num.min(340.0, e.w - 24.0)
+    let r = r4(e.right() - w - 14.0, e.y + 8.0, w, 46.0)
+    sheet(mut f, t, r)
+    let q = a.field.text()
+    let n: u64 = 0
+    if !q.is_empty() { if a.buf() is .Some(i) { for l in a.s.open[i].doc.lines { let p: u64 = 0; loop { let h: Option<u64> = try std.text.find_fold_from(l, q, p); let .Some(c) = h else { break }; n += 1; p = c + 1 } } } }
+    let s = if q.is_empty() { "" } else { "${n} 件" }
+    field(mut f, a, t, r4(r.x + 7.0, r.y + 7.0, r.w - 74.0, 32.0), a.field, "このファイルを検索", "modal/field", true, t.ring)
+    let _ = f.text_right(r.right() - 12.0, r.y, r.h, s, 11.0, .Regular, if n == 0 { t.bad } else { t.soft })
+}
+
+fn trust(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let r = center(a, 500.0, 262.0)
+    sheet(mut f, t, r)
+    let x = r.x + 24.0
+    let w = r.w - 48.0
+    let y = prose(mut f, x, r.y + 20.0, w, "このフォルダのコードを実行しますか", 15.0, .Bold, t.text) + 6.0
+    y = prose(mut f, x, y, w, a.s.root, 11.0, .Mono, t.soft) + 8.0
+    y = prose(mut f, x, y, w, "検証では、このフォルダの写しに対して blood check と blood test を実行します。テストに書かれたコードがこのパソコン上で動くため、作者を信頼できる場合だけ選んでください。", 12.0, .Regular, t.text) + 4.0
+    let _ = prose(mut f, x, y, w, "報告書に書かれたコマンドやリンクは、選んでも実行しません。", 12.0, .Regular, t.soft)
+    let b = r.bottom() - 48.0
+    let w1 = button(mut f, a, t, x, b, 30.0, "信頼して検証する", "↩", "modal/yes", .Trust, .Solid)
+    let _ = button(mut f, a, t, x + w1 + 8.0, b, 30.0, "やめる", "Esc", "modal/no", .Cancel, .Plain)
+}
+
+fn choice(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, on: bool, square: bool, name: str, note: str, key: str, act: penetra.app.Do) {
+    if over(f, a) { f.round(r, t.hover, 6.0) }
+    let c = r4(r.x + 10.0, r.y + 11.0, 16.0, 16.0)
+    f.boxed(c, if on { t.compiler } else { t.bg }, if square { 4.0 } else { 8.0 }, if on { t.compiler } else { t.faint }, 1.0)
+    if on { if square { let _ = f.text(c.x + 2.0, c.y, 16.0, "✓", 12.0, .Bold, t.on_solid) } else { f.round(c.inset(5.0, 5.0), t.on_solid, 3.0) } }
+    let _ = f.text_in(r.x + 36.0, r.y + 5.0, 20.0, r.w - 44.0, name, 13.0, .Medium, t.text)
+    let _ = f.text_in(r.x + 36.0, r.y + 25.0, 18.0, r.w - 44.0, note, 11.0, .Regular, t.soft)
+    ring(mut f, a, t, r, key, 6.0)
+    f.hit(r, act.clone(), key, "${name}。${note}")
+}
+
+fn settings(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let extra: f32 = match a.set.engine { .Off => 0.0, .Local => 62.0, .Command => 116.0 }
+    let r = center(a, 560.0, 330.0 + extra)
+    sheet(mut f, t, r)
+    let x = r.x + 16.0
+    let w = r.w - 32.0
+    let _ = f.text(x + 8.0, r.y + 14.0, 26.0, "設定", 15.0, .Bold, t.text)
+    let y = r.y + 50.0
+    let _ = f.text(x + 8.0, y, 18.0, "AI", 11.0, .Bold, t.soft)
+    y += 20.0
+    choice(mut f, a, t, r4(x, y, w, 48.0), a.set.engine is .Off, false, "使わない", "コードを読む、直す、検証する機能はすべて使えます", "modal/off", .SetEngine { engine: .Off })
+    y += 50.0
+    choice(mut f, a, t, r4(x, y, w, 48.0), a.set.engine is .Local, false, "このパソコンで動くモデル", "127.0.0.1 の OpenAI 互換サーバーにだけ接続します", "modal/local", .SetEngine { engine: .Local })
+    y += 50.0
+    if a.set.engine is .Local {
+        field(mut f, a, t, r4(x + 36.0, y + 2.0, w - 46.0, 32.0), a.field, "ポート番号とモデル名（例: 1234 qwen3-coder）", "modal/field", true, t.ring)
+        let _ = f.text(x + 38.0, y + 36.0, 18.0, "ポート番号とモデル名を空白で区切ります", 11.0, .Regular, t.faint)
+        y += 62.0
+    }
+    choice(mut f, a, t, r4(x, y, w, 48.0), a.set.engine is .Command, false, "外部コマンド", "依頼文を標準入力に渡します。送信先はコマンドによって決まります", "modal/command", .SetEngine { engine: .Command })
+    y += 50.0
+    if a.set.engine is .Command {
+        field(mut f, a, t, r4(x + 36.0, y + 2.0, w - 46.0, 32.0), a.field, "例: claude -p", "modal/field", true, t.ring)
+        choice(mut f, a, t, r4(x + 26.0, y + 42.0, w - 26.0, 48.0), a.set.consent, true, "選んだコードと指摘を、このコマンドへ渡してよい", "オフの間は何も渡しません。コマンドを書き換えるとオフに戻ります", "modal/consent", .Consent)
+        y += 116.0
+    }
+    y += 8.0
+    f.fill(r4(x, y, w, 1.0), t.line)
+    y += 12.0
+    let bx = x + 8.0
+    bx += button(mut f, a, t, bx, y, 28.0, if a.set.dark { "明るい配色にする" } else { "暗い配色にする" }, "", "modal/theme", .Theme, .Plain) + 8.0
+    bx += button(mut f, a, t, bx, y, 28.0, "英語で表示する（English）", "", "modal/lang", .Language, .Plain) + 8.0
+    let _ = button(mut f, a, t, bx, y, 28.0, "復元用の内容を削除", "", "modal/purge", .Purge, .Plain)
+    y += 38.0
+    let _ = prose(mut f, x + 8.0, y, w - 16.0, "作業状態の保存先: ${a.s.area}", 11.0, .Regular, t.faint)
+    let dw = button_width(f.m, "閉じる", "Esc")
+    let _ = button(mut f, a, t, r.right() - dw - 16.0, r.y + 12.0, 28.0, "閉じる", "Esc", "modal/close", .Cancel, .Ghost)
+}
+
+fn similar(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let cs = a.s.candidates(a.s.selected)
+    let n = std.num.min(cs.len(), 8)
+    let r = center(a, 580.0, 134.0 + std.num.max(n, 1).to_f32() * 54.0)
+    sheet(mut f, t, r)
+    let x = r.x + 20.0
+    let w = r.w - 40.0
+    let y = prose(mut f, x, r.y + 16.0, w, "似ている指摘", 15.0, .Bold, t.text) + 2.0
+    y = prose(mut f, x, y, w, "同じ問題と判断したものだけを統合してください。元の指摘は残り、いつでも解除できます。", 12.0, .Regular, t.soft) + 8.0
+    if n == 0 { let _ = f.text(x, y, 30.0, "似ている指摘は見つかりません", 12.0, .Regular, t.soft) }
+    for i in 0..n {
+        let .Some(k) = a.s.finding(cs[i]) else { continue }
+        let bw = button_width(f.m, "この指摘に統合", "")
+        let _ = f.text_in(x, y + 4.0, 20.0, w - bw - 12.0, raw(a.s.findings[k].title), 13.0, .Medium, t.text)
+        let _ = f.text_in(x, y + 24.0, 18.0, w - bw - 12.0, "${a.s.findings[k].run} / ${a.s.findings[k].id}", 11.0, .Regular, t.faint)
+        let _ = button(mut f, a, t, x + w - bw, y + 9.0, 26.0, "この指摘に統合", "", "modal/m${i}", .Merge { key: cs[i].clone() }, .Plain)
+        y += 54.0
+    }
+    let _ = button(mut f, a, t, x, r.bottom() - 42.0, 28.0, "閉じる", "Esc", "modal/close", .Cancel, .Plain)
+}
+
+fn keys(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let ks = penetra.app.key_list()
+    let half = (ks.len() + 1) / 2
+    let r = center(a, 760.0, 66.0 + half.to_f32() * 25.0)
+    sheet(mut f, t, r)
+    let _ = f.text(r.x + 22.0, r.y + 14.0, 26.0, "キー操作", 15.0, .Bold, t.text)
+    let dw = button_width(f.m, "閉じる", "Esc")
+    let _ = button(mut f, a, t, r.right() - dw - 14.0, r.y + 13.0, 28.0, "閉じる", "Esc", "modal/close", .Cancel, .Ghost)
+    let cw = (r.w - 44.0) / 2.0
+    for i in 0..ks.len() {
+        let x = r.x + 22.0 + if i >= half { cw + 12.0 } else { 0.0 }
+        let y = r.y + 50.0 + (i % half).to_f32() * 25.0
+        let kw = f.m.width(ks[i].1, 12.0, .Medium)
+        let _ = f.text_in(x, y, 25.0, cw - kw - 24.0, ks[i].0, 12.0, .Regular, t.soft)
+        let _ = f.text_right(x + cw - 12.0, y, 25.0, ks[i].1, 12.0, .Medium, t.text)
+    }
+}
+
+fn toast(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let .Some(s) = a.toast else { return }
+    let e = a.editor_rect()
+    let max = std.num.min(560.0, a.w - 60.0)
+    let ls = f.m.wrap(s.text, 13.0, .Regular, max - 44.0)
+    let w: f32 = 0.0
+    for l in ls { w = std.num.max(w, f.m.width(l, 13.0, .Regular)) }
+    w += 44.0
+    let h = ls.len().to_f32() * 21.0 + 18.0
+    let x = std.num.clamp(e.x + (e.w - w) / 2.0, 12.0, std.num.max(a.w - w - 12.0, 12.0))
+    let r = r4(x, std.num.max(e.bottom() - h - 14.0, e.y + 8.0), w, h)
+    f.boxed(r, t.raised, 7.0, t.line, 1.0)
+    f.round(r4(r.x + 14.0, r.y + 15.0, 8.0, 8.0), match s.tone { .Info => t.compiler, .Good => t.good, .Bad => t.bad }, 4.0)
+    let y = r.y + 9.0
+    for l in ls { let _ = f.text(r.x + 32.0, y, 21.0, l, 13.0, .Regular, t.text); y += 21.0 }
+}

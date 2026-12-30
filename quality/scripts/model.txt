@@ -1,0 +1,24 @@
+# 固定応答のモデルで、1 回だけの自動修復、出典の検証、続きの補完を通す。
+lang ja
+key cmd+enter
+wait
+key cmd+k
+text メールと電話を伏せる
+key enter
+wait
+key cmd+shift+y
+key cmd+enter
+wait
+expect 期待値と一致
+key cmd+l
+text このコードは何をしますか
+key enter
+wait
+key cmd+0
+key cmd+down
+key up
+key end
+key alt+cmd+k
+sleep 400
+key tab
+code let masked

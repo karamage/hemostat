@@ -1,0 +1,57 @@
+/// 作業領域の外を読み書きしないための検査。
+namespace pen.paths
+
+pub struct Outside { pub path: str }
+
+/// 相対パスとして安全な形か。`..`、絶対パス、制御文字、空の要素を拒む。
+pub fn is_safe(rel: str) -> bool {
+    if rel.is_empty() || std.path.is_abs(rel) || rel.contains("\\") { return false }
+    for i in 0..rel.len() { if rel.byte(i) < 32 { return false } }
+    for part in rel.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}
+
+pub fn within(root: str, path: str) -> bool { path == root || path.starts_with(if root.ends_with("/") { root.clone() } else { "${root}/" }) }
+
+/// 作業領域内の実パスを返す。シンボリックリンクで外へ出る場合も拒む。`root` は解決済みであること。
+pub fn inside(root: str, rel: str) -> str needs { std.sys.Fs } fails { Outside } {
+    if !is_safe(rel) { fail Outside { path: rel.clone() } }
+    let full = std.path.join(root, rel)
+    let real = std.sys.Fs.resolve(full) catch {
+        std.sys.IoError { .. } => {
+            // まだ存在しないファイル。最も近い既存の親を解決して確かめる。
+            let parent = std.path.parent(full) catch { std.NotFound {} => fail Outside { path: rel.clone() } }
+            if (try std.sys.Fs.lstat(full)) is .Ok(_) { fail Outside { path: rel.clone() } }
+            let up = std.sys.Fs.resolve(parent) catch { std.sys.IoError { .. } => fail Outside { path: rel.clone() } }
+            std.path.join(up, std.path.file_name(full) ?? "")
+        }
+    }
+    if !within(root, real) || real == root { fail Outside { path: rel.clone() } }
+    move real
+}
+
+priv fn skipped(name: str) -> bool {
+    match name { "node_modules" => true, "target" => true, "dist" => true, "build" => true, "strix_runs" => true, "__pycache__" => true, _ => false }
+}
+pub const MAX_FILES: u64 = 20000
+
+/// 作業領域のファイル一覧（相対パス、辞書順）。隠しフォルダと生成物、シンボリックリンクは含めない。
+pub fn list(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let stack: Vec<str> = [""]
+    while stack.try_pop() is .Some(rel) {
+        let dir: str = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] }
+        for e in entries {
+            if e.name.starts_with(".") || !is_safe(e.name) { continue }
+            let path: str = if rel.is_empty() { e.name.clone() } else { "${rel}/${e.name}" }
+            if e.kind is .Dir { if !skipped(e.name) { stack.push(move path) } }
+            else if e.kind is .File { out.push(move path) }
+            if out.len() >= MAX_FILES { out.sort(); return move out }
+        }
+    }
+    out.sort()
+    move out
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.lstat(path)) is .Ok(_) }

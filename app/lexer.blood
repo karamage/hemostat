@@ -1,0 +1,102 @@
+/// 表示用の字句解析。1 行ずつ、`"""` の中かどうかだけを引き継いで読む。
+namespace penetra.lexer
+
+@derive(Copy, Eq, Show) pub enum Kind { Plain, Keyword, Effect, Type, Call, Str, Num, Comment, Attr }
+@derive(Copy) pub struct Tok { pub from: u64, pub to: u64, pub kind: Kind }
+
+pub fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b >= 128 }
+
+priv fn keyword(w: str) -> bool {
+    match w {
+        "namespace" => true, "fn" => true, "let" => true, "if" => true, "else" => true, "for" => true, "in" => true, "while" => true, "loop" => true
+        "match" => true, "return" => true, "break" => true, "continue" => true, "struct" => true, "enum" => true, "trait" => true, "impl" => true
+        "service" => true, "layer" => true, "provide" => true, "pub" => true, "priv" => true, "mut" => true, "move" => true, "const" => true
+        "type" => true, "test" => true, "assert" => true, "try" => true, "catch" => true, "fail" => true, "defer" => true, "is" => true, "from" => true
+        "linear" => true, "view" => true, "fork" => true, "scope" => true, "requires" => true, "true" => true, "false" => true, "extern" => true, _ => false
+    }
+}
+pub const KEYWORDS: [str; 23] = ["namespace", "return", "continue", "struct", "service", "provide", "const", "assert", "match", "while", "false", "break", "catch", "defer", "needs", "fails", "enum", "trait", "impl", "move", "true", "else", "test"]
+
+pub fn lex(s: str, mut block: bool, code: bool) -> Vec<Tok> {
+    let out: Vec<Tok> = []
+    let n = s.len()
+    if !code { out.push(Tok { from: 0, to: n, kind: .Plain }); return move out }
+    let i: u64 = 0
+    if block {
+        let end = pen.find(s, "\"\"\"")
+        let to = if end is .Some(e) { block = false; e + 3 } else { n }
+        out.push(Tok { from: 0, to, kind: .Str })
+        i = to
+    }
+    while i < n {
+        let b = s.byte(i)
+        let from = i
+        if b == ' ' || b == '\t' { while i < n && (s.byte(i) == ' ' || s.byte(i) == '\t') { i += 1 }; continue }
+        if b == '/' && i + 1 < n && s.byte(i + 1) == '/' { out.push(Tok { from, to: n, kind: .Comment }); break }
+        if b == '"' {
+            if std.text.matches_at(s, i, "\"\"\"") {
+                let end = (try s.find_from("\"\"\"", i + 3)).ok()
+                if end is .Some(e) { i = e + 3 } else { i = n; block = true }
+                out.push(Tok { from, to: i, kind: .Str })
+                continue
+            }
+            i += 1
+            let start = from
+            while i < n && s.byte(i) != '"' {
+                if s.byte(i) == '\\' { i += 2; continue }
+                // `${式}` の中はコードとして見せる。
+                if s.byte(i) == '$' && i + 1 < n && s.byte(i + 1) == '{' {
+                    out.push(Tok { from: start, to: i + 2, kind: .Str })
+                    let k = i + 2
+                    let depth: u64 = 1
+                    while k < n { if s.byte(k) == '{' { depth += 1 } else if s.byte(k) == '}' { depth -= 1; if depth == 0 { break } }; k += 1 }
+                    out.push(Tok { from: i + 2, to: k, kind: .Plain })
+                    start = k
+                    i = std.num.min(k + 1, n)
+                    continue
+                }
+                i += 1
+            }
+            i = std.num.min(i + 1, n)
+            if start < i { out.push(Tok { from: start, to: i, kind: .Str }) }
+            continue
+        }
+        if b == '\'' {
+            let k = i + 1
+            while k < n && s.byte(k) != '\'' { k += if s.byte(k) == '\\' { 2 } else { 1 } }
+            i = std.num.min(k + 1, n)
+            out.push(Tok { from, to: i, kind: .Str })
+            continue
+        }
+        if std.text.is_ascii_digit(b) {
+            while i < n && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_' || (s.byte(i) == '.' && i + 1 < n && std.text.is_ascii_digit(s.byte(i + 1)))) { i += 1 }
+            out.push(Tok { from, to: i, kind: .Num })
+            continue
+        }
+        if b == '@' { i += 1; while i < n && is_word(s.byte(i)) { i += 1 }; out.push(Tok { from, to: i, kind: .Attr }); continue }
+        if is_word(b) {
+            while i < n && is_word(s.byte(i)) { i += 1 }
+            let w: view str = s[from..i]
+            let kind = if w == "needs" || w == "fails" { Kind.Effect } else if keyword(w) { Kind.Keyword }
+                else if std.text.is_ascii_upper(b) || builtin(w) { Kind.Type }
+                else if i < n && s.byte(i) == '(' { Kind.Call } else { Kind.Plain }
+            out.push(Tok { from, to: i, kind })
+            continue
+        }
+        i += 1
+        out.push(Tok { from, to: i, kind: .Plain })
+    }
+    move out
+}
+priv fn builtin(w: str) -> bool {
+    match w { "str" => true, "bool" => true, "u8" => true, "u16" => true, "u32" => true, "u64" => true, "i8" => true, "i16" => true, "i32" => true, "i64" => true, "f32" => true, "f64" => true, _ => false }
+}
+
+/// 各行の先頭が `"""` の中かどうか。
+pub fn blocks(lines: Vec<str>) -> Vec<bool> {
+    let out: Vec<bool> = []
+    if !lines.any({ l => l.contains("\"\"\"") }) { return move out }
+    let inside = false
+    for l in lines { out.push(inside); let _ = lex(l, mut inside, true) }
+    move out
+}

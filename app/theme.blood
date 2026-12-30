@@ -1,0 +1,66 @@
+/// 色。文字色のほかは「誰が言ったことか」で使い分ける。
+/// 琥珀 = 取り込んだ報告、青 = コンパイラとテスト、藤 = AI の推測、緑 = 確かめた結果。
+namespace penetra.theme
+
+@derive(Copy) pub struct Theme {
+    pub dark: bool
+    pub bg: penetra.gfx.Ink
+    pub panel: penetra.gfx.Ink
+    pub raised: penetra.gfx.Ink
+    pub hover: penetra.gfx.Ink
+    pub line: penetra.gfx.Ink
+    pub text: penetra.gfx.Ink
+    pub soft: penetra.gfx.Ink
+    pub faint: penetra.gfx.Ink
+    pub report: penetra.gfx.Ink
+    pub compiler: penetra.gfx.Ink
+    pub model: penetra.gfx.Ink
+    pub good: penetra.gfx.Ink
+    pub bad: penetra.gfx.Ink
+    pub select: penetra.gfx.Ink
+    pub ring: penetra.gfx.Ink
+    pub on_solid: penetra.gfx.Ink
+    pub keyword: penetra.gfx.Ink
+    pub kind: penetra.gfx.Ink
+    pub call: penetra.gfx.Ink
+    pub string: penetra.gfx.Ink
+    pub number: penetra.gfx.Ink
+    pub comment: penetra.gfx.Ink
+}
+
+fn c(rgb: u32) -> penetra.gfx.Ink { penetra.gfx.Ink { rgb } }
+
+pub fn dark() -> Theme {
+    Theme {
+        dark: true
+        bg: c(0x15181Bu32), panel: c(0x1B1F23u32), raised: c(0x242A2Fu32), hover: c(0x2B3238u32), line: c(0x2E353Bu32)
+        text: c(0xE4E6E3u32), soft: c(0xA7AFB3u32), faint: c(0x8A949Au32)
+        report: c(0xE3A44Au32), compiler: c(0x6FB1E8u32), model: c(0xBBA2EEu32), good: c(0x72C492u32), bad: c(0xEC7A6Du32)
+        select: c(0x2F4A60u32), ring: c(0x6FB1E8u32), on_solid: c(0x14171Au32)
+        keyword: c(0xE08B72u32), kind: c(0x7CC5BDu32), call: c(0xDCCB8Au32), string: c(0x9CC48Bu32), number: c(0xD6A3C6u32), comment: c(0x8F999Eu32)
+    }
+}
+
+pub fn light() -> Theme {
+    Theme {
+        dark: false
+        bg: c(0xFCFCFAu32), panel: c(0xF2F3F1u32), raised: c(0xFFFFFFu32), hover: c(0xE6E9E8u32), line: c(0xD7DBDAu32)
+        text: c(0x1D2326u32), soft: c(0x4F5A60u32), faint: c(0x606B71u32)
+        report: c(0x935500u32), compiler: c(0x17639Eu32), model: c(0x6B48B8u32), good: c(0x1F7443u32), bad: c(0xB3372Bu32)
+        select: c(0xC5DDF1u32), ring: c(0x17639Eu32), on_solid: c(0xFFFFFFu32)
+        keyword: c(0xAB3F22u32), kind: c(0x0D6F67u32), call: c(0x7A5D00u32), string: c(0x3B6E26u32), number: c(0x8E3A78u32), comment: c(0x5C676Du32)
+    }
+}
+
+/// 読みやすさの確認に使う、WCAG のコントラスト比。
+pub fn contrast(a: penetra.gfx.Ink, b: penetra.gfx.Ink) -> f64 {
+    let x = luma(a.rgb)
+    let y = luma(b.rgb)
+    let (hi, lo) = if x > y { (x, y) } else { (y, x) }
+    (hi + 0.05) / (lo + 0.05)
+}
+fn luma(rgb: u32) -> f64 { 0.2126 * chan(rgb >> 16) + 0.7152 * chan((rgb >> 8) & 255u32) + 0.0722 * chan(rgb & 255u32) }
+fn chan(v: u32) -> f64 {
+    let x = v.to_f64() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }
+}

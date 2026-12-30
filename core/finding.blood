@@ -1,0 +1,143 @@
+/// 診断の指摘と、その指摘に対して行った作業の記録。
+namespace pen.finding
+
+/// 1 始まりの行範囲。報告書に書かれた値をそのまま持つ。
+@derive(Eq, Show, std.Json) pub struct Location {
+    pub file: str
+    pub start: u64 = 0
+    pub end: u64 = 0
+    pub snippet: str = ""
+    pub label: str = ""
+    pub fix_before: str = ""
+    pub fix_after: str = ""
+}
+
+@derive(Copy, Eq, Show, std.Json) pub enum Severity { Critical, High, Medium, Low, Info, Unknown }
+pub fn Severity.rank(s: Severity) -> u64 { match s { .Critical => 0, .High => 1, .Medium => 2, .Low => 3, .Info => 4, .Unknown => 5 } }
+pub fn Severity.label(s: Severity) -> str { match s { .Critical => "緊急", .High => "高", .Medium => "中", .Low => "低", .Info => "情報", .Unknown => "不明" } }
+pub fn severity(s: str) -> Severity {
+    match std.text.ascii_lower_str(s) {
+        "critical" => .Critical, "high" => .High, "medium" => .Medium, "moderate" => .Medium
+        "low" => .Low, "info" => .Info, "informational" => .Info, "none" => .Info, _ => .Unknown
+    }
+}
+
+/// `key` は取込元・実行・指摘 ID の組から作る。同じ ID でも別の実行なら別の指摘になる。
+@derive(Eq, Show, std.Json) pub struct Finding {
+    pub key: str
+    pub source: str = ""
+    pub run: str = ""
+    pub id: str
+    pub title: str
+    pub severity: Severity = .Unknown
+    pub sections: Vec<Section> = []
+    pub facts: Vec<Section> = []
+    pub locations: Vec<Location> = []
+    pub notes: Vec<str> = []
+    pub digest: str = ""
+}
+@derive(Eq, Show, std.Json) pub struct Section { pub name: str, pub body: str }
+
+pub fn key(source: str, run: str, id: str) -> str { pen.digest("${source.len()}:${source}${run.len()}:${run}${id}")[0..20].clone() }
+
+pub fn Finding.section(f: Finding, name: str) -> view str {
+    for s in f.sections { if s.name == name { return s.body } }
+    ""
+}
+
+@derive(Copy, Eq, Show, std.Json) pub enum Status { Open, Working, Recheck, Confirmed }
+pub fn Status.label(s: Status) -> str { match s { .Open => "未確認", .Working => "対応中", .Recheck => "要再確認", .Confirmed => "確認済み" } }
+
+/// 報告された位置を現在のコードに当てはめた結果。
+@derive(Copy, Eq, Show) pub enum Place {
+    /// 位置の情報がない
+    None
+    /// 行も内容も報告どおり
+    Exact { line: u64, end: u64 }
+    /// 内容が別の行に移っていた
+    Moved { line: u64, end: u64 }
+    /// 行はあるが、内容が報告時と違う
+    Changed { line: u64, end: u64 }
+    /// 行がファイルの範囲外
+    OutOfRange
+}
+
+priv fn squash(s: str) -> str { std.text.join(s.split_whitespace(), " ") }
+
+/// 0 始まりの半開行範囲で返す。
+pub fn place(d: pen.text.Doc, l: Location) -> Place {
+    if l.start == 0 { return .None }
+    let n = d.lines.len()
+    let from = l.start - 1
+    let to = std.num.max(l.end, l.start)
+    let want = [squash(x) for x in l.snippet.split("\n") if !squash(x).is_empty()]
+    let inside = to <= n
+    if want.is_empty() { return if inside { .Exact { line: from, end: to } } else { .OutOfRange } }
+    let hay = [squash(x) for x in d.lines]
+    if inside && matches(hay, from, want) { return .Exact { line: from, end: to } }
+    let found: Option<u64> = .None
+    let count: u64 = 0
+    for i in 0..n {
+        if hay[i].is_empty() || !matches(hay, i, want) { continue }
+        count += 1
+        found = .Some(i)
+    }
+    if count == 1 && found is .Some(i) { return .Moved { line: i, end: std.num.min(i + (to - from), n) } }
+    if inside { .Changed { line: from, end: to } } else { .OutOfRange }
+}
+
+/// 空行を飛ばしながら、`want` の各行が `at` から順に含まれるか。
+priv fn matches(hay: Vec<str>, at: u64, want: Vec<str>) -> bool {
+    let i = at
+    for w in want {
+        while i < hay.len() && i > at && hay[i].is_empty() { i += 1 }
+        if i >= hay.len() || !hay[i].contains(w) { return false }
+        i += 1
+    }
+    true
+}
+
+/// 同じ問題を指していそうな組。自動では統合せず、候補として人に見せる。
+pub fn similar(a: Finding, b: Finding) -> bool {
+    if a.key == b.key { return false }
+    let ta = words(a.title)
+    let tb = words(b.title)
+    let shared = ta.count { w => tb.contains(w) }
+    let total = ta.len() + tb.len() - shared
+    let same_file = a.locations.any { x => b.locations.any { y => x.file == y.file && near(x, y) } }
+    if same_file { return total > 0 && shared * 3 >= total || a.fact("CWE") == b.fact("CWE") && a.fact("CWE") != "" }
+    total > 0 && shared * 10 >= total * 8
+}
+
+priv fn near(x: Location, y: Location) -> bool {
+    if x.start == 0 || y.start == 0 { return true }
+    x.start <= std.num.max(y.end, y.start) + 5 && y.start <= std.num.max(x.end, x.start) + 5
+}
+
+pub fn Finding.fact(f: Finding, name: str) -> view str {
+    for s in f.facts { if s.name == name { return s.body } }
+    ""
+}
+
+/// 英数字は語、それ以外は 2 文字ずつの組にして比べる。
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let prev = ""
+    let low = std.text.lower(s)
+    let i: u64 = 0
+    while i < low.len() {
+        let next = i + std.text.scalar_len(low.byte(i))
+        let t: str = low[i..next].clone()
+        i = next
+        if t.len() == 1 && std.text.is_ascii_alnum(t.byte(0)) { cur.push(t); prev = ""; continue }
+        if !cur.is_empty() { if !out.contains(cur) { out.push(cur.clone()) }; cur = "" }
+        if t.len() > 1 {
+            let pair = "${prev}${t}"
+            if !prev.is_empty() && !out.contains(pair) { out.push(move pair) }
+            prev = move t
+        } else { prev = "" }
+    }
+    if !cur.is_empty() && !out.contains(cur) { out.push(move cur) }
+    move out
+}

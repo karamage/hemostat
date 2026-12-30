@@ -1,0 +1,63 @@
+/// 初回起動で開く架空のプロジェクト。モデルや外部サービスなしで最後まで試せる。
+namespace pen.demo
+
+pub const INSTRUCTION: str = "出力形式を保って連絡先を伏せる"
+priv const RUN: str = "strix_runs/demo-contacts-log"
+
+pub struct Failed { pub message: str }
+
+/// 作業用の写しを用意する。すでにあれば、利用者の編集を残してそのまま使う。
+pub fn install(home: str) -> str needs { std.sys.Fs } fails { Failed } {
+    let dir = std.path.join(home, "demo/contacts")
+    if !pen.paths.exists(std.path.join(dir, "package.blood")) { write(dir)? }
+    move dir
+}
+
+/// 作り直す。前の写しは消さずに名前を変えて残す。
+pub fn reset(home: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let dir = std.path.join(home, "demo/contacts")
+    if pen.paths.exists(dir) {
+        std.sys.Fs.rename(dir, "${dir}-${std.sys.Clock.wall().ns / 1000000}") catch { std.sys.IoError { .. } => fail Failed { message: "以前のデモを退避できません" } }
+    }
+    write(dir)?
+    move dir
+}
+
+priv fn write(dir: str) needs { std.sys.Fs } fails { Failed } {
+    for f in FILES {
+        let p = std.path.join(dir, f.0)
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(p) ?? dir)?
+            std.sys.Fs.write_atomic(p, f.1)?
+        } catch { std.sys.IoError { .. } => fail Failed { message: "デモを用意できません: ${dir}" } }
+    }
+}
+
+pub fn is_demo(s: pen.session.Session) -> bool { s.findings.any { f => f.run == "demo-contacts-log" && f.id == "vuln-0001" } && s.files.contains("src/log.blood") }
+
+/// デモの指摘とファイルを開いた状態にする。
+pub fn setup(mut s: pen.session.Session) needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    s.trusted = true
+    if s.findings.is_empty() {
+        let i = pen.strix.load(std.path.join(s.root, RUN)) catch { pen.strix.Unreadable { message } => fail Failed { message: message.clone() } }
+        let _ = s.merge(i)
+    }
+    if s.open.is_empty() {
+        let i = s.open_file("src/log.blood") catch { pen.session.Failed { message } => fail Failed { message: message.clone() } }
+        s.active = .Some(i)
+    }
+}
+
+/// 収録済みの提案。モデルの応答ではないことを必ず画面に示す。
+pub fn propose(mut s: pen.session.Session, key: str) needs { std.sys.Fs, std.sys.Clock } fails { pen.session.Failed } {
+    let now = s.text_of("src/log.blood") ?? ""
+    let original = ""
+    for f in FILES { if f.0 == "src/log.blood" { original = f.1.clone() } }
+    if now.replace("\r\n", "\n") != original { fail pen.session.Failed { message: "収録済みの提案は、デモの最初の内容にだけ使えます。編集を戻すか、デモを作り直してください" } }
+    let _ = s.propose(
+        key, .Recorded, INSTRUCTION
+        "メールアドレスは先頭 1 文字とドメイン、電話番号は下 4 桁だけを残します。key=value の並びと項目名は変えていません。2 つ目の変更はコメントの言い換えで、修正には不要です。"
+        ["監視の仕組みは、email と phone の値の形式までは検査していないと仮定しています".clone(), "ログ以外の出力先に連絡先が残っていないかは確かめていません".clone()]
+        [pen.session.NewFile { path: "src/log.blood", text: RECORDED }]
+    )?
+}

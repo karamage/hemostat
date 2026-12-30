@@ -1,0 +1,6 @@
+/// 画面なしで共通ライブラリを動かす。検証用。
+Package {
+    name: "pentool"
+    entry: "pentool.main"
+    deps: [Dep { name: "pen", allow_ffi: true }]
+}

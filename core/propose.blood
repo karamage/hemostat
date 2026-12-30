@@ -1,0 +1,249 @@
+/// 変更の提案。文書を直接書き換えず、変更箇所ごとに採用・却下・取り消しできる形で持つ。
+namespace pen.propose
+
+@derive(Copy, Eq, Show, std.Json) pub enum HunkState { Pending, Accepted, Rejected, Stale }
+
+/// `old`/`new` は文書上のマーク範囲と厳密に対応する文字列。採用も取り消しもこの 2 つの入れ替えだけで済む。
+/// 範囲は必ず行頭から始まる。文書末尾への追加と削除は、直前の変わらない 1 行を含めて表す（`lead`）。
+@derive(std.Json) pub struct Hunk {
+    pub id: u64
+    pub line: u64
+    pub old: str
+    pub new: str
+    pub lead: bool = false
+    pub tail: bool = false
+    pub state: HunkState = .Pending
+}
+
+@derive(std.Json) pub struct FileChange { pub path: str, pub base: str, pub hunks: Vec<Hunk> = [] }
+
+@derive(Eq, Show, std.Json) pub enum Source { Recorded, Model { name: str } }
+
+@derive(std.Json) pub struct Proposal {
+    pub id: u64
+    pub finding: str = ""
+    pub source: Source
+    pub instruction: str = ""
+    pub reason: str = ""
+    pub assumptions: Vec<str> = []
+    pub files: Vec<FileChange> = []
+}
+
+pub fn Hunk.old_lines(h: Hunk) -> Vec<str> { body_lines(h, h.old) }
+pub fn Hunk.new_lines(h: Hunk) -> Vec<str> { body_lines(h, h.new) }
+/// 画面で変更として見せる最初の行。
+pub fn Hunk.shown_line(h: Hunk) -> u64 { if h.lead { h.line + 1 } else { h.line } }
+
+priv fn body_lines(h: Hunk, s: str) -> Vec<str> {
+    let ls = if h.tail { s.split("\n") }
+        else if s.is_empty() { [] }
+        else { let body: str = s[0..s.len() - 1].clone(); body.split("\n") }
+    if h.lead { ls.drop_front(1) }
+    move ls
+}
+
+/// 文書の現在の内容と、提案された全文から変更箇所を作る。`next_id` は呼び出し側で一意に進める。
+pub fn build(d: pen.text.Doc, new_text: str, mut next_id: u64) -> Vec<Hunk> {
+    // 両方の末尾に改行を足すと、差分の行と文書の行（末尾の空行を含む）が一対一に対応する。
+    let a = "${pen.text.join_lines(d.lines.view_of(), "\n")}\n"
+    let body = new_text.replace("\r\n", "\n")
+    let b = "${body}\n"
+    let out: Vec<Hunk> = []
+    if a == b { return move out }
+    let fresh = body.split("\n")
+    let edits = diff.diff_lines(a, b)
+    let n = d.lines.len()
+    let i: u64 = 0
+    // 直前の変更箇所の終端（旧側）と、両側の開始行。
+    let last: Option<(u64, u64, u64)> = .None
+    while i < edits.len() {
+        if edits[i].op is .Equal { i += 1; continue }
+        let from = edits[i].a_start
+        let bfrom = edits[i].b_start
+        let to = from
+        let bto = bfrom
+        while i < edits.len() && !(edits[i].op is .Equal) {
+            to += edits[i].a_len
+            bto += edits[i].b_len
+            i += 1
+        }
+        if from == to {
+            let floor = if last is .Some(p) { p.0 + 1 } else { 0 }
+            let moved = settle(d.lines.view_of(), fresh.view_of(), from, bfrom, bto - bfrom, floor, if i + 1 < edits.len() { edits[i + 1].a_start - 1 } else { n - 1 })
+            bfrom = bfrom + moved - from
+            bto = bto + moved - from
+            from = moved
+            to = moved
+        }
+        let tail = to >= n
+        let lead = tail && from > 0 && (from == to || bfrom == bto)
+        if lead {
+            from -= 1
+            bfrom -= 1
+            // 手前の変更箇所と接すると挿入位置を区別できなくなるため、1 つにまとめる。
+            if last is .Some(p) && p.0 == from {
+                out.truncate(out.len() - 1)
+                from = p.1
+                bfrom = p.2
+                lead = false
+            }
+        }
+        last = .Some((to, from, bfrom))
+        out.push(Hunk {
+            id: next_id, line: from
+            old: block(d.lines.view_of()[from..to], tail), new: block(fresh.view_of()[bfrom..bto], tail)
+            lead, tail
+        })
+        next_id += 1
+    }
+    move out
+}
+
+/// 同じ内容になる挿入位置がいくつかあるときは、空行や段落の切れ目から始まる位置を選ぶ。
+priv fn settle(old: [str], new: [str], from: u64, bfrom: u64, len: u64, floor: u64, ceil: u64) -> u64 {
+    let lo = from
+    let k = bfrom
+    while lo > floor && lo > 0 && k > 0 && old[lo - 1] == new[k + len - 1] { lo -= 1; k -= 1 }
+    let best = from
+    let least: u64 = std.u64.MAX
+    let at = lo
+    while at <= ceil && at < old.len() {
+        let first = new[k]
+        let score: u64 = if first.trim_view().is_empty() && (at == 0 || !old[at - 1].trim_view().is_empty()) { 0 }
+            else if at == 0 || old[at - 1].trim_view().is_empty() { 1 } else { 2 + std.text.skip_bytes(first, 0) { c => c == ' ' } }
+        if score < least || (score == least && at <= from) { least = score; best = at }
+        if k + len >= new.len() || old[at] != new[k] { break }
+        at += 1
+        k += 1
+    }
+    best
+}
+
+/// `a` のうち `b` と違う部分のバイト範囲。1 行の中の変更を目立たせるために使う。
+pub fn differs(a: str, b: str) -> Vec<(u64, u64)> {
+    let x = cut(a)
+    let y = cut(b)
+    let n = x.len() - 1
+    let m = y.len() - 1
+    let p: u64 = 0
+    while p < n && p < m && a[x[p]..x[p + 1]] == b[y[p]..y[p + 1]] { p += 1 }
+    let q: u64 = 0
+    while q < n - p && q < m - p && a[x[n - q - 1]..x[n - q]] == b[y[m - q - 1]..y[m - q]] { q += 1 }
+    let w = n - p - q
+    let h = m - p - q
+    if w == 0 { return [] }
+    if h == 0 || w * h > 60000 { return [(x[p], x[n - q])] }
+    // 最長共通部分列。1 行分なので表を持っても小さい。
+    let t: Vec<u32> = std.Vec.filled((w + 1) * (h + 1), 0u32)
+    let i = w
+    while i > 0 {
+        i -= 1
+        let j = h
+        while j > 0 {
+            j -= 1
+            t[i * (h + 1) + j] = if a[x[p + i]..x[p + i + 1]] == b[y[p + j]..y[p + j + 1]] { t[(i + 1) * (h + 1) + j + 1] + 1u32 }
+                else { std.num.max(t[(i + 1) * (h + 1) + j], t[i * (h + 1) + j + 1]) }
+        }
+    }
+    let out: Vec<(u64, u64)> = []
+    let j: u64 = 0
+    i = 0
+    let same: u64 = 0
+    while i < w {
+        if j < h && a[x[p + i]..x[p + i + 1]] == b[y[p + j]..y[p + j + 1]] && t[i * (h + 1) + j] == t[(i + 1) * (h + 1) + j + 1] + 1u32 { i += 1; j += 1; same += 1; continue }
+        if j < h && t[i * (h + 1) + j + 1] >= t[(i + 1) * (h + 1) + j] { j += 1; continue }
+        // 1、2 文字だけの偶然の一致は、ひと続きの変更として見せる。
+        let k = out.len()
+        if k > 0 && same <= 2 { out[k - 1] = (out[k - 1].0, x[p + i + 1]) } else { out.push((x[p + i], x[p + i + 1])) }
+        same = 0
+        i += 1
+    }
+    move out
+}
+priv fn cut(s: str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let i: u64 = 0
+    while i < s.len() { i += std.text.scalar_len(s.byte(i)); out.push(std.num.min(i, s.len())) }
+    move out
+}
+
+priv fn block(lines: [str], tail: bool) -> str {
+    let s = pen.text.join_lines(lines, "\n")
+    if !tail && lines.len() > 0 { s.push("\n") }
+    move s
+}
+
+/// 文書へ変更箇所のマークを置く。文書が提案の基準と違えば何もせず false を返す。
+pub fn attach(mut d: pen.text.Doc, f: FileChange) -> bool {
+    if pen.digest(d.text()) != f.base { return false }
+    for h in f.hunks {
+        let start = pen.text.pos(h.line, 0)
+        d.marks.push(pen.text.Mark { id: h.id, start, end: advance(start, h.old) })
+    }
+    true
+}
+
+pub fn detach(mut d: pen.text.Doc, f: FileChange) { for h in f.hunks { d.drop_mark(h.id) } }
+
+pub fn advance(at: pen.text.Pos, body: str) -> pen.text.Pos {
+    let nl = std.text.count(body, "\n")
+    if nl == 0 { return pen.text.pos(at.line, at.col + body.len()) }
+    let last = std.text.rfind(body, "\n") ?? 0
+    pen.text.pos(at.line + nl, body.len() - last - 1)
+}
+
+/// 文書の実際の内容から各変更箇所の状態を決め直す。取り消しや手編集の後に呼ぶ。
+pub fn sync(d: pen.text.Doc, mut f: FileChange) {
+    for h in mut f.hunks {
+        // 却下は人の判断なので、その行を手で直しても消さない。取り消しのやり直しで適用された場合だけ採用に戻す。
+        let no = h.state is .Rejected
+        let .Some(m) = d.mark(h.id) else { if !no { h.state = .Stale }; continue }
+        if m.dirty { if !no { h.state = .Stale }; continue }
+        let now = d.slice(pen.text.Range { start: m.start, end: m.end })
+        if now == h.new { h.state = .Accepted }
+        else if !no { h.state = if now == h.old { .Pending } else { .Stale } }
+    }
+}
+
+priv fn swap(mut d: pen.text.Doc, id: u64, want: str, put: str, now_ms: u64) -> bool {
+    let .Some(m) = d.mark(id) else { return false }
+    if m.dirty { return false }
+    let r = pen.text.Range { start: m.start, end: m.end }
+    if d.slice(r) != want { return false }
+    d.replace_marked(r, put, id, now_ms)
+    true
+}
+
+/// 採用。対象の行が提案時から変わっていれば適用しない。
+pub fn accept(mut d: pen.text.Doc, mut f: FileChange, i: u64, now_ms: u64) -> bool {
+    if i >= f.hunks.len() || f.hunks[i].state is .Accepted { return false }
+    let ok = swap(mut d, f.hunks[i].id, f.hunks[i].old, f.hunks[i].new, now_ms)
+    f.hunks[i].state = if ok { .Accepted } else { .Stale }
+    ok
+}
+
+/// 採用した変更だけを元に戻す。後から手で直した箇所と重なる場合は戻さず、手編集を残す。
+pub fn revert(mut d: pen.text.Doc, mut f: FileChange, i: u64, now_ms: u64) -> bool {
+    if i >= f.hunks.len() { return false }
+    let ok = swap(mut d, f.hunks[i].id, f.hunks[i].new, f.hunks[i].old, now_ms)
+    f.hunks[i].state = if ok { .Pending } else { .Stale }
+    ok
+}
+
+pub fn reject(mut f: FileChange, i: u64) { if i < f.hunks.len() && f.hunks[i].state is .Pending { f.hunks[i].state = .Rejected } }
+
+pub fn FileChange.count(f: FileChange, s: HunkState) -> u64 { f.hunks.count { h => h.state == s } }
+pub fn Proposal.count(p: Proposal, s: HunkState) -> u64 {
+    let n: u64 = 0
+    for f in p.files { n += f.count(s) }
+    n
+}
+
+/// 提案をすべて採用したときの全文。要件の変化を先に見せるために使う。
+pub fn preview(d: pen.text.Doc, f: FileChange) -> str {
+    let c = d.scratch()
+    for h in f.hunks {
+        if h.state is .Pending { let _ = swap(mut c, h.id, h.old, h.new, 0) }
+    }
+    pen.text.join_lines(c.lines.view_of(), "\n")
+}

@@ -1,0 +1,413 @@
+/// 編集中の文書。行の配列、選択、取り消し履歴、編集に追従するマークをまとめて持つ。
+/// 位置はすべて「行番号と、その行の UTF-8 バイト位置」で表す（LSP の utf-8 位置と同じ）。
+namespace pen.text
+
+@derive(Copy, Eq, Show, std.Json) pub struct Pos { pub line: u64 = 0, pub col: u64 = 0 }
+@derive(Copy, Eq, Show) pub struct Range { pub start: Pos, pub end: Pos }
+@derive(Copy, Eq, Show, std.Json) pub struct Sel { pub anchor: Pos = Pos {}, pub caret: Pos = Pos {} }
+
+pub fn pos(line: u64, col: u64) -> Pos { Pos { line, col } }
+pub fn Pos.before(a: Pos, b: Pos) -> bool { a.line < b.line || (a.line == b.line && a.col < b.col) }
+pub fn Pos.min(a: Pos, b: Pos) -> Pos { if b.before(a) { b } else { a } }
+pub fn Pos.max(a: Pos, b: Pos) -> Pos { if a.before(b) { b } else { a } }
+pub fn Range.is_empty(r: Range) -> bool { r.start == r.end }
+pub fn Sel.at(p: Pos) -> Sel { Sel { anchor: p, caret: p } }
+pub fn Sel.range(s: Sel) -> Range { Range { start: s.anchor.min(s.caret), end: s.anchor.max(s.caret) } }
+pub fn Sel.is_empty(s: Sel) -> bool { s.anchor == s.caret }
+
+/// 編集に追従する範囲。AI の採用箇所や指摘の位置を、後続の編集を越えて指し続ける。
+/// 範囲の内側が書き換えられると `dirty` になり、自動の取り消しや採用の対象から外れる。
+@derive(Copy, Eq, Show, std.Json) pub struct Mark { pub id: u64, pub start: Pos, pub end: Pos, pub dirty: bool = false }
+
+@derive(Copy, Eq, Show) pub enum Kind { Typing, Delete, Other }
+
+priv struct Change { at: Pos, removed: str, inserted: str }
+priv struct Group {
+    changes: Vec<Change>
+    before: Sel
+    after: Sel
+    marks_before: Vec<Mark>
+    marks_after: Vec<Mark>
+    kind: Kind
+    at_ms: u64
+    serial: u64
+}
+
+/// 復元用に書き出す 1 回の置換。`mark` が 0 でなければ、置換後の範囲がその印になる。
+/// 取り消しとやり直しは印を記録した姿へ戻すので、置換からは導けない。そのときだけ `marks` に全部を残す。
+@derive(std.Json) pub struct Op { pub a: Pos, pub b: Pos, pub t: str, pub mark: u64 = 0, pub marks: Vec<Mark> = [] }
+
+pub struct Doc {
+    pub lines: Vec<str>
+    pub crlf: bool
+    pub rev: u64 = 0
+    pub sel: Sel = Sel {}
+    pub marks: Vec<Mark> = []
+    /// まだ復元用に書き出していない置換。
+    pub log: Vec<Op> = []
+    priv serial: u64 = 0
+    priv base_state: u64 = 0
+    priv undo: Vec<Group> = []
+    priv redo: Vec<Group> = []
+    priv goal: Option<u64> = .None
+    priv sealed: bool = true
+}
+
+pub const TAB: u64 = 4
+priv const COALESCE_MS: u64 = 900
+priv const MAX_GROUPS: u64 = 2000
+
+/// 現在の内容を表す番号。取り消しで同じ内容に戻ると、同じ番号に戻る。
+pub fn Doc.state(d: Doc) -> u64 { if d.undo.is_empty() { d.base_state } else { d.undo[d.undo.len() - 1].serial } }
+
+priv fn Doc.remember(mut d: Doc, move g: Group) {
+    d.undo.push(move g)
+    if d.undo.len() > MAX_GROUPS {
+        let extra = d.undo.len() - MAX_GROUPS
+        d.base_state = d.undo[extra - 1].serial
+        d.undo.drop_front(extra)
+    }
+}
+
+/// 履歴を持たない作業用の複製。
+pub fn Doc.scratch(d: Doc) -> Doc { Doc { lines: d.lines.clone(), crlf: d.crlf, marks: d.marks.clone() } }
+
+/// 改行がすべて CRLF のときだけ CRLF 文書として扱う。混在する場合は \r を行の中身として残し、
+/// 保存時に元のバイト列を変えない。
+pub fn Doc.new(text: str) -> Doc {
+    let lf = std.text.count(text, "\n")
+    let crlf = lf > 0 && std.text.count(text, "\r\n") == lf
+    Doc { lines: split_lines(text, crlf), crlf }
+}
+
+priv fn split_lines(text: str, crlf: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let n = text.len()
+    loop {
+        let at = std.text.find_byte_in(text, from, n, '\n')
+        let end = if crlf && at < n && at > from && text.byte(at - 1) == '\r' { at - 1 } else { at }
+        out.push(text[from..end].clone())
+        if at >= n { break }
+        from = at + 1
+    }
+    move out
+}
+
+pub fn Doc.text(d: Doc) -> str { join_lines(d.lines.view_of(), if d.crlf { "\r\n" } else { "\n" }) }
+
+pub fn join_lines(lines: [str], sep: str) -> str {
+    let total: u64 = 0
+    for l in lines { total += l.len() + sep.len() }
+    let out = std.text.with_capacity(total)
+    let first = true
+    for l in lines {
+        if !first { out.push(sep) }
+        first = false
+        out.push(l)
+    }
+    move out
+}
+
+pub fn Doc.line(d: Doc, i: u64) -> view str { if i < d.lines.len() { d.lines[i] } else { "" } }
+pub fn Doc.line_len(d: Doc, i: u64) -> u64 { if i < d.lines.len() { d.lines[i].len() } else { 0 } }
+pub fn Doc.end(d: Doc) -> Pos { let l = d.lines.len() - 1; Pos { line: l, col: d.lines[l].len() } }
+
+/// 文書の外や文字の途中を指す位置を、直前の有効な位置に寄せる。
+pub fn Doc.clamp(d: Doc, p: Pos) -> Pos {
+    if p.line >= d.lines.len() { return d.end() }
+    let s: view str = d.lines[p.line]
+    if p.col >= s.len() { return Pos { line: p.line, col: s.len() } }
+    Pos { line: p.line, col: std.text.floor_char_boundary(s, p.col) }
+}
+
+pub fn Doc.clamp_range(d: Doc, r: Range) -> Range {
+    let a = d.clamp(r.start)
+    let b = d.clamp(r.end)
+    Range { start: a.min(b), end: a.max(b) }
+}
+
+pub fn Doc.slice(d: Doc, r0: Range) -> str {
+    let r = d.clamp_range(r0)
+    if r.start.line == r.end.line { return d.lines[r.start.line][r.start.col..r.end.col].clone() }
+    let first: view str = d.lines[r.start.line]
+    let out: str = first[r.start.col..first.len()].clone()
+    for i in (r.start.line + 1)..r.end.line {
+        out.push("\n")
+        out.push(d.lines[i])
+    }
+    out.push("\n")
+    out.push(d.lines[r.end.line][0..r.end.col])
+    move out
+}
+
+pub fn Doc.selected(d: Doc) -> str { d.slice(d.sel.range()) }
+
+/// 選択範囲を行単位に広げる。行末の次行先頭で終わる選択は、その次行を含めない。
+pub fn Doc.selected_lines(d: Doc) -> (u64, u64) {
+    let r = d.sel.range()
+    let last = if r.end.col == 0 && r.end.line > r.start.line { r.end.line - 1 } else { r.end.line }
+    (r.start.line, last)
+}
+
+/// `[from, to)` の行を表す範囲。最終行まで含む場合は文書末で終わる。
+pub fn Doc.line_span(d: Doc, from: u64, to: u64) -> Range {
+    let n = d.lines.len()
+    let start = if from < n { Pos { line: from, col: 0 } } else { d.end() }
+    let end = if to < n { Pos { line: to, col: 0 } } else { d.end() }
+    Range { start, end: start.max(end) }
+}
+
+priv fn shift(p: Pos, r: Range, new_end: Pos) -> Pos {
+    if p.line == r.end.line { Pos { line: new_end.line, col: new_end.col + (p.col - r.end.col) } }
+    else { Pos { line: p.line - r.end.line + new_end.line, col: p.col } }
+}
+
+/// 編集 `r -> new_end` の後の位置。範囲の内側にあった位置は `keep_start` に応じて端へ寄せる。
+pub fn map_pos(p: Pos, r: Range, new_end: Pos, keep_start: bool) -> Pos {
+    if p.before(r.start) { return p }
+    if p == r.start && keep_start { return p }
+    if p.before(r.end) { return if keep_start { r.start } else { new_end } }
+    shift(p, r, new_end)
+}
+
+pub fn map_mark(m: Mark, r: Range, new_end: Pos) -> Mark {
+    if !m.end.before(r.start) && m.end == r.start && !(m.start == m.end && r.start == r.end) { return m }
+    if m.end.before(r.start) { return m }
+    if !m.start.before(r.end) {
+        return Mark { start: shift(m.start, r, new_end), end: shift(m.end, r, new_end), ..m }
+    }
+    let start = if r.start.before(m.start) { r.start } else { m.start }
+    let end = if m.end.before(r.end) { new_end } else { shift(m.end, r, new_end) }
+    Mark { start, end, dirty: true, ..m }
+}
+
+/// 履歴に触れずに範囲を置き換え、挿入後の終端を返す。すべての編集がここを通る。
+priv fn Doc.splice(mut d: Doc, r: Range, text: str) -> Pos {
+    d.log.push(Op { a: r.start, b: r.end, t: text.clone() })
+    let pieces = split_lines(text, false)
+    let k = pieces.len()
+    let head: str = d.lines[r.start.line][0..r.start.col].clone()
+    let last: view str = d.lines[r.end.line]
+    let tail: str = last[r.end.col..last.len()].clone()
+    let new_end = if k == 1 { Pos { line: r.start.line, col: r.start.col + pieces[0].len() } }
+        else { Pos { line: r.start.line + k - 1, col: pieces[k - 1].len() } }
+    let first_text = move head
+    first_text.push(pieces[0])
+    pieces[0] = move first_text
+    pieces[k - 1].push(tail)
+    let removed_lines = r.end.line - r.start.line + 1
+    if removed_lines == k {
+        let i = r.start.line
+        for p in move pieces { d.lines[i] = move p; i += 1 }
+    } else {
+        let old = std.mem.take(mut d.lines)
+        let fresh: Vec<str> = Vec.with_capacity(old.len() + k)
+        let i: u64 = 0
+        let pending: Option<Vec<str>> = .Some(move pieces)
+        for l in move old {
+            if i == r.start.line {
+                if pending.take() is .Some(ps) { fresh.append_move(move ps) }
+            }
+            if i < r.start.line || i > r.end.line { fresh.push(move l) }
+            i += 1
+        }
+        d.lines = move fresh
+    }
+    for m in mut d.marks { m = map_mark(m, r, new_end) }
+    d.rev += 1
+    new_end
+}
+
+/// ひとつの置換を履歴に積む。連続する入力は、間が空くか行が変わるまで 1 回の取り消しにまとめる。
+pub fn Doc.replace(mut d: Doc, r0: Range, text: str, kind: Kind, now_ms: u64) -> Range {
+    let r = d.clamp_range(r0)
+    let clean = text.replace("\r\n", "\n")
+    let removed = d.slice(r)
+    if removed == clean { d.sel = Sel.at(r.end); return r }
+    let before = d.sel
+    let marks_before = d.marks.clone()
+    let end = d.splice(r, clean)
+    d.sel = Sel.at(end)
+    d.goal = .None
+    d.redo.clear()
+    let joined = false
+    if !d.sealed && !(kind is .Other) && d.undo.len() > 0 {
+        let g = d.undo.len() - 1
+        let near = now_ms - std.num.min(now_ms, d.undo[g].at_ms) < COALESCE_MS
+        if near && d.undo[g].kind == kind && d.undo[g].after == before && !clean.contains("\n") {
+            d.undo[g].changes.push(Change { at: r.start, removed: removed.clone(), inserted: clean.clone() })
+            d.undo[g].after = d.sel
+            d.undo[g].marks_after = d.marks.clone()
+            d.undo[g].at_ms = now_ms
+            d.serial += 1
+            d.undo[g].serial = d.serial
+            joined = true
+        }
+    }
+    if !joined {
+        d.serial += 1
+        let g = Group {
+            changes: [Change { at: r.start, removed: move removed, inserted: clean.clone() }]
+            before, after: d.sel, marks_before: move marks_before, marks_after: d.marks.clone(), kind, at_ms: now_ms
+            serial: d.serial
+        }
+        d.remember(move g)
+    }
+    d.sealed = kind is .Other || clean.contains("\n")
+    Range { start: r.start, end }
+}
+
+/// 複数の置換をまとめて 1 回の取り消しにする。範囲は互いに重ならず、後ろから順に渡す。
+pub fn Doc.replace_many(mut d: Doc, edits: Vec<(Range, str)>, sel: Option<Sel>, now_ms: u64) {
+    let before = d.sel
+    let marks_before = d.marks.clone()
+    let changes: Vec<Change> = []
+    for e in edits {
+        let r = d.clamp_range(e.0)
+        let removed = d.slice(r)
+        if removed == e.1 { continue }
+        let _ = d.splice(r, e.1)
+        changes.push(Change { at: r.start, removed: move removed, inserted: e.1.clone() })
+    }
+    if sel is .Some(s) { d.sel = Sel { anchor: d.clamp(s.anchor), caret: d.clamp(s.caret) } }
+    else { d.sel = Sel { anchor: d.clamp(d.sel.anchor), caret: d.clamp(d.sel.caret) } }
+    if changes.len() == 0 { return }
+    d.goal = .None
+    d.redo.clear()
+    d.serial += 1
+    let g = Group {
+        changes: move changes, before, after: d.sel, marks_before: move marks_before
+        marks_after: d.marks.clone(), kind: .Other, at_ms: now_ms, serial: d.serial
+    }
+    d.remember(move g)
+    d.sealed = true
+}
+
+/// 範囲を置き換え、同じ取り消し単位の中で `id` のマークを置き換え後の範囲へ付け直す。
+pub fn Doc.replace_marked(mut d: Doc, r0: Range, text: str, id: u64, now_ms: u64) {
+    let r = d.clamp_range(r0)
+    let before = d.sel
+    let marks_before = d.marks.clone()
+    let removed = d.slice(r)
+    let end = d.splice(r, text)
+    d.log[d.log.len() - 1].mark = id
+    for m in mut d.marks { if m.id == id { m = Mark { id, start: r.start, end } } }
+    d.sel = Sel { anchor: d.clamp(map_pos(before.anchor, r, end, true)), caret: d.clamp(map_pos(before.caret, r, end, true)) }
+    d.goal = .None
+    d.redo.clear()
+    d.serial += 1
+    let g = Group {
+        changes: [Change { at: r.start, removed: move removed, inserted: text.clone() }]
+        before, after: d.sel, marks_before: move marks_before, marks_after: d.marks.clone(), kind: .Other, at_ms: now_ms
+        serial: d.serial
+    }
+    d.remember(move g)
+    d.sealed = true
+}
+
+priv fn text_end(at: Pos, text: str) -> Pos {
+    let nl = std.text.count(text, "\n")
+    if nl == 0 { return Pos { line: at.line, col: at.col + text.len() } }
+    let last = std.text.rfind(text, "\n") ?? 0
+    Pos { line: at.line + nl, col: text.len() - last - 1 }
+}
+
+/// 取り消した時点の文書は編集前と同一なので、その時に存在したマークは記録した姿へ戻す。
+/// 後から作られたマークは通常の追従結果を使い、消されたマークは復活させない。
+priv fn restore_marks(mut d: Doc, saved: Vec<Mark>) {
+    for m in mut d.marks {
+        for s in saved { if s.id == m.id { m = s } }
+    }
+    let n = d.log.len()
+    if n > 0 { d.log[n - 1].marks = d.marks.clone() }
+}
+
+pub fn Doc.can_undo(d: Doc) -> bool { d.undo.len() > 0 }
+pub fn Doc.can_redo(d: Doc) -> bool { d.redo.len() > 0 }
+
+pub fn Doc.undo(mut d: Doc) -> bool {
+    let .Some(g) = d.undo.try_pop() else { return false }
+    let i = g.changes.len()
+    while i > 0 {
+        i -= 1
+        let end = text_end(g.changes[i].at, g.changes[i].inserted)
+        let _ = d.splice(Range { start: g.changes[i].at, end }, g.changes[i].removed)
+    }
+    restore_marks(mut d, g.marks_before)
+    d.sel = g.before
+    d.goal = .None
+    d.sealed = true
+    d.redo.push(move g)
+    true
+}
+
+pub fn Doc.redo(mut d: Doc) -> bool {
+    let .Some(g) = d.redo.try_pop() else { return false }
+    for c in g.changes {
+        let end = text_end(c.at, c.removed)
+        let _ = d.splice(Range { start: c.at, end }, c.inserted)
+    }
+    restore_marks(mut d, g.marks_after)
+    d.sel = g.after
+    d.goal = .None
+    d.sealed = true
+    d.undo.push(move g)
+    true
+}
+
+/// ここから先の入力を、直前の入力と別の取り消し単位にする。
+pub fn Doc.seal(mut d: Doc) { d.sealed = true }
+
+pub fn Doc.mark(d: Doc, id: u64) -> Option<Mark> {
+    for m in d.marks { if m.id == id { return .Some(m) } }
+    .None
+}
+pub fn Doc.drop_mark(mut d: Doc, id: u64) { d.marks.retain { m => m.id != id } }
+
+/// 復元用の置換を、履歴に積まずに当て直す。範囲が文書に合わなければ false。
+pub fn Doc.replay(mut d: Doc, op: Op) -> bool {
+    if d.clamp(op.a) != op.a || d.clamp(op.b) != op.b || op.b.before(op.a) { return false }
+    let end = d.splice(Range { start: op.a, end: op.b }, op.t)
+    if op.mark != 0 { for m in mut d.marks { if m.id == op.mark { m = Mark { id: op.mark, start: op.a, end } } } }
+    for m in mut d.marks { for s in op.marks { if s.id == m.id { m = s } } }
+    d.sel = Sel.at(end)
+    true
+}
+
+// ---- 表示幅 ----
+
+/// バイト位置を表示列に直す。タブは 4 桁区切り、全角は 2 桁。
+pub fn vcol(s: str, col: u64) -> u64 {
+    let v: u64 = 0
+    let i: u64 = 0
+    let n = std.num.min(col, s.len())
+    while i < n {
+        let b = s.byte(i)
+        if b == '\t' { v += TAB - v % TAB; i += 1 }
+        else if b < 128 { v += 1; i += 1 }
+        else {
+            let next = std.text.next_grapheme(s, i)
+            v += cell_width(s, i, next)
+            i = next
+        }
+    }
+    v
+}
+
+pub fn cell_width(s: str, from: u64, to: u64) -> u64 { std.num.max(std.text.str_width_range(s, from, to), 1) }
+
+/// 表示列に最も近い文字境界。`round` のときは文字の中央を越えたら次の境界を選ぶ。
+pub fn col_at(s: str, target: u64) -> u64 {
+    let v: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        let next = if b < 128 { i + 1 } else { std.text.next_grapheme(s, i) }
+        let w = if b == '\t' { TAB - v % TAB } else if b < 128 { 1 } else { cell_width(s, i, next) }
+        if v + w > target { return if (target - v) * 2 >= w && target > v { next } else { i } }
+        v += w
+        i = next
+    }
+    s.len()
+}

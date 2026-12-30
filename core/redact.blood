@@ -1,0 +1,132 @@
+/// ログと書き出しから機密らしい値を取り除く。迷う場合は伏せる側に倒す。
+namespace pen.redact
+
+priv fn word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '-' }
+priv fn local(b: u8) -> bool { word(b) || b == '.' || b == '+' || b == '%' }
+priv fn tokenish(b: u8) -> bool { word(b) || b == '.' || b == '/' || b == '+' || b == '=' || b == '~' }
+
+priv const PREFIXES: [str; 14] = ["sk-", "sk_live_", "sk_test_", "pk_live_", "rk_live_", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "AKIA", "ASIA", "AIza"]
+priv const KEYS: [str; 12] = ["password", "passwd", "secret", "token", "api_key", "apikey", "api-key", "access_key", "private_key", "authorization", "client_secret", "credential"]
+
+pub fn clean(s: str) -> str {
+    let a = pem(s)
+    let out = std.text.with_capacity(a.len())
+    let i: u64 = 0
+    let n = a.len()
+    while i < n {
+        let b = a.byte(i)
+        let fresh = i == 0 || !word(a.byte(i - 1))
+        if fresh && b < 128 {
+            if email_end(a, i) is .Some(e) { out.push("[REDACTED:email]"); i = e; continue }
+            if prefixed_end(a, i) is .Some(e) { out.push("[REDACTED:key]"); i = e; continue }
+            if jwt_end(a, i) is .Some(e) { out.push("[REDACTED:token]"); i = e; continue }
+            if phone_end(a, i) is .Some(e) { out.push("[REDACTED:phone]"); i = e; continue }
+            if assigned(a, i) is .Some(v) { out.push(a[i..v.0]); out.push("[REDACTED:secret]"); i = v.1; continue }
+            if random_end(a, i) is .Some(e) { out.push("[REDACTED:token]"); i = e; continue }
+        }
+        let next = if b < 128 { i + 1 } else { std.text.next_grapheme(a, i) }
+        out.push(a[i..next])
+        i = next
+    }
+    move out
+}
+
+priv fn pem(s: str) -> str {
+    if !s.contains("-----BEGIN ") { return s.clone() }
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let from = s.find_from("-----BEGIN ", at) catch { std.NotFound {} => { out.push(s[at..s.len()]); break } }
+        out.push(s[at..from])
+        out.push("[REDACTED:key]")
+        let mark = s.find_from("-----END ", from) catch { std.NotFound {} => { break } }
+        let end = s.find_from("-----", mark + 9) catch { std.NotFound {} => { break } }
+        at = end + 5
+    }
+    move out
+}
+
+priv fn run(s: str, from: u64, ok: u8 -> bool) -> u64 {
+    let i = from
+    while i < s.len() && ok(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn email_end(s: str, i: u64) -> Option<u64> {
+    let at = run(s, i) { b => local(b) }
+    if at == i || at >= s.len() || s.byte(at) != '@' { return .None }
+    let end = run(s, at + 1) { b => word(b) || b == '.' }
+    while end > at + 1 && s.byte(end - 1) == '.' { end -= 1 }
+    if end <= at + 3 || !s[at + 1..end].contains(".") { return .None }
+    .Some(end)
+}
+
+priv fn prefixed_end(s: str, i: u64) -> Option<u64> {
+    for p in PREFIXES {
+        if std.text.matches_at(s, i, p) {
+            let end = run(s, i) { b => word(b) }
+            if end - i >= p.len() + 12 { return .Some(end) }
+        }
+    }
+    .None
+}
+
+priv fn jwt_end(s: str, i: u64) -> Option<u64> {
+    if !std.text.matches_at(s, i, "eyJ") { return .None }
+    let end = run(s, i) { b => word(b) || b == '.' }
+    if end - i >= 40 && std.text.count(s[i..end], ".") >= 2 { .Some(end) } else { .None }
+}
+
+/// 区切りを含む 10〜15 桁の電話番号。日付や版番号と区別するため、先頭が 0 か + のものだけを扱う。
+priv fn phone_end(s: str, i: u64) -> Option<u64> {
+    let b = s.byte(i)
+    if b != '0' && b != '+' { return .None }
+    let j = i + 1
+    let digits: u64 = if b == '0' { 1 } else { 0 }
+    let seps: u64 = 0
+    while j < s.len() {
+        let c = s.byte(j)
+        if std.text.is_ascii_digit(c) { digits += 1; j += 1 }
+        else if (c == '-' || c == ' ') && j + 1 < s.len() && std.text.is_ascii_digit(s.byte(j + 1)) { seps += 1; j += 1 }
+        else { break }
+    }
+    if digits < 10 || digits > 15 || (b == '0' && seps == 0) { return .None }
+    if j < s.len() && word(s.byte(j)) { return .None }
+    .Some(j)
+}
+
+priv fn same(s: str, at: u64, want: str) -> bool {
+    let .Some(got) = s.get_view(at, at + want.len()) else { return false }
+    std.text.eq_ignore_ascii_case(got, want)
+}
+
+/// `password=...` や `"token": "..."` の値の範囲。
+priv fn assigned(s: str, i: u64) -> Option<(u64, u64)> {
+    for k in KEYS {
+        if !same(s, i, k) { continue }
+        let j = i + k.len()
+        while j < s.len() && (s.byte(j) == '"' || s.byte(j) == '\'' || s.byte(j) == ' ') { j += 1 }
+        if j >= s.len() || (s.byte(j) != ':' && s.byte(j) != '=') { continue }
+        j += 1
+        while j < s.len() && (s.byte(j) == ' ' || s.byte(j) == '"' || s.byte(j) == '\'') { j += 1 }
+        if same(s, j, "bearer ") { j += 7 }
+        let end = run(s, j) { b => b > 32 && b != '"' && b != '\'' && b != ',' && b != ';' && b != ')' && b != '}' }
+        // 型名など短い語は値とみなさない。
+        if end - j >= 6 { return .Some((j, end)) }
+    }
+    .None
+}
+
+/// 英大小文字と数字が混ざる長い連なり。
+priv fn random_end(s: str, i: u64) -> Option<u64> {
+    let end = run(s, i) { b => tokenish(b) }
+    if end - i < 32 { return .None }
+    let (up, low, num, sep) = (0u64, 0u64, 0u64, 0u64)
+    for k in i..end {
+        let b = s.byte(k)
+        if std.text.is_ascii_digit(b) { num += 1 } else if std.text.is_ascii_upper(b) { up += 1 }
+        else if std.text.is_ascii_lower(b) { low += 1 } else { sep += 1 }
+    }
+    if num < 4 || low + up < 4 || sep * 8 > end - i { return .None }
+    .Some(end)
+}

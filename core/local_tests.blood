@@ -1,0 +1,27 @@
+namespace pen.local
+
+test "a chunked event stream is read across arbitrary splits" (seed: u64, mut t: std.Tape) {
+    let ev = "data: {\"choices\":[{\"delta\":{\"content\":\"こん\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"にちは\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+    let cut = std.text.floor_char_boundary(ev, 40 + t.pick(30))
+    let a: str = ev[0..cut].clone()
+    let b: str = ev[cut..ev.len()].clone()
+    let all = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${std.text.fmt_hex_u64(a.len(), 1)}\r\n${a}\r\n${std.text.fmt_hex_u64(b.len(), 1)}\r\n${b}\r\n0\r\n\r\n"
+    let bytes = std.bytes.of_str(all)
+    let w = Wire {}
+    let out = ""
+    let i: u64 = 0
+    while i < bytes.len() {
+        let n = std.num.min(1 + t.pick(37), bytes.len() - i)
+        for s in w.feed(bytes.view_range(i, i + n))? { out.push(s) }
+        i += n
+    }
+    assert out == "こんにちは"
+    assert w.done && !w.cut
+}
+
+test "errors and truncation are not success" {
+    assert (try { let w = Wire {}; w.feed("HTTP/1.1 500 no\r\n\r\n")? }) is .Err(_)
+    let w = Wire {}
+    let _ = w.feed("HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"a\"},\"finish_reason\":\"length\"}]}\n\n")?
+    assert w.done && w.cut
+}

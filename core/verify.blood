@@ -1,0 +1,232 @@
+/// 型検査と回帰テストの結果。成功と言えるのは、すべて実行されて、すべて通ったときだけ。
+namespace pen.verify
+
+@derive(Copy, Eq, Show, std.Json) pub enum Outcome { Passed, Failed, NotRun, Stopped, TimedOut }
+pub fn Outcome.label(o: Outcome) -> str {
+    match o { .Passed => "合格", .Failed => "不合格", .NotRun => "未実行", .Stopped => "中断", .TimedOut => "時間切れ" }
+}
+
+@derive(Eq, Show, std.Json) pub struct Case {
+    pub name: str
+    pub outcome: Outcome
+    pub path: str = ""
+    /// 1 始まり。分からなければ 0
+    pub line: u64 = 0
+    pub expected: str = ""
+    pub actual: str = ""
+    pub detail: str = ""
+}
+/// コンパイラの診断。AI の推測と混ざらないよう、出典を持つ型を分けている。
+@derive(Eq, Show, std.Json) pub struct Problem { pub message: str, pub path: str = "", pub line: u64 = 0, pub col: u64 = 0 }
+@derive(Eq, Show, std.Json) pub struct Stamp { pub path: str, pub hash: str }
+
+@derive(Eq, Show, std.Json) pub struct Result {
+    pub at: str = ""
+    pub toolchain: str = ""
+    pub commands: Vec<str> = []
+    pub check: Outcome = .NotRun
+    pub tests: Outcome = .NotRun
+    pub problems: Vec<Problem> = []
+    pub cases: Vec<Case> = []
+    pub note: str = ""
+    pub ms: u64 = 0
+    /// 検証した時点の全入力。ひとつでも変われば、この結果は現在のコードを保証しない。
+    pub inputs: Vec<Stamp> = []
+}
+
+pub fn Result.outcome(r: Result) -> Outcome {
+    if r.check is .Passed { r.tests } else if r.check is .NotRun { .NotRun } else { r.check }
+}
+pub fn Result.passed(r: Result) -> bool { r.outcome() is .Passed }
+pub fn Result.count(r: Result, o: Outcome) -> u64 { r.cases.count { c => c.outcome == o } }
+
+pub fn is_input(path: str) -> bool { path.ends_with(".blood") || path.ends_with(".lock") || path.ends_with(".blood-toolchain") }
+pub fn is_test(path: str) -> bool { path.ends_with("_tests.blood") }
+
+/// 検証後に変わった入力。空なら結果は現在のコードにも当てはまる。
+pub fn changed(then: Vec<Stamp>, now: Vec<Stamp>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in now {
+        let i = then.find_index { t => t.path == s.path }
+        let same = if i is .Some(k) { then[k].hash == s.hash } else { false }
+        if !same { out.push(s.path.clone()) }
+    }
+    for t in then { if !now.any({ s => s.path == t.path }) { out.push(t.path.clone()) } }
+    move out
+}
+
+pub fn check_args(db: str) -> Vec<str> { ["--db".clone(), db.clone(), "--json".clone(), "check".clone()] }
+pub fn test_args(db: str) -> Vec<str> { ["--db".clone(), db.clone(), "--json".clone(), "test".clone(), "--engine".clone(), "vm".clone()] }
+
+@derive(Copy) pub enum End { Exit { code: u8 }, Killed, Stopped, TimedOut }
+
+/// `blood --json check` の結果を読む。終了コードと本文の両方が成功を示すときだけ合格にする。
+pub fn read_check(mut r: Result, end: End, out: str, err: str) {
+    r.check = settle(mut r, end)
+    if !(r.check is .NotRun) { return }
+    let doc = std.json.Doc.parse(last_object(out)) catch { std.json.Bad { .. } => { r.check = .Failed; r.note = first(err, "型検査の出力を読み取れません"); return } }
+    let root = doc.root()
+    if root.get("diagnostics") is .Some(ds) && ds.is_array() {
+        let it = ds.elems()
+        while it.next(ds) is .Some(d) { if d.as_str() is .Some(s) { r.problems.push(problem(s)) } }
+    }
+    let ok = if root.get("ok") is .Some(v) { v.as_bool() == .Some(true) } else { false }
+    let zero = if end is .Exit { code } { code == 0u8 } else { false }
+    r.check = if ok && zero { .Passed } else { .Failed }
+    if r.check is .Failed && r.problems.is_empty() { r.note = first(text(root, "message"), first(text(root, "error"), first(err, "型検査に失敗しました"))) }
+}
+
+/// `blood --json test` の結果を読む。拒否されたテスト、0 件の実行、食い違う件数は合格にしない。
+pub fn read_test(mut r: Result, end: End, out: str, err: str) {
+    r.tests = settle(mut r, end)
+    if !(r.tests is .NotRun) { return }
+    let doc = std.json.Doc.parse(last_object(out)) catch { std.json.Bad { .. } => { r.tests = .Failed; r.note = first(err, "テストの出力を読み取れません"); return } }
+    let root = doc.root()
+    if root.get("choices") is .Some(cs) && cs.is_array() {
+        let it = cs.elems()
+        while it.next(cs) is .Some(c) { r.cases.push(case_of(c)) }
+    }
+    if root.get("refusals") is .Some(rs) && rs.is_array() {
+        let it = rs.elems()
+        while it.next(rs) is .Some(c) {
+            r.cases.push(Case { name: tidy(text(c, "name")), outcome: .NotRun, detail: text(c, "why") })
+        }
+    }
+    let ok = if root.get("ok") is .Some(v) { v.as_bool() == .Some(true) } else { false }
+    let zero = if end is .Exit { code } { code == 0u8 } else { false }
+    let all = r.cases.len() > 0 && r.cases.all { c => c.outcome is .Passed }
+    let agree = num(root, "failed") == 0 && num(root, "refused") == 0 && num(root, "passed") == r.count(.Passed)
+    if r.cases.is_empty() && ok { r.tests = .NotRun; r.note = "実行されたテストがありません"; return }
+    r.tests = if ok && zero && all && agree { .Passed } else { .Failed }
+    if r.tests is .Failed && r.cases.is_empty() { r.note = first(text(root, "message"), first(text(root, "error"), first(err, "テストを実行できません"))) }
+}
+
+priv fn settle(mut r: Result, end: End) -> Outcome {
+    match end {
+        .Stopped => { r.note = "利用者が停止しました"; .Stopped }
+        .TimedOut => { r.note = "制限時間を超えたため停止しました"; .TimedOut }
+        .Killed => { r.note = "プロセスが異常終了しました"; .Failed }
+        .Exit(_) => .NotRun
+    }
+}
+
+priv fn first(a: str, b: str) -> str { if a.trim_view().is_empty() { b.clone() } else { a.trim() } }
+priv fn text(n: std.json.DocNode, k: str) -> str { if n.get(k) is .Some(v) { v.as_str() ?? "" } else { "" } }
+priv fn num(n: std.json.DocNode, k: str) -> u64 { if n.get(k) is .Some(v) { v.as_u64() ?? 0 } else { 0 } }
+
+/// JSON の前に進捗の行が混ざっても読めるよう、最初の `{` から読む。
+priv fn last_object(s: str) -> view str {
+    let i = s.find("{") catch { std.NotFound {} => { return s } }
+    s[i..s.len()]
+}
+
+/// 名前空間を落とし、テストの文だけにする。
+priv fn tidy(name: str) -> str {
+    let i: u64 = 0
+    let cut: u64 = 0
+    while i < name.len() {
+        let b = name.byte(i)
+        if b == '.' { cut = i + 1 } else if !(std.text.is_ascii_alnum(b) || b == '_') { break }
+        i += 1
+    }
+    name[cut..name.len()].clone()
+}
+
+priv fn case_of(c: std.json.DocNode) -> Case {
+    let out = Case { name: tidy(text(c, "name")), outcome: .NotRun, path: text(c, "path") }
+    let .Some(o) = c.get("observation") else { return move out }
+    let stop = text(o, "stop")
+    out.detail = text(o, "detail")
+    out.outcome = if stop == "Complete" { .Passed } else if stop.is_empty() { .NotRun } else { .Failed }
+    if out.outcome is .Failed { compare(mut out) }
+    move out
+}
+
+/// `"実際" != "期待"` の形の失敗から両辺を取り出す。assert は左に実際の値を書く慣習に従う。
+priv fn compare(mut c: Case) {
+    let d = c.detail.clone()
+    let mid = d.find("\" != \"") catch { std.NotFound {} => { return } }
+    let open = if pen.find(d, "\n\"") is .Some(i) && i < mid { i + 2 }
+        else if pen.find(d, ": \"") is .Some(i) && i < mid { i + 3 }
+        else { (d.find("\"") ?? mid) + 1 }
+    if open > mid { return }
+    let from = mid + 6
+    let end = std.text.rfind(d, "\"") catch { std.NotFound {} => { return } }
+    if end < from { return }
+    c.actual = d[open..mid].clone()
+    c.expected = d[from..end].clone()
+    if pen.find(d, "_tests.blood:") is .Some(i) {
+        let k = i + 13
+        let e = k
+        while e < d.len() && std.text.is_ascii_digit(d.byte(e)) { e += 1 }
+        if e > k { c.line = std.text.parse_u64(d[k..e]) catch { _ => 0 } }
+    }
+}
+
+/// テストの原文と突き合わせて、失敗した行と、期待値の左右を確定する。
+pub fn refine(mut r: Result, path: str, source: str) {
+    let ls = source.split("\n")
+    for c in mut r.cases {
+        if c.path != path || !(c.outcome is .Failed) || c.expected.is_empty() && c.actual.is_empty() { continue }
+        let want = "\"${escape(c.expected)}\""
+        let got = "\"${escape(c.actual)}\""
+        if !source.contains(want) && source.contains(got) {
+            let t = std.mem.take(mut c.expected)
+            c.expected = std.mem.replace(mut c.actual, move t)
+        }
+        if c.line > 0 { continue }
+        let key = "\"${escape(c.expected)}\""
+        let head = "test \"${c.name}\""
+        let i: u64 = 0
+        let inside = false
+        let fallback: u64 = 0
+        while i < ls.len() {
+            if ls[i].starts_with("test ") { inside = ls[i].starts_with(head) }
+            if inside && ls[i].contains(key) { c.line = i + 1; break }
+            if inside && fallback == 0 && ls[i].trim_start_view().starts_with("assert") { fallback = i + 1 }
+            i += 1
+        }
+        if c.line == 0 { c.line = fallback }
+    }
+}
+
+priv fn escape(s: str) -> str { s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t") }
+
+/// `[access] rejected x: … at src/a.blood:5:16\n --> …` を読む。
+pub fn problem(s: str) -> Problem {
+    let head: str = if pen.find(s, "\n") is .Some(i) { s[0..i].clone() } else { s.clone() }
+    let out = Problem { message: head.clone() }
+    if pen.rfind(head, " at ") is .Some(i) {
+        let rest: str = head[i + 4..head.len()].clone()
+        let parts = rest.split(":")
+        if parts.len() >= 3 && parts[0].ends_with(".blood") {
+            out.path = parts[0].clone()
+            out.line = std.text.parse_u64(parts[1]) catch { _ => 0 }
+            out.col = std.text.parse_u64(parts[2].split(" ")[0]) catch { _ => 0 }
+            out.message = head[0..i].clone()
+        }
+    }
+    move out
+}
+
+/// 回帰テストが文字列で期待している値。右の「期待値」に出す。
+pub struct Expectation { pub name: str, pub path: str, pub line: u64, pub value: str }
+pub fn expectations(path: str, source: str) -> Vec<Expectation> {
+    let out: Vec<Expectation> = []
+    let name = ""
+    let i: u64 = 0
+    for l in source.split("\n") {
+        i += 1
+        if l.starts_with("test \"") {
+            let e = l.find_from("\"", 6) ?? l.len()
+            name = l[6..e].clone()
+        }
+        let t = l.trim()
+        if !t.starts_with("assert ") { continue }
+        if pen.find(t, "== \"") is .Some(k) && t.ends_with("\"") && k + 4 < t.len() {
+            out.push(Expectation { name: name.clone(), path: path.clone(), line: i, value: unescape(t[k + 4..t.len() - 1].clone()) })
+        }
+    }
+    move out
+}
+priv fn unescape(s: str) -> str { s.replace("\\\"", "\"").replace("\\n", "\n").replace("\\t", "\t").replace("\\\\", "\\") }

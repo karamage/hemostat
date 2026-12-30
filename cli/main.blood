@@ -1,0 +1,106 @@
+/// 画面なしで、アプリと同じ取り込みと検証を行う。終了コードは 0 合格、1 不合格か未実行、2 使い方や入力の誤り。
+namespace pentool
+
+const USAGE: str = """
+使い方:
+  pentool findings <フォルダ> [--json]           Strix の実行結果を読み、指摘と該当箇所の状態を出す
+  pentool verify <フォルダ> --trust [--json]     型検査と回帰テストを写しの中で実行する
+"""
+
+@derive(std.Json) struct Row { key: str, id: str, run: str, severity: str, title: str, file: str, line: u64, place: str }
+@derive(std.Json) struct Listing { runs: u64, skipped: u64, warnings: Vec<str>, findings: Vec<Row> }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let words: Vec<str> = []
+    let json = false
+    let trust = false
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(a) {
+        i += 1
+        match a { "--json" => json = true, "--trust" => trust = true, _ => { if a.starts_with("-") { return usage() }; words.push(a.clone()) } }
+    }
+    if words.len() != 2 { return usage() }
+    match words[0] { "findings" => findings(words[1], json), "verify" => verify(words[1], trust, json), _ => usage() }
+}
+
+fn usage() -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln(USAGE); 2 }
+fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${s}\n") catch { std.sys.IoError { .. } => {} } }
+
+/// 位置は手元のコードと照らし、報告時と同じかどうかを添える。伏せるべき値は伏せて出す。
+fn findings(dir: str, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let root = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("フォルダを開けません"); return 2 } }
+    let out = Listing { runs: 0, skipped: 0, warnings: [], findings: [] }
+    for p in pen.strix.discover(root) {
+        let got = pen.strix.load(p) catch { pen.strix.Unreadable { message } => { out.warnings.push(message.clone()); continue } }
+        out.runs += 1
+        out.skipped += got.run.skipped
+        for w in got.run.warnings { out.warnings.push(w.clone()) }
+        for f in got.findings {
+            let row = Row { key: f.key.clone(), id: f.id.clone(), run: f.run.clone(), severity: f.severity.label(), title: pen.redact.clean(f.title), file: "", line: 0, place: "位置未確認" }
+            if f.locations.len() > 0 {
+                row.file = f.locations[0].file.clone()
+                row.line = f.locations[0].start
+                row.place = place(root, f.locations[0])
+            }
+            out.findings.push(move row)
+        }
+    }
+    if json { say(std.json.encode(out)) } else {
+        for r in out.findings { say("${r.severity}\t${r.id}\t${if r.file.is_empty() { "-" } else { "${r.file}:${r.line}" }}\t${r.place}\t${r.title}") }
+        for w in out.warnings { std.sys.Stdio.eprintln("注意: ${w}") }
+        std.sys.Stdio.eprintln("${out.findings.len()} 件（実行 ${out.runs} 件、読み飛ばし ${out.skipped} 件）")
+    }
+    if out.runs == 0 { 2 } else { 0 }
+}
+
+fn place(root: str, l: pen.finding.Location) -> str needs { std.sys.Fs } {
+    let real = pen.paths.inside(root, l.file) catch { pen.paths.Outside { .. } => { return "作業領域の外" } }
+    let t = std.sys.Fs.read_text(real) catch { _ => { return "ファイルなし" } }
+    match pen.finding.place(pen.text.Doc.new(t), l) {
+        .None => "位置未確認", .Exact { .. } => "一致", .Moved { .. } => "報告時から行が移動"
+        .Changed { .. } => "報告時と内容が違う", .OutOfRange => "行が範囲外"
+    }
+}
+
+fn verify(dir: str, trust: bool, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    if !trust { std.sys.Stdio.eprintln("このフォルダのテストを実行します。中身を信頼できる場合だけ --trust を付けてください"); return 2 }
+    let blood: str = std.sys.Env.var("PENETRA_BLOOD") ?? "blood"
+    let home: str = std.sys.Env.var("PENETRA_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Library/Application Support/Penetra")
+    // 状態はアプリと共有しない。アプリの実行中に使っても作業状態を壊さない。
+    let s = pen.session.start(std.path.join(home, "cli"), dir) catch { pen.session.Failed { message } => { std.sys.Stdio.eprintln(message); return 2 } }
+    s.trusted = true
+    let plan = s.prepare("cli", .After) catch { pen.session.Failed { message } => { std.sys.Stdio.eprintln(message); return 2 } }
+    let r = pen.verify.Result { commands: ["blood --json check"], inputs: plan.inputs.clone() }
+    let v = exec(blood, ["-V".clone()], plan.dir, 5)
+    if !v.1.contains("0.0.27") { pen.session.drop_dir(plan.dir); std.sys.Stdio.eprintln("Blood v0.0.27 が見つかりません。PENETRA_BLOOD で指定してください"); return 2 }
+    r.toolchain = "Blood v0.0.27"
+    let c = exec(blood, pen.verify.check_args(plan.db), plan.dir, 180)
+    pen.verify.read_check(mut r, c.0, c.1, c.2)
+    if r.check is .Passed {
+        let t = exec(blood, pen.verify.test_args(plan.db), plan.dir, 180)
+        r.commands.push("blood --json test --engine vm")
+        pen.verify.read_test(mut r, t.0, t.1, t.2)
+    }
+    pen.session.drop_dir(plan.dir)
+    for x in mut r.cases { x.expected = pen.redact.clean(x.expected); x.actual = pen.redact.clean(x.actual); x.detail = pen.redact.clean(x.detail) }
+    for p in mut r.problems { p.message = pen.redact.clean(p.message) }
+    r.note = pen.redact.clean(r.note)
+    if json { say(std.json.encode(r)) } else {
+        say("型検査\t${r.check.label()}")
+        say("テスト\t${r.tests.label()}\t${r.count(.Passed)}/${r.cases.len()}")
+        for p in r.problems { say(pen.redact.clean("診断\t${p.path}:${p.line}\t${p.message}")) }
+        for x in r.cases { say(pen.redact.clean("${x.outcome.label()}\t${x.name}")) }
+        if !r.note.is_empty() { say(pen.redact.clean(r.note)) }
+    }
+    if r.passed() { 0 } else { 1 }
+}
+
+fn exec(program: str, args: Vec<str>, dir: str, secs: u64) -> (pen.verify.End, str, str) needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    for a in args { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, dir)
+    std.sys.timeout(mut c, secs * 1000000000)
+    let o = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => { return (.Killed, "", "") } }
+    let end: pen.verify.End = if o.timed_out { .TimedOut } else { match o.status { .Code { code } => .Exit { code }, _ => .Killed } }
+    (end, o.stdout.clone(), o.stderr.clone())
+}

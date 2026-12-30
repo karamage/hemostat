@@ -1,0 +1,154 @@
+/// `blood lsp` との会話。位置は初期化で utf-8 を選ぶため、文書のバイト位置をそのまま使える。
+namespace pen.lsp
+
+pub fn message(body: str) -> str { "Content-Length: ${body.len()}\r\n\r\n${body}" }
+priv fn q(s: str) -> str { std.json.encode(s.clone()) }
+pub fn uri(root: str, path: str) -> str {
+    let full = std.path.join(root, path)
+    let out = "file://"
+    for i in 0..full.len() {
+        let b = full.byte(i)
+        if std.text.is_ascii_alnum(b) || b == '/' || b == '-' || b == '_' || b == '.' || b == '~' { out.push_byte(b) }
+        else { out.push("%"); std.text.push_hex_u64_upper(mut out, b.to_u64(), 2) }
+    }
+    move out
+}
+pub fn path_of(root: str, u: str) -> Option<str> {
+    if !u.starts_with("file://") { return .None }
+    let raw: Vec<u8> = []
+    let i: u64 = 7
+    while i < u.len() {
+        if u.byte(i) == '%' && i + 3 <= u.len() {
+            raw.push((std.num.parse_u64_radix(u[i + 1..i + 3], 16u8) catch { _ => { return .None } }).to_u8())
+            i += 3
+        } else { raw.push(u.byte(i)); i += 1 }
+    }
+    let full = std.text.from_utf8_lossy(raw.view_of())
+    if !pen.paths.within(root, full) || full == root { return .None }
+    let rel: str = full[root.len() + 1..full.len()].clone()
+    if pen.paths.is_safe(rel) { .Some(move rel) } else { .None }
+}
+
+pub fn initialize(root: str) -> str {
+    let r = q(uri(root, ""))
+    message("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"processId\":null,\"rootUri\":${r},\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\"]},\"textDocument\":{\"publishDiagnostics\":{\"versionSupport\":true},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true}}}}}")
+}
+pub fn initialized() -> str { message("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}") }
+pub fn did_open(uri: str, version: u64, text: str) -> str {
+    message("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":${q(uri)},\"languageId\":\"blood\",\"version\":${version},\"text\":${q(text)}}}}")
+}
+pub fn did_change(uri: str, version: u64, text: str) -> str {
+    message("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":${q(uri)},\"version\":${version}},\"contentChanges\":[{\"text\":${q(text)}}]}}")
+}
+pub fn did_close(uri: str) -> str { message("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":${q(uri)}}}}") }
+pub fn at(id: u64, method: str, uri: str, p: pen.text.Pos) -> str {
+    message("{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"textDocument/${method}\",\"params\":{\"textDocument\":{\"uri\":${q(uri)}},\"position\":{\"line\":${p.line},\"character\":${p.col}}}}")
+}
+pub fn symbols(id: u64, uri: str) -> str { message("{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"textDocument/documentSymbol\",\"params\":{\"textDocument\":{\"uri\":${q(uri)}}}}") }
+
+@derive(Copy, Eq, Show) pub enum Level { Error, Warning, Info }
+pub struct Diagnostic { pub range: pen.text.Range, pub level: Level, pub code: str, pub message: str }
+pub struct Symbol { pub name: str, pub detail: str, pub line: u64 }
+
+pub enum In {
+    Ready { utf8: bool }
+    Diagnostics { path: str, version: Option<u64>, items: Vec<Diagnostic> }
+    Hover { id: u64, text: str }
+    Places { id: u64, path: str, at: pen.text.Pos }
+    Symbols { id: u64, items: Vec<Symbol> }
+    Nothing { id: u64 }
+}
+
+/// 受信の区切りを復元する。壊れた見出しは読み飛ばさず、以後の受信を止める。
+pub struct Reader { pub buf: Vec<u8> = [], pub broken: bool = false }
+
+pub fn Reader.feed(mut r: Reader, bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    if r.broken { return move out }
+    r.buf.push_bytes(bytes)
+    loop {
+        let head = r.head_end() 
+        let .Some(end) = head else { if r.buf.len() > 65536 && r.head_end() is .None { r.broken = true }; break }
+        let text = std.text.ascii_lower_str(std.text.from_utf8_lossy(r.buf.view_range(0, end)))
+        let n: Option<u64> = .None
+        for l in text.split("\r\n") { if l.starts_with("content-length:") { let v = l[15..l.len()].trim(); let p: Option<u64> = try std.text.parse_u64(v); n = p } }
+        let .Some(len) = n else { r.broken = true; break }
+        if len > 64 * 1024 * 1024 { r.broken = true; break }
+        if r.buf.len() < end + 4 + len { break }
+        out.push(std.text.from_utf8_lossy(r.buf.view_range(end + 4, end + 4 + len)))
+        r.buf.drop_front(end + 4 + len)
+    }
+    move out
+}
+priv fn Reader.head_end(r: Reader) -> Option<u64> {
+    let i: u64 = 0
+    while i + 4 <= r.buf.len() && i < 4096 {
+        if r.buf[i] == '\r' && r.buf[i + 1] == '\n' && r.buf[i + 2] == '\r' && r.buf[i + 3] == '\n' { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn num(n: std.json.DocNode, k: str) -> u64 { if n.get(k) is .Some(v) { v.as_u64() ?? 0 } else { 0 } }
+priv fn text(n: std.json.DocNode, k: str) -> str { if n.get(k) is .Some(v) { v.as_str() ?? "" } else { "" } }
+priv fn point(n: std.json.DocNode, k: str) -> pen.text.Pos { if n.get(k) is .Some(p) { pen.text.pos(num(p, "line"), num(p, "character")) } else { pen.text.Pos {} } }
+
+pub fn read(root: str, body: str) -> Option<In> {
+    let doc = std.json.Doc.parse(body) catch { std.json.Bad { .. } => { return .None } }
+    let m = doc.root()
+    if text(m, "method") == "textDocument/publishDiagnostics" {
+        let .Some(p) = m.get("params") else { return .None }
+        let .Some(path) = path_of(root, text(p, "uri")) else { return .None }
+        let items: Vec<Diagnostic> = []
+        if p.get("diagnostics") is .Some(ds) {
+            let it = ds.elems()
+            while it.next(ds) is .Some(d) {
+                let range = if d.get("range") is .Some(r) { pen.text.Range { start: point(r, "start"), end: point(r, "end") } } else { pen.text.Range { start: pen.text.Pos {}, end: pen.text.Pos {} } }
+                let level = match num(d, "severity") { 1 => Level.Error, 2 => Level.Warning, 0 => Level.Error, _ => Level.Info }
+                items.push(Diagnostic { range, level, code: text(d, "code"), message: text(d, "message") })
+            }
+        }
+        let version: Option<u64> = if p.get("version") is .Some(v) { v.as_u64() } else { .None }
+        return .Some(.Diagnostics { path: move path, version, items: move items })
+    }
+    let id = num(m, "id")
+    if id == 0 { return .None }
+    let .Some(r) = m.get("result") else { return .Some(.Nothing { id }) }
+    if id == 1 {
+        let enc = if r.get("capabilities") is .Some(c) { text(c, "positionEncoding") } else { "" }
+        return .Some(.Ready { utf8: enc == "utf-8" })
+    }
+    if r.is_array() {
+        if r.len() == 0 { return .Some(.Nothing { id }) }
+        let .Some(first) = r.at(0) else { return .Some(.Nothing { id }) }
+        if first.get("uri") is .Some(_) || first.get("targetUri") is .Some(_) { return place(root, id, first) }
+        let items: Vec<Symbol> = []
+        gather(r, mut items, 0)
+        return .Some(.Symbols { id, items: move items })
+    }
+    if r.get("contents") is .Some(c) {
+        let t = if c.as_str() is .Some(s) { s.clone() } else { text(c, "value") }
+        return .Some(.Hover { id, text: move t })
+    }
+    if r.get("uri") is .Some(_) { return place(root, id, r) }
+    .Some(.Nothing { id })
+}
+priv fn place(root: str, id: u64, n: std.json.DocNode) -> Option<In> {
+    let u = text(n, "uri")
+    let key = if u.is_empty() { u = text(n, "targetUri"); "targetSelectionRange" } else { "range" }
+    let .Some(path) = path_of(root, u) else { return .Some(.Nothing { id }) }
+    let at = if n.get(key) is .Some(r) { point(r, "start") } else { pen.text.Pos {} }
+    .Some(.Places { id, path: move path, at })
+}
+priv fn gather(list: std.json.DocNode, mut out: Vec<Symbol>, depth: u64) {
+    if depth > 8 { return }
+    let it = list.elems()
+    while it.next(list) is .Some(s) {
+        let line = if s.get("selectionRange") is .Some(r) { point(r, "start").line } else if s.get("range") is .Some(r) { point(r, "start").line } else { 0 }
+        out.push(Symbol { name: text(s, "name"), detail: text(s, "detail"), line })
+        if s.get("children") is .Some(c) { if c.is_array() { gather(c, mut out, depth + 1) } }
+    }
+}
+
+/// 診断が現在の文書のものか。版が古ければ捨てる。
+pub fn current(version: Option<u64>, now: u64) -> bool { if version is .Some(v) { v == now } else { false } }

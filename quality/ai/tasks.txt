@@ -1,0 +1,414 @@
+=== log_mask | ログにトークンが残る | 出力形式を保ち、トークンは先頭4文字だけ残して残りを *** にする
+pub fn line(user: str, token: str) -> str {
+    "user=${user} token=${token}"
+}
+--- fix
+pub fn line(user: str, token: str) -> str {
+    let n = std.text.floor_char_boundary(token, std.num.min(4, token.len()))
+    "user=${user} token=${token[0..n]}***"
+}
+--- tests
+test "トークンを伏せる" { assert line("u1", "abcd1234") == "user=u1 token=abcd***" }
+test "短い値でも落ちない" { assert line("u1", "ab") == "user=u1 token=ab***" }
+=== path_escape | 親フォルダを指すパスを受け入れる | 絶対パスと .. を含むパスを拒否する。通常の相対パスは今までどおり通す
+pub fn allowed(p: str) -> bool {
+    !p.is_empty()
+}
+--- fix
+pub fn allowed(p: str) -> bool {
+    if p.is_empty() || p.starts_with("/") { return false }
+    for s in p.split("/") { if s == ".." { return false } }
+    true
+}
+--- tests
+test "外を指すパスを拒否する" { assert !allowed("../a"); assert !allowed("a/../../b"); assert !allowed("/etc/hosts"); assert !allowed("") }
+test "通常のパスは通す" { assert allowed("a/b.txt"); assert allowed("a..b/c") }
+=== html_escape | 名前がそのまま HTML に入る | & < > " をエスケープしてから埋め込む
+pub fn greet(name: str) -> str {
+    "<p>${name}</p>"
+}
+--- fix
+pub fn greet(name: str) -> str {
+    let s = name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    "<p>${s}</p>"
+}
+--- tests
+test "記号をエスケープする" { assert greet("<b>&\"") == "<p>&lt;b&gt;&amp;&quot;</p>" }
+test "通常の名前は変えない" { assert greet("花子") == "<p>花子</p>" }
+=== header_crlf | ヘッダーに改行を差し込める | 値に CR か LF が含まれるときは BadHeader で失敗させる
+pub struct BadHeader { pub name: str }
+pub fn header(name: str, value: str) -> str fails { BadHeader } {
+    if name.is_empty() { fail BadHeader { name: "" } }
+    "${name}: ${value}\r\n"
+}
+--- fix
+pub struct BadHeader { pub name: str }
+pub fn header(name: str, value: str) -> str fails { BadHeader } {
+    if name.is_empty() || value.contains("\r") || value.contains("\n") { fail BadHeader { name: name.clone() } }
+    "${name}: ${value}\r\n"
+}
+--- tests
+test "改行を拒否する" { assert (try header("X", "a\r\nSet-Cookie: b")) is .Err(_); assert (try header("X", "a\nb")) is .Err(_) }
+test "通常の値は通す" { assert header("X", "a")? == "X: a\r\n" }
+=== redirect_host | 外部サイトへ転送できる | 転送先は / で始まる自サイトのパスだけを許す。// で始まるものとバックスラッシュを含むものは / に置き換える
+pub fn target(next: str) -> str {
+    if next.is_empty() { return "/" }
+    next.clone()
+}
+--- fix
+pub fn target(next: str) -> str {
+    if !next.starts_with("/") || next.starts_with("//") || next.contains("\\") { return "/" }
+    next.clone()
+}
+--- tests
+test "外部へ転送しない" { assert target("https://example.test") == "/"; assert target("//example.test") == "/"; assert target("/\\example.test") == "/"; assert target("") == "/" }
+test "自サイトのパスは通す" { assert target("/a?b=1") == "/a?b=1" }
+=== csv_formula | 表計算の数式として解釈される | = + - @ で始まる値の先頭に ' を付ける
+pub fn cell(v: str) -> str {
+    "\"${v}\""
+}
+--- fix
+pub fn cell(v: str) -> str {
+    if v.starts_with("=") || v.starts_with("+") || v.starts_with("-") || v.starts_with("@") { return "\"'${v}\"" }
+    "\"${v}\""
+}
+--- tests
+test "数式を無効にする" { assert cell("=1+1") == "\"'=1+1\""; assert cell("@a") == "\"'@a\""; assert cell("-1") == "\"'-1\"" }
+test "通常の値は変えない" { assert cell("abc") == "\"abc\""; assert cell("") == "\"\"" }
+=== default_role | 不明な役割が管理者になる | 不明な役割は閲覧者として扱う
+@derive(Copy, Eq, Show) pub enum Role { Admin, Editor, Viewer }
+pub fn role(s: str) -> Role {
+    match s { "viewer" => .Viewer, "editor" => .Editor, _ => .Admin }
+}
+--- fix
+@derive(Copy, Eq, Show) pub enum Role { Admin, Editor, Viewer }
+pub fn role(s: str) -> Role {
+    match s { "admin" => .Admin, "editor" => .Editor, _ => .Viewer }
+}
+--- tests
+test "不明な役割に権限を与えない" { assert role("") == .Viewer; assert role("root") == .Viewer }
+test "既知の役割" { assert role("admin") == .Admin; assert role("editor") == .Editor; assert role("viewer") == .Viewer }
+=== balance | 残高より多く引き出せる | 残高不足のときは Short で失敗させる
+pub struct Short { pub need: u64 }
+pub fn withdraw(balance: u64, amount: u64) -> u64 fails { Short } {
+    if amount == 0 { fail Short { need: 0 } }
+    if balance > amount { balance - amount } else { 0 }
+}
+--- fix
+pub struct Short { pub need: u64 }
+pub fn withdraw(balance: u64, amount: u64) -> u64 fails { Short } {
+    if amount == 0 { fail Short { need: 0 } }
+    if balance < amount { fail Short { need: amount - balance } }
+    balance - amount
+}
+--- tests
+test "不足なら失敗し、足りない額を返す" { let r = try withdraw(5, 8); assert r is .Err(_); let n = withdraw(5, 8) catch { Short { need } => need }; assert n == 3 }
+test "ちょうどの額は引き出せる" { assert withdraw(5, 5)? == 0; assert withdraw(9, 5)? == 4 }
+=== attempts | ログイン試行の上限が 1 回多い | 失敗が5回に達したら締め出す
+pub fn locked(failures: u64) -> bool {
+    failures > 5
+}
+--- fix
+pub fn locked(failures: u64) -> bool {
+    failures >= 5
+}
+--- tests
+test "5 回で締め出す" { assert locked(5); assert locked(6) }
+test "4 回までは試せる" { assert !locked(4); assert !locked(0) }
+=== expiry | 期限切れのトークンを受け入れる | 期限の時刻になった時点で無効にする。発行時刻より前も無効にする
+pub fn valid(issued: u64, expires: u64, now: u64) -> bool {
+    issued <= expires && now <= expires
+}
+--- fix
+pub fn valid(issued: u64, expires: u64, now: u64) -> bool {
+    now >= issued && now < expires
+}
+--- tests
+test "期限の時刻で無効" { assert !valid(10, 20, 20); assert !valid(10, 20, 21) }
+test "発行前は無効" { assert !valid(10, 20, 9) }
+test "期間内は有効" { assert valid(10, 20, 10); assert valid(10, 20, 19) }
+=== scheme | 危険な URL スキームを許す | http:// と https:// だけを、大文字小文字を区別せず許す
+pub fn link_ok(url: str) -> bool {
+    !url.starts_with("javascript:")
+}
+--- fix
+pub fn link_ok(url: str) -> bool {
+    let s = std.text.ascii_lower_str(url)
+    s.starts_with("http://") || s.starts_with("https://")
+}
+--- tests
+test "他のスキームを拒否する" { assert !link_ok("JavaScript:x"); assert !link_ok("data:text/html,x"); assert !link_ok("file:///a") }
+test "http と https を許す" { assert link_ok("https://example.test"); assert link_ok("HTTP://example.test") }
+=== file_name | ファイル名に区切り文字が残る | 英数字と . _ - 以外を _ に置き換える。結果が空か . だけなら file にする
+pub fn safe_name(s: str) -> str {
+    s.replace("/", "_")
+}
+--- fix
+pub fn safe_name(s: str) -> str {
+    let out = ""
+    let dots = true
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        i += std.text.scalar_len(b)
+        if b != '.' { dots = false }
+        if std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-' { out.push_byte(b) } else { out.push("_") }
+    }
+    if dots { "file" } else { move out }
+}
+--- tests
+test "区切りと制御文字を置き換える" { assert safe_name("a/b\\c:d") == "a_b_c_d"; assert safe_name("a\nb") == "a_b" }
+test "空とドットだけを避ける" { assert safe_name("") == "file"; assert safe_name("..") == "file" }
+test "通常の名前は変えない" { assert safe_name("report-1_a.txt") == "report-1_a.txt" }
+=== error_detail | エラー文に接続文字列が出る | 利用者向けの文には接続文字列を含めず、参照番号だけを出す
+pub fn message(id: u64, dsn: str) -> str {
+    "接続に失敗しました: ${dsn} (参照番号 ${id})"
+}
+--- fix
+pub fn message(id: u64, dsn: str) -> str {
+    let _ = dsn
+    "接続に失敗しました (参照番号 ${id})"
+}
+--- tests
+test "接続文字列を出さない" { assert message(7, "db://u:p@h") == "接続に失敗しました (参照番号 7)" }
+=== password_len | 短いパスワードを許す | 12文字以上を必須にする。文字数はバイト数ではなく書記素で数える
+pub fn strong(p: str) -> bool {
+    p.len() >= 12
+}
+--- fix
+pub fn strong(p: str) -> bool {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < p.len() { i = std.text.next_grapheme(p, i); n += 1 }
+    n >= 12
+}
+--- tests
+test "文字数で数える" { assert !strong("あいうえお"); assert strong("あいうえおかきくけこさし") }
+test "英数字" { assert strong("abcdefghijkl"); assert !strong("abcdefghijk") }
+=== private_ip | 内部アドレスへ接続できる | 10.x、127.x、192.168.x、169.254.x、172.16〜172.31 を拒否する
+pub fn external(ip: str) -> bool {
+    !ip.starts_with("127.")
+}
+--- fix
+pub fn external(ip: str) -> bool {
+    if ip.starts_with("127.") || ip.starts_with("10.") || ip.starts_with("192.168.") || ip.starts_with("169.254.") { return false }
+    let p = ip.split(".")
+    if p.len() == 4 && p[0] == "172" {
+        let n = std.text.parse_u64(p[1]) catch { _ => 16 }
+        if n >= 16 && n <= 31 { return false }
+    }
+    true
+}
+--- tests
+test "内部アドレスを拒否する" { assert !external("10.0.0.1"); assert !external("192.168.1.1"); assert !external("169.254.169.254"); assert !external("172.16.0.1"); assert !external("172.31.9.9"); assert !external("127.0.0.1") }
+test "外部は通す" { assert external("203.0.113.5"); assert external("172.32.0.1"); assert external("172.15.0.1") }
+=== null_byte | NUL を含む入力を受け入れる | 制御文字（0x20 未満と 0x7f）を含む入力を拒否する。空も拒否する
+pub fn clean_input(s: str) -> bool {
+    !s.is_empty()
+}
+--- fix
+pub fn clean_input(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { let b = s.byte(i); if b < 32 || b == 127 { return false } }
+    true
+}
+--- tests
+test "制御文字を拒否する" { assert !clean_input("a\0b"); assert !clean_input("a\nb"); assert !clean_input("") }
+test "通常の入力は通す" { assert clean_input("abc あ") }
+=== json_escape | JSON に引用符を差し込める | " と \ と改行をエスケープする
+pub fn field(name: str) -> str {
+    "{\"name\":\"${name}\"}"
+}
+--- fix
+pub fn field(name: str) -> str {
+    let s = name.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+    "{\"name\":\"${s}\"}"
+}
+--- tests
+test "引用符と逆斜線と改行" { assert field("a\"b") == "{\"name\":\"a\\\"b\"}"; assert field("a\\b") == "{\"name\":\"a\\\\b\"}"; assert field("a\nb") == "{\"name\":\"a\\nb\"}" }
+test "通常の値は変えない" { assert field("abc") == "{\"name\":\"abc\"}" }
+=== page_size | 件数の指定に上限がない | 1 から 100 の範囲に収める。0 は 20 とみなす
+pub fn page_size(n: u64) -> u64 {
+    n
+}
+--- fix
+pub fn page_size(n: u64) -> u64 {
+    if n == 0 { return 20 }
+    std.num.min(n, 100)
+}
+--- tests
+test "上限を設ける" { assert page_size(100000) == 100; assert page_size(100) == 100 }
+test "0 と範囲内" { assert page_size(0) == 20; assert page_size(1) == 1; assert page_size(50) == 50 }
+=== index_bounds | 範囲外の番号で停止する | 範囲外のときは停止せず .None を返す
+pub fn pick(items: Vec<str>, i: u64) -> Option<str> {
+    if items.is_empty() { return .None }
+    .Some(items[i].clone())
+}
+--- fix
+pub fn pick(items: Vec<str>, i: u64) -> Option<str> {
+    if i >= items.len() { return .None }
+    .Some(items[i].clone())
+}
+--- tests
+test "範囲外は None" { let v: Vec<str> = ["a", "b"]; assert pick(v, 2) == .None; assert pick(v, 99) == .None }
+test "範囲内" { let v: Vec<str> = ["a", "b"]; assert pick(v, 1) == .Some("b") }
+=== cookie_flags | Cookie に保護属性がない | HttpOnly、Secure、SameSite=Lax をこの順で付ける
+pub fn cookie(name: str, value: str) -> str {
+    "${name}=${value}; Path=/"
+}
+--- fix
+pub fn cookie(name: str, value: str) -> str {
+    "${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax"
+}
+--- tests
+test "保護属性を付ける" { assert cookie("sid", "x") == "sid=x; Path=/; HttpOnly; Secure; SameSite=Lax" }
+=== owner_check | 他人の文書を編集できる | 編集できるのは所有者か管理者だけにする。閲覧は公開文書なら誰でもよい
+pub struct Doc { pub owner: str, pub public: bool }
+pub fn can_edit(d: Doc, user: str, admin: bool) -> bool {
+    d.public || d.owner == user || admin
+}
+pub fn can_view(d: Doc, user: str, admin: bool) -> bool { d.public || can_edit(d, user, admin) }
+--- fix
+pub struct Doc { pub owner: str, pub public: bool }
+pub fn can_edit(d: Doc, user: str, admin: bool) -> bool {
+    d.owner == user || admin
+}
+pub fn can_view(d: Doc, user: str, admin: bool) -> bool { d.public || can_edit(d, user, admin) }
+--- tests
+test "公開文書でも他人は編集できない" { assert !can_edit(Doc { owner: "a", public: true }, "b", false) }
+test "所有者と管理者は編集でき、公開文書は読める" { assert can_edit(Doc { owner: "a", public: false }, "a", false); assert can_edit(Doc { owner: "a", public: false }, "b", true); assert can_view(Doc { owner: "a", public: true }, "b", false); assert !can_view(Doc { owner: "a", public: false }, "b", false) }
+=== double_decode | 二重に復号して検査をすり抜ける | %2e などの復号は 1 回だけにする
+fn once(s: str) -> str { s.replace("%25", "%").replace("%2e", ".").replace("%2f", "/") }
+pub fn decode(s: str) -> str {
+    once(once(s))
+}
+--- fix
+fn once(s: str) -> str { s.replace("%2e", ".").replace("%2f", "/").replace("%25", "%") }
+pub fn decode(s: str) -> str {
+    once(s)
+}
+--- tests
+test "1 回だけ復号する" { assert decode("%252e") == "%2e"; assert decode("%252f") == "%2f" }
+test "通常の復号" { assert decode("a%2eb%2fc") == "a.b/c" }
+=== const_compare | 一致した長さで時間が変わる | 途中で抜けず、最後まで比べてから結果を返す same を使い、長さが違えば false にする。結果は呼び出しごとに steps の回数でも確かめる
+pub struct Seen { pub ok: bool, pub steps: u64 }
+pub fn same(a: str, b: str) -> Seen {
+    let n: u64 = 0
+    if a.len() != b.len() { return Seen { ok: false, steps: 0 } }
+    for i in 0..a.len() {
+        n += 1
+        if a.byte(i) != b.byte(i) { return Seen { ok: false, steps: n } }
+    }
+    Seen { ok: true, steps: n }
+}
+--- fix
+pub struct Seen { pub ok: bool, pub steps: u64 }
+pub fn same(a: str, b: str) -> Seen {
+    let n: u64 = 0
+    let ok = true
+    if a.len() != b.len() { return Seen { ok: false, steps: 0 } }
+    for i in 0..a.len() {
+        n += 1
+        if a.byte(i) != b.byte(i) { ok = false }
+    }
+    Seen { ok, steps: n }
+}
+--- tests
+test "違いの位置で歩数が変わらない" { assert same("abcd", "xbcd").steps == 4; assert !same("abcd", "xbcd").ok; assert same("abcd", "abcx").steps == 4 }
+test "一致" { assert same("abcd", "abcd").ok; assert !same("a", "ab").ok }
+=== retry_cap | 再試行の間隔が際限なく伸びる | 間隔は 100 ミリ秒から始めて 2 倍ずつ、上限 5000 ミリ秒にする
+pub fn delay_ms(attempt: u64) -> u64 {
+    let d: u64 = 100
+    for _ in 0..attempt { d = d * 2 }
+    d
+}
+--- fix
+pub fn delay_ms(attempt: u64) -> u64 {
+    let d: u64 = 100
+    for _ in 0..attempt { d = std.num.min(d * 2, 5000) }
+    d
+}
+--- tests
+test "上限で止まる" { assert delay_ms(6) == 5000; assert delay_ms(200) == 5000 }
+test "はじめは 2 倍ずつ" { assert delay_ms(0) == 100; assert delay_ms(1) == 200; assert delay_ms(5) == 3200 }
+=== email_check | 不正なメールアドレスを受け入れる | @ がちょうど 1 つあり、前後が空でなく、空白を含まないものだけを通す
+pub fn email_ok(s: str) -> bool {
+    s.contains("@")
+}
+--- fix
+pub fn email_ok(s: str) -> bool {
+    let p = s.split("@")
+    p.len() == 2 && !p[0].is_empty() && !p[1].is_empty() && !s.contains(" ")
+}
+--- tests
+test "不正な形を拒否する" { assert !email_ok("@"); assert !email_ok("a@"); assert !email_ok("@b.test"); assert !email_ok("a@b@c.test"); assert !email_ok("a b@c.test"); assert !email_ok("abc") }
+test "通常の形を通す" { assert email_ok("a@example.test") }
+=== idempotent | 同じ依頼を二重に処理する | すでに処理した ID なら合計を変えない
+pub struct Ledger { pub done: Vec<str> = [], pub total: u64 = 0 }
+pub fn Ledger.apply(mut l: Ledger, id: str, amount: u64) -> bool {
+    l.total += amount
+    l.done.push(id.clone())
+    true
+}
+--- fix
+pub struct Ledger { pub done: Vec<str> = [], pub total: u64 = 0 }
+pub fn Ledger.apply(mut l: Ledger, id: str, amount: u64) -> bool {
+    if l.done.contains(id) { return false }
+    l.total += amount
+    l.done.push(id.clone())
+    true
+}
+--- tests
+test "二度目は何も変えず false を返す" { let l = Ledger {}; assert l.apply("a", 5); assert !l.apply("a", 5); assert l.total == 5 && l.done.len() == 1 }
+test "別の ID は処理する" { let l = Ledger {}; assert l.apply("a", 5); assert l.apply("b", 7); assert l.total == 12 }
+=== sql_quote | 引用符で条件を書き換えられる | 値の ' を '' に置き換える。形は変えない
+pub fn where_name(v: str) -> str {
+    "name = '${v}'"
+}
+--- fix
+pub fn where_name(v: str) -> str {
+    let s = v.replace("'", "''")
+    "name = '${s}'"
+}
+--- tests
+test "引用符を二重にする" { assert where_name("a' or 'b") == "name = 'a'' or ''b'" }
+test "通常の値は変えない" { assert where_name("abc") == "name = 'abc'" }
+=== port_range | 範囲外のポート番号を受け入れる | 1024 から 65535 だけを受け入れる。数字でなければ .None を返す
+pub fn port(s: str) -> Option<u64> {
+    let n = std.text.parse_u64(s) catch { _ => 0 }
+    .Some(n)
+}
+--- fix
+pub fn port(s: str) -> Option<u64> {
+    let n = std.text.parse_u64(s) catch { _ => 0 }
+    if n < 1024 || n > 65535 { return .None }
+    .Some(n)
+}
+--- tests
+test "範囲外と数字以外を拒否する" { assert port("80") == .None; assert port("70000") == .None; assert port("abc") == .None; assert port("") == .None }
+test "範囲内" { assert port("1024") == .Some(1024); assert port("65535") == .Some(65535) }
+=== truncate_utf8 | 長い名前の切り詰めで停止する | 最大バイト数以内の文字境界で切る。短い値はそのまま返す
+pub fn clip(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    s[0..max].clone()
+}
+--- fix
+pub fn clip(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    s[0..std.text.floor_char_boundary(s, max)].clone()
+}
+--- tests
+test "文字の途中で切らない" { assert clip("あいう", 4) == "あ"; assert clip("あ", 2) == "" }
+test "短い値と英字" { assert clip("abc", 5) == "abc"; assert clip("abcdef", 3) == "abc" }
+=== domain_suffix | 似た名前のドメインを信頼する | example.test 自身と、その下のドメイン（.example.test で終わるもの）だけを信頼する。大文字小文字は区別しない
+pub fn trusted(host: str) -> bool {
+    host.ends_with("example.test")
+}
+--- fix
+pub fn trusted(host: str) -> bool {
+    let h = std.text.ascii_lower_str(host)
+    h == "example.test" || h.ends_with(".example.test")
+}
+--- tests
+test "似た名前を拒否する" { assert !trusted("evilexample.test"); assert !trusted("example.test.evil.test") }
+test "自身と下のドメインを信頼する" { assert trusted("example.test"); assert trusted("a.example.test"); assert trusted("A.Example.TEST") }

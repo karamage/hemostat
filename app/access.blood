@@ -1,0 +1,66 @@
+/// 読み上げソフトに渡す部品の一覧。描いた内容と押せる場所から作るので、画面と食い違わない。
+namespace penetra.access
+
+@derive(Copy, Eq, Show) pub enum Role { Text, Button, Field }
+@derive(Eq, Show) pub struct Item { pub id: u64, pub role: Role, pub r: penetra.gfx.R, pub label: str, pub value: str, pub on: bool }
+
+/// 同じ部品には、描き直しても同じ番号を付ける。最上位ビットで `ui` 自身の番号と分ける。
+pub fn id_of(key: str) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..key.len() { h = (h ^ key.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    h | (1u64 << 63)
+}
+
+priv fn shown(r: penetra.gfx.R, clip: Option<penetra.gfx.R>) -> Option<penetra.gfx.R> {
+    let .Some(c) = clip else { return .Some(r) }
+    let x = std.num.max(r.x, c.x)
+    let y = std.num.max(r.y, c.y)
+    let w = std.num.min(r.right(), c.right()) - x
+    let h = std.num.min(r.bottom(), c.bottom()) - y
+    if w < 2.0 || h < 2.0 { .None } else { .Some(penetra.gfx.rect(x, y, w, h)) }
+}
+
+pub fn items(a: penetra.app.App, f: penetra.gfx.Frame<penetra.app.Do>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let modal = !(a.modal is .None)
+    for h in f.hits {
+        if modal && !h.key.starts_with("modal/") { continue }
+        let .Some(r) = shown(h.r, h.clip) else { continue }
+        let field = h.act is .Text
+        if h.key == "editor" {
+            let .Some(i) = a.buf() else { continue }
+            out.push(Item { id: id_of(h.key), role: .Field, r, label: "${a.s.open[i].path} ${a.word("${a.s.open[i].doc.sel.caret.line + 1} 行")}", value: visible(a, i), on: a.focus is .Editor })
+            continue
+        }
+        if h.label.is_empty() && !field { continue }
+        let value: str = if field { match a.focus { .Search => a.query.line(0).to_owned(), .Ask => a.ask.line(0).to_owned(), .Modal => a.field.line(0).to_owned(), _ => "" } } else { "" }
+        out.push(Item { id: id_of(h.key), role: if field { .Field } else { .Button }, r, label: h.label.clone(), value: move value, on: !a.at.is_empty() && a.at == h.key || field && (a.focus is .Search || a.focus is .Ask || a.focus is .Modal) })
+    }
+    // 押せる場所の名前に含まれない文字は、文章として渡す。
+    let from: u64 = if modal { 4 } else { 1 }
+    let code = a.editor_rect()
+    for n in from..f.layers.len() {
+        for c in f.layers[n] {
+            if c is .Text { r, text, size } {
+                if text.len() < 2 || n < 4 && code.has(r.x + 1.0, r.y + r.h / 2.0) { continue }
+                let q = penetra.gfx.rect(r.x, r.y, std.num.max(r.w - size, 1.0), r.h)
+                if out.any({ o => o.role is .Button && o.label.contains(text) && o.r.has(q.x + 1.0, q.y + q.h / 2.0) }) { continue }
+                out.push(Item { id: id_of("t${n}/${text}/${out.len()}"), role: .Text, r: q, label: text.clone(), value: "", on: false })
+            }
+        }
+    }
+    move out
+}
+
+/// 見えている行だけを渡す。
+priv fn visible(a: penetra.app.App, i: u64) -> str {
+    let gaps = a.gaps()
+    let rows = (a.editor_rect().h / penetra.app.LINE).to_u64() + 1
+    let top = (a.view().top / penetra.app.LINE).to_u64()
+    let n = a.s.open[i].doc.lines.len()
+    let first = penetra.app.row_at(gaps, top, n)
+    let line: u64 = match first { .Line { n: l } => l, .Gap { index, .. } => gaps[index].at }
+    let out = ""
+    for k in line..std.num.min(line + rows, n) { out.push(a.s.open[i].doc.line(k)); out.push("\n") }
+    move out
+}

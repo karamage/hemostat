@@ -1,0 +1,24 @@
+namespace pen.words
+
+test "決まった文言と、差し込みのある文言を英語にする" {
+    assert en("修正前を確認") == "Check before the fix"
+    assert en("テスト 2 / 3 件合格") == "2 / 3 tests passed"
+    assert en("修正後の検証: 不合格") == "After the fix: failed"
+    assert en("採用した 2 件の変更を戻しました。手で編集した部分は残っています") == "Reverted 2 accepted changes. Your own edits are kept"
+    assert en("abc") == "abc"
+}
+
+test "印を付けた文章と、訳のない文章は変えない" {
+    assert say(raw("検証"), true) == "検証" && say(raw("検証"), false) == "検証"
+    assert say("検証", false) == "検証" && say("検証", true) == "Verify"
+    assert en("利用者が書いた文章") == "利用者が書いた文章"
+}
+
+test "どの差し込み文も、値を入れて訳すと日本語が残らない" {
+    for p in FORMS {
+        let s = p.0.replace("{}", "x1")
+        let t = en(s)
+        assert t.contains("x1")
+        for i in 0..t.len() { if t.byte(i) >= 0xE3 && t.byte(i) <= 0xE9 && !t.contains("日本語") { assert t == s.replace(s, p.1.replace("{}", "x1")); break } }
+    }
+}

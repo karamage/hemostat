@@ -1,0 +1,24 @@
+namespace pen.effects
+
+test "reads needs and fails across lines, strings and services" {
+    let src = "namespace a.b\n// fn no() needs { X }\npub fn f<T>(x: T, g: T -> T from { g }) -> str\n    needs { std.sys.Fs, std.sys.Clock }\n    fails { std.sys.IoError } {\n    let s = \"fn q() needs { Y }\"\n    s\n}\nservice S { fn op(x: u8) -> u8 fails { E } }\nfn plain() {}\n"
+    let s = read(src)?
+    assert s.len() == 3
+    assert s[0].name == "a.b.f" && s[0].line == 2
+    assert s[0].needs == ["std.sys.Fs", "std.sys.Clock"]
+    assert s[0].fails == ["std.sys.IoError"]
+    assert s[1].name == "a.b.op" && s[1].fails == ["E"]
+    assert s[2].needs.is_empty()
+}
+
+test "compare reports only what changed" {
+    let c = compare("fn a() -> u8 needs { X } fails { E } { 0 }\nfn b() {}", "fn a() -> u8 needs { X, Y } { 0 }\nfn b() {}")?
+    assert c.len() == 1
+    assert c[0].needs_added == ["Y"] && c[0].needs_removed.is_empty()
+    assert c[0].fails_removed == ["E"]
+}
+
+test "broken code is reported as unreadable instead of guessed" {
+    assert (try read("fn a() {")) is .Err(_)
+    assert (try read("fn a() { \"open }")) is .Err(_)
+}

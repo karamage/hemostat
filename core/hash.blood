@@ -1,0 +1,10 @@
+namespace pen
+
+/// 内容の同一性を確かめるための SHA-256（16 進）。
+pub fn digest(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text)) }
+
+/// 画面や報告書に出す短い形。
+pub fn short(hash: str) -> view str { hash[0..std.num.min(hash.len(), 12)] }
+
+pub fn find(s: str, needle: str) -> Option<u64> { (try s.find(needle)).ok() }
+pub fn rfind(s: str, needle: str) -> Option<u64> { (try std.text.rfind(s, needle)).ok() }

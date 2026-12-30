@@ -1,0 +1,6 @@
+/// 同梱デモ: 連絡先の操作を記録する架空のサービス。人物、メール、電話番号はすべて合成データ。
+Package {
+    name: "contacts"
+    entry: "contacts.main"
+    src: "src"
+}

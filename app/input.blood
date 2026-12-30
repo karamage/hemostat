@@ -1,0 +1,201 @@
+/// キーの表記と、文字入力の共通処理。
+namespace penetra.input
+
+@derive(Copy, Eq, Show) pub enum Code { Char, Enter, Tab, Esc, Space, Back, Del, Up, Down, Left, Right, Home, End, PgUp, PgDn, F8 }
+@derive(Copy, Eq, Show) pub struct Key { pub code: Code = .Char, pub ch: u8 = 0u8, pub cmd: bool = false, pub shift: bool = false, pub alt: bool = false, pub ctrl: bool = false }
+
+pub fn ch(c: u8) -> Key { Key { ch: c } }
+pub fn cmd(c: u8) -> Key { Key { ch: c, cmd: true } }
+pub fn code(c: Code) -> Key { Key { code: c } }
+
+pub fn from_host(a: i32, mods: u32) -> Option<Key> {
+    let k = Key { cmd: (mods & 1u32) != 0u32, shift: (mods & 2u32) != 0u32, alt: (mods & 4u32) != 0u32, ctrl: (mods & 8u32) != 0u32 }
+    let code = match a {
+        9i32 => Code.Tab, 13i32 => Code.Enter, 27i32 => Code.Esc, 32i32 => Code.Space, 127i32 => Code.Back, 63272i32 => Code.Del
+        63232i32 => Code.Up, 63233i32 => Code.Down, 63234i32 => Code.Left, 63235i32 => Code.Right
+        63273i32 => Code.Home, 63275i32 => Code.End, 63276i32 => Code.PgUp, 63277i32 => Code.PgDn, 63243i32 => Code.F8, _ => Code.Char
+    }
+    if code is .Char && (a <= 32i32 || a > 126i32) { return .None }
+    .Some(Key { code, ch: if code is .Char { a.to_u8() } else { 0u8 }, ..k })
+}
+
+/// ⌃A などの基本的な移動を、矢印キーと同じ意味に直す。
+priv fn plain(k: Key) -> Key {
+    if !k.ctrl || k.cmd || k.alt || !(k.code is .Char) { return k }
+    match k.ch {
+        'a' => Key { code: .Home, shift: k.shift }, 'e' => Key { code: .End, shift: k.shift }, 'b' => Key { code: .Left, shift: k.shift }
+        'f' => Key { code: .Right, shift: k.shift }, 'p' => Key { code: .Up, shift: k.shift }, 'n' => Key { code: .Down, shift: k.shift }
+        'h' => Key { code: .Back }, 'd' => Key { code: .Del }, _ => k
+    }
+}
+
+priv fn word_left(d: pen.text.Doc, p: pen.text.Pos) -> pen.text.Pos {
+    if p.col == 0 { return left(d, p) }
+    let s = d.line(p.line)
+    let i = p.col
+    while i > 0 && !penetra.lexer.is_word(s.byte(i - 1)) { i -= 1 }
+    while i > 0 && penetra.lexer.is_word(s.byte(i - 1)) { i -= 1 }
+    pen.text.pos(p.line, i)
+}
+priv fn word_right(d: pen.text.Doc, p: pen.text.Pos) -> pen.text.Pos {
+    let s = d.line(p.line)
+    if p.col >= s.len() { return right(d, p) }
+    let i = p.col
+    while i < s.len() && !penetra.lexer.is_word(s.byte(i)) { i += 1 }
+    while i < s.len() && penetra.lexer.is_word(s.byte(i)) { i += 1 }
+    pen.text.pos(p.line, i)
+}
+pub fn left(d: pen.text.Doc, p: pen.text.Pos) -> pen.text.Pos {
+    if p.col > 0 { return pen.text.pos(p.line, std.text.prev_grapheme(d.line(p.line), p.col)) }
+    if p.line == 0 { p } else { pen.text.pos(p.line - 1, d.line_len(p.line - 1)) }
+}
+pub fn right(d: pen.text.Doc, p: pen.text.Pos) -> pen.text.Pos {
+    if p.col < d.line_len(p.line) { return pen.text.pos(p.line, std.text.next_grapheme(d.line(p.line), p.col)) }
+    if p.line + 1 >= d.lines.len() { p } else { pen.text.pos(p.line + 1, 0) }
+}
+priv fn vertical(d: pen.text.Doc, p: pen.text.Pos, delta: i64) -> pen.text.Pos {
+    let v = pen.text.vcol(d.line(p.line), p.col)
+    let last = d.lines.len() - 1
+    if delta < 0 {
+        let n = (0 - delta).to_u64()
+        if p.line < n { return pen.text.Pos {} }
+        return pen.text.pos(p.line - n, pen.text.col_at(d.line(p.line - n), v))
+    }
+    let to = p.line + delta.to_u64()
+    if to > last { return d.end() }
+    pen.text.pos(to, pen.text.col_at(d.line(to), v))
+}
+priv fn smart_home(d: pen.text.Doc, p: pen.text.Pos) -> pen.text.Pos {
+    let s = d.line(p.line)
+    let i: u64 = 0
+    while i < s.len() && (s.byte(i) == ' ' || s.byte(i) == '\t') { i += 1 }
+    pen.text.pos(p.line, if p.col == i { 0 } else { i })
+}
+
+/// 単語の範囲。ダブルクリックと補完に使う。
+pub fn word_at(d: pen.text.Doc, p: pen.text.Pos) -> pen.text.Range {
+    let s = d.line(p.line)
+    let a = p.col
+    let b = p.col
+    while a > 0 && penetra.lexer.is_word(s.byte(a - 1)) { a -= 1 }
+    while b < s.len() && penetra.lexer.is_word(s.byte(b)) { b += 1 }
+    pen.text.Range { start: pen.text.pos(p.line, a), end: pen.text.pos(p.line, b) }
+}
+
+/// 移動と削除。処理したら true。`page` は 1 画面の行数、1 行だけの入力欄では 0。
+pub fn motion(mut d: pen.text.Doc, k0: Key, page: u64, now: u64) -> bool {
+    let k = plain(k0)
+    let c = d.sel.caret
+    let sel = !d.sel.is_empty()
+    let to: Option<pen.text.Pos> = match k.code {
+        .Left => .Some(if k.cmd { smart_home(d, c) } else if k.alt { word_left(d, c) } else if sel && !k.shift { d.sel.range().start } else { left(d, c) })
+        .Right => .Some(if k.cmd { pen.text.pos(c.line, d.line_len(c.line)) } else if k.alt { word_right(d, c) } else if sel && !k.shift { d.sel.range().end } else { right(d, c) })
+        .Home => .Some(smart_home(d, c))
+        .End => .Some(pen.text.pos(c.line, d.line_len(c.line)))
+        .Up => if page == 0 { .None } else if k.cmd { .Some(pen.text.Pos {}) } else { .Some(vertical(d, c, -1)) }
+        .Down => if page == 0 { .None } else if k.cmd { .Some(d.end()) } else { .Some(vertical(d, c, 1)) }
+        .PgUp => if page == 0 { .None } else { .Some(vertical(d, c, 0 - page.to_i64())) }
+        .PgDn => if page == 0 { .None } else { .Some(vertical(d, c, page.to_i64())) }
+        _ => .None
+    }
+    if to is .Some(p) {
+        d.sel = if k.shift { pen.text.Sel { anchor: d.sel.anchor, caret: p } } else { pen.text.Sel.at(p) }
+        d.seal()
+        return true
+    }
+    if k.code is .Back || k.code is .Del {
+        let r = if sel { d.sel.range() } else {
+            let q = if k.code is .Back { if k.cmd { pen.text.pos(c.line, 0) } else if k.alt { word_left(d, c) } else { outdent_or_left(d, c) } }
+                else if k.alt { word_right(d, c) } else { right(d, c) }
+            pen.text.Range { start: q.min(c), end: q.max(c) }
+        }
+        if !r.is_empty() { let _ = d.replace(r, "", .Delete, now) }
+        return true
+    }
+    if k.ctrl && !k.cmd && k.ch == 'k' && k.code is .Char {
+        let end = pen.text.pos(c.line, d.line_len(c.line))
+        let _ = d.replace(pen.text.Range { start: c, end: if c == end { right(d, c) } else { end } }, "", .Delete, now)
+        return true
+    }
+    if k.cmd && !k.alt && !k.ctrl && k.code is .Char {
+        if k.ch == 'a' { d.sel = pen.text.Sel { anchor: pen.text.Pos {}, caret: d.end() }; return true }
+        if k.ch == 'z' { return if k.shift { let _ = d.redo(); true } else { let _ = d.undo(); true } }
+    }
+    false
+}
+
+/// 行頭の空白だけを消すときは、字下げ 1 段分をまとめて消す。
+priv fn outdent_or_left(d: pen.text.Doc, c: pen.text.Pos) -> pen.text.Pos {
+    let s = d.line(c.line)
+    let blank = c.col > 0
+    for i in 0..c.col { if s.byte(i) != ' ' { blank = false } }
+    if !blank { return left(d, c) }
+    pen.text.pos(c.line, (c.col - 1) / 4 * 4)
+}
+
+pub fn insert(mut d: pen.text.Doc, s: str, now: u64) { let _ = d.replace(d.sel.range(), s, .Typing, now) }
+
+/// 改行。前の行の字下げを引き継ぎ、`{` の後では 1 段深くする。
+pub fn newline(mut d: pen.text.Doc, now: u64) {
+    let r = d.sel.range()
+    let s = d.line(r.start.line)
+    let i: u64 = 0
+    while i < r.start.col && s.byte(i) == ' ' { i += 1 }
+    let deep = std.text.trim_end(s[0..r.start.col]).ends_with("{")
+    let pad = std.text.repeat(" ", if deep { i + 4 } else { i })
+    let after: str = d.line(r.end.line)[r.end.col..d.line_len(r.end.line)].clone()
+    if deep && after.trim_view().starts_with("}") {
+        let _ = d.replace(r, "\n${pad}\n${std.text.repeat(" ", i)}", .Other, now)
+        d.sel = pen.text.Sel.at(pen.text.pos(r.start.line + 1, pad.len()))
+    } else { let _ = d.replace(r, "\n${pad}", .Other, now) }
+}
+
+/// 選択した行の字下げを増減する。
+pub fn indent(mut d: pen.text.Doc, out: bool, now: u64) {
+    let (a, b) = d.selected_lines()
+    let edits: Vec<(pen.text.Range, str)> = []
+    let i = b + 1
+    while i > a {
+        i -= 1
+        let s = d.line(i)
+        if out {
+            let n: u64 = 0
+            while n < 4 && n < s.len() && s.byte(n) == ' ' { n += 1 }
+            if n == 0 && s.len() > 0 && s.byte(0) == '\t' { n = 1 }
+            if n > 0 { edits.push((pen.text.Range { start: pen.text.pos(i, 0), end: pen.text.pos(i, n) }, "")) }
+        } else if s.len() > 0 { edits.push((pen.text.Range { start: pen.text.pos(i, 0), end: pen.text.pos(i, 0) }, "    ")) }
+    }
+    d.replace_many(edits, .Some(pen.text.Sel { anchor: pen.text.pos(a, 0), caret: pen.text.pos(b, 1000000) }), now)
+}
+
+pub fn comment(mut d: pen.text.Doc, now: u64) {
+    let (a, b) = d.selected_lines()
+    let all = true
+    for i in a..(b + 1) { let s = d.line(i).trim(); if !s.is_empty() && !s.starts_with("//") { all = false } }
+    let edits: Vec<(pen.text.Range, str)> = []
+    let i = b + 1
+    while i > a {
+        i -= 1
+        let s = d.line(i)
+        let k = std.text.skip_bytes(s, 0) { c => c == ' ' }
+        if k >= s.len() { continue }
+        if all { edits.push((pen.text.Range { start: pen.text.pos(i, k), end: pen.text.pos(i, if std.text.matches_at(s, k, "// ") { k + 3 } else { k + 2 }) }, "")) }
+        else { edits.push((pen.text.Range { start: pen.text.pos(i, k), end: pen.text.pos(i, k) }, "// ")) }
+    }
+    d.replace_many(edits, .Some(d.sel), now)
+}
+
+/// `cmd+shift+y` のような表記を読む。台本と操作試験で使う。
+pub fn chord(s: str) -> Option<Key> {
+    let k = Key {}
+    for p in s.split("+") {
+        match p {
+            "cmd" => { k.cmd = true }, "shift" => { k.shift = true }, "alt" => { k.alt = true }, "ctrl" => { k.ctrl = true }
+            "enter" => { k.code = .Enter }, "tab" => { k.code = .Tab }, "esc" => { k.code = .Esc }, "space" => { k.code = .Space }, "back" => { k.code = .Back }, "del" => { k.code = .Del }
+            "up" => { k.code = .Up }, "down" => { k.code = .Down }, "left" => { k.code = .Left }, "right" => { k.code = .Right }, "home" => { k.code = .Home }, "end" => { k.code = .End }
+            "pgup" => { k.code = .PgUp }, "pgdn" => { k.code = .PgDn }, "f8" => { k.code = .F8 }
+            _ => { if p.len() != 1 { return .None }; k.ch = p.byte(0) }
+        }
+    }
+    .Some(k)
+}

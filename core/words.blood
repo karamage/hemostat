@@ -1,0 +1,46 @@
+/// 画面と記録の英語表示。日本語の文言を鍵にして引く。取り込んだ文章やコードには `raw` で印を付け、訳さない。
+namespace pen.words
+
+const MARK: str = "\u{E000}"
+
+/// 利用者や報告書の文章。画面の文言と同じ文字列でも訳さない。
+pub fn raw(s: str) -> str { "${MARK}${s}" }
+pub fn is_raw(s: str) -> bool { s.starts_with(MARK) }
+
+pub fn say(s: str, english: bool) -> str {
+    if is_raw(s) { return s[MARK.len()..s.len()].clone() }
+    if english { en(s) } else { s.clone() }
+}
+
+/// 訳がなければ原文のまま返す。
+pub fn en(s: str) -> str {
+    let plain = true
+    for i in 0..s.len() { if s.byte(i) >= 128 { plain = false; break } }
+    if plain { return s.clone() }
+    for p in EXACT { if p.0 == s { return p.1.clone() } }
+    for p in FORMS { if fill(p.0, p.1, s) is .Some(t) { return move t } }
+    s.clone()
+}
+
+/// `form` の `{}` に当たる部分を取り出し、`to` に差し込む。差し込む語も訳す。
+priv fn fill(form: str, to: str, s: str) -> Option<str> {
+    let at = form.find("{}") catch { std.NotFound {} => { return .None } }
+    if !std.text.matches_at(s, 0, form[0..at]) { return .None }
+    let keys = form.split("{}")
+    let last = keys.len() - 1
+    if s.len() < form.len() - last * 2 || !s.ends_with(keys[last]) { return .None }
+    let got: Vec<str> = []
+    let from = at
+    for k in 1..(last + 1) {
+        let end = s.len() - keys[last].len()
+        let stop: u64 = if k == last { end } else { s.find_from(keys[k], from) catch { std.NotFound {} => { return .None } } }
+        if stop < from || stop > end { return .None }
+        let part: str = s[from..stop].clone()
+        got.push(en(part))
+        from = stop + keys[k].len()
+    }
+    let out = ""
+    let parts = to.split("{}")
+    for k in 0..parts.len() { out.push(parts[k]); if k < got.len() { out.push(got[k]) } }
+    .Some(move out)
+}

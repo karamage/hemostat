@@ -1,0 +1,97 @@
+/// 取り込みの 50 件。期待値は、読み取り結果を見る前に Strix v1.8.1 の書式と計画書の条件から決めた。
+namespace pen.strix
+
+struct Case { name: str, run: Option<str>, vulns: Option<str>, restored: u64, skipped: u64, warnings: u64, want: str }
+fn k(name: str, run: Option<str>, vulns: Option<str>, restored: u64, skipped: u64, warnings: u64, want: str) -> Case {
+    Case { name: name.clone(), run: run.clone(), vulns: vulns.clone(), restored, skipped, warnings, want: want.clone() }
+}
+/// 指摘ごとに「ID|深刻度|位置|注記の数」。
+fn summary(i: Import) -> str {
+    let out: Vec<str> = []
+    for f in i.findings {
+        let id = if f.id.starts_with("no-id-") { "?" } else { f.id.clone() }
+        let at = [("${l.file}:${l.start}-${l.end}") for l in f.locations]
+        let level = "${f.severity}".replace("Severity.", "")
+        out.push("${id}|${level}|${std.text.join(at, ",")}|${f.notes.len()}")
+    }
+    std.text.join(out, ";")
+}
+
+test "取り込み: 正常・欠損・破損・重複・位置の 38 件" {
+    let cases: Vec<Case> = [
+        k("正常: 1 件", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"}]"), 1, 0, 0, "a|High||0")
+        k("正常: 0 件", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[]"), 0, 0, 0, "")
+        k("正常: 位置 1 つ", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"file\":\"src/a.blood\",\"start_line\":3,\"end_line\":4}]}]"), 1, 0, 0, "a|High|src/a.blood:3-4|0")
+        k("正常: 位置が複数のファイル", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"file\":\"a.blood\",\"start_line\":1},{\"file\":\"b.blood\",\"start_line\":9,\"end_line\":12}]}]"), 1, 0, 0, "a|High|a.blood:1-1,b.blood:9-12|0")
+        k("正常: 並び順を保つ", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"b\",\"title\":\"題名\",\"severity\":\"high\"},{\"id\":\"a\",\"title\":\"別\",\"severity\":\"high\"}]"), 2, 0, 0, "b|High||0;a|High||0")
+        k("正常: 行番号が文字列", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"file\":\"a.blood\",\"start_line\":\"7\",\"end_line\":\"8\"}]}]"), 1, 0, 0, "a|High|a.blood:7-8|0")
+        k("正常: ./ で始まるパス", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"file\":\"./src/a.blood\",\"start_line\":2}]}]"), 1, 0, 0, "a|High|src/a.blood:2-2|0")
+        k("正常: 深刻度の大文字", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"CRITICAL\"}]"), 1, 0, 0, "a|Critical||0")
+        k("正常: moderate は中", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"moderate\"}]"), 1, 0, 0, "a|Medium||0")
+        k("正常: 未知の項目を無視", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"future\":{\"x\":[1,2]}}]"), 1, 0, 0, "a|High||0")
+        k("正常: 位置が null", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":null}]"), 1, 0, 0, "a|High||0")
+        k("正常: 絵文字を含む題名", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"👩‍💻 入力\",\"severity\":\"high\"}]"), 1, 0, 0, "a|High||0")
+        k("欠損: run.json なし", .None, .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"}]"), 1, 0, 1, "a|High||0")
+        k("欠損: vulnerabilities.json なし", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .None, 0, 0, 1, "")
+        k("欠損: ID なし", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"title\":\"x\",\"severity\":\"low\"}]"), 1, 0, 0, "?|Low||1")
+        k("欠損: 題名なし", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"severity\":\"low\"}]"), 1, 0, 0, "a|Low||1")
+        k("欠損: 深刻度なし", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"x\"}]"), 1, 0, 0, "a|Unknown||1")
+        k("欠損: 行番号なし", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"file\":\"a.blood\"}]}]"), 1, 0, 0, "a|High|a.blood:0-0|1")
+        k("欠損: ファイル名なし", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"start_line\":3}]}]"), 1, 0, 0, "a|High||1")
+        k("欠損: 空のオブジェクト", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{}]"), 1, 0, 0, "?|Unknown||3")
+        k("破損: run.json が途中まで", .Some("{\"status\":"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"}]"), 1, 0, 1, "a|High||0")
+        k("破損: run.json が配列", .Some("[]"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"}]"), 1, 0, 1, "a|High||0")
+        k("破損: 2 件目が途中で切れる", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"},{\"id\":\"b\",\"ti"), 1, 1, 2, "a|High||0")
+        k("破損: 閉じ括弧だけがない", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"},{\"id\":\"b\",\"title\":\"題名\",\"severity\":\"high\"}"), 2, 0, 1, "a|High||0;b|High||0")
+        k("破損: 途中の 1 件だけ壊れている", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"},{\"id\":,},{\"id\":\"c\",\"title\":\"題名\",\"severity\":\"high\"}]"), 2, 1, 2, "a|High||0;c|High||0")
+        k("破損: 空のファイル", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some(""), 0, 0, 1, "")
+        k("破損: JSON ではない", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("<html></html>"), 0, 0, 1, "")
+        k("破損: 最上位がオブジェクト", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("{\"vulnerabilities\":[]}"), 0, 0, 1, "")
+        k("破損: 指摘ではない要素", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[1,\"x\",null,{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"}]"), 1, 3, 3, "a|High||0")
+        k("破損: 位置が文字列", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":\"a.blood:3\"}]"), 1, 0, 0, "a|High||1")
+        k("重複: 同じ内容", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"},{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"}]"), 1, 1, 1, "a|High||0")
+        k("重複: 同じ ID で違う内容", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"},{\"id\":\"a\",\"title\":\"別\",\"severity\":\"high\"}]"), 2, 0, 1, "a|High||0;a#2|High||0")
+        k("重複: 3 つの異なる内容", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"},{\"id\":\"a\",\"title\":\"二\",\"severity\":\"high\"},{\"id\":\"a\",\"title\":\"三\",\"severity\":\"high\"}]"), 3, 0, 2, "a|High||0;a#2|High||0;a#3|High||0")
+        k("重複: 違う ID で同じ題名", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\"},{\"id\":\"b\",\"title\":\"題名\",\"severity\":\"high\"}]"), 2, 0, 0, "a|High||0;b|High||0")
+        k("位置: 親フォルダを指す", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"file\":\"../x.blood\",\"start_line\":1}]}]"), 1, 0, 0, "a|High||1")
+        k("位置: 絶対パス", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"file\":\"/etc/passwd\",\"start_line\":1}]}]"), 1, 0, 0, "a|High||1")
+        k("位置: 終了行が前", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"file\":\"a.blood\",\"start_line\":9,\"end_line\":3}]}]"), 1, 0, 0, "a|High|a.blood:9-9|1")
+        k("位置: 負の行番号", .Some("{\"status\":\"completed\",\"start_time\":\"t0\"}"), .Some("[{\"id\":\"a\",\"title\":\"題名\",\"severity\":\"high\",\"code_locations\":[{\"file\":\"a.blood\",\"start_line\":-4}]}]"), 1, 0, 0, "a|High|a.blood:0-0|1")
+    ]
+    assert cases.len() == 38
+    let bad: Vec<str> = []
+    for c in cases {
+        let i = parse("/s", "r", c.run, c.vulns)
+        let got = "${i.run.restored}/${i.run.skipped}/${i.run.warnings.len()} ${summary(i)}"
+        let want = "${c.restored}/${c.skipped}/${c.warnings} ${c.want}"
+        if got != want { bad.push("${c.name}: ${got} (期待 ${want})") }
+    }
+    assert std.text.join(bad, "\n") == ""
+}
+
+struct Spot { name: str, code: str, start: u64, end: u64, snippet: str, want: pen.finding.Place }
+fn p(name: str, code: str, start: u64, end: u64, snippet: str, want: pen.finding.Place) -> Spot { Spot { name: name.clone(), code: code.clone(), start, end, snippet: snippet.clone(), want } }
+
+test "取り込み: 位置ずれの 12 件" {
+    let cases: Vec<Spot> = [
+        p("位置: 報告どおり", "a\nb\nc\n", 2, 2, "b", .Exact { line: 1, end: 2 })
+        p("位置: 上に行が増えた", "new\na\nb\nc\n", 2, 2, "b", .Moved { line: 2, end: 3 })
+        p("位置: 内容が変わった", "a\nB2\nc\n", 2, 2, "bb", .Changed { line: 1, end: 2 })
+        p("位置: ファイルが短くなった", "a\n", 40, 41, "zz", .OutOfRange)
+        p("位置: 同じ行が 2 つに増えた", "x\nk\nk\n", 1, 1, "k", .Changed { line: 0, end: 1 })
+        p("位置: 字下げだけ変わった", "a\n        b = 1\n", 2, 2, "b = 1", .Exact { line: 1, end: 2 })
+        p("位置: 抜粋なしで範囲内", "a\nb\n", 2, 2, "", .Exact { line: 1, end: 2 })
+        p("位置: 抜粋なしで範囲外", "a\nb\n", 9, 9, "", .OutOfRange)
+        p("位置: 行番号なし", "a\n", 0, 0, "a", .None)
+        p("位置: CRLF のファイル", "a\r\nb\r\n", 2, 2, "b", .Exact { line: 1, end: 2 })
+        p("位置: 複数行がまとめて移動", "n\nn\nl1\nl2\n", 1, 2, "l1\nl2", .Moved { line: 2, end: 4 })
+        p("位置: 空のファイル", "", 1, 1, "a", .Changed { line: 0, end: 1 })
+    ]
+    assert cases.len() == 12
+    let bad: Vec<str> = []
+    for c in cases {
+        let got = pen.finding.place(pen.text.Doc.new(c.code), pen.finding.Location { file: "f", start: c.start, end: c.end, snippet: c.snippet.clone() })
+        if got != c.want { bad.push("${c.name}: ${got}") }
+    }
+    assert std.text.join(bad, "\n") == ""
+}

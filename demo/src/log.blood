@@ -1,0 +1,19 @@
+/// 操作ログの 1 行を作る。
+namespace contacts.log
+
+pub struct Entry { action: str, user: str, email: str, phone: str }
+
+/// 監視の仕組みが `key=value` の並びを読むため、項目の順序と名前は変えない。
+pub fn line(e: Entry) -> str {
+    "action=${e.action} user=${e.user} email=${e.email} phone=${e.phone}"
+}
+
+/// 1 日分の記録をまとめる。
+pub fn report(entries: Vec<Entry>) -> str {
+    let out = ""
+    for e in entries {
+        out.push(line(e))
+        out.push("\n")
+    }
+    out
+}

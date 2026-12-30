@@ -1,0 +1,56 @@
+namespace pen.verify
+
+const FAILED: str = "{\"choices\":[{\"name\":\"contacts.log.連絡先を伏せる\",\"path\":\"src/log_tests.blood\",\"engine\":\"vm\",\"cached\":false,\"observation\":{\"stop\":\"Failed\",\"ran\":true,\"detail\":\"assertion_failed: \\\"a=1 b=x@example.test\\\" != \\\"a=1 b=***\\\"\"}},{\"name\":\"contacts.log.先頭は同じ\",\"path\":\"src/log_tests.blood\",\"cached\":true,\"observation\":{\"stop\":\"Complete\"}}],\"refusals\":[],\"picked\":2,\"executed\":1,\"passed\":1,\"failed\":1,\"refused\":0,\"ok\":false,\"exit_code\":1}"
+
+fn run(code: u8, out: str) -> Result { let r = Result { check: .Passed }; read_test(mut r, .Exit { code }, out, ""); move r }
+
+test "a failed assertion yields actual, expected and the source line" {
+    let r = run(1u8, FAILED)
+    assert r.outcome() is .Failed
+    assert r.cases[0].name == "連絡先を伏せる"
+    assert r.cases[0].actual == "a=1 b=x@example.test"
+    assert r.cases[0].expected == "a=1 b=***"
+    refine(mut r, "src/log_tests.blood", "namespace x\ntest \"他\" {\n}\ntest \"連絡先を伏せる\" {\n    let e = 1\n    assert f() == \"a=1 b=***\"\n}\n")
+    assert r.cases[0].line == 6
+    refine(mut r, "src/log_tests.blood", "assert \"a=1 b=x@example.test\" == f()")
+    assert r.cases[0].expected == "a=1 b=x@example.test"
+}
+
+test "nothing but a complete, successful run counts as passed" {
+    let ok = "{\"choices\":[{\"name\":\"a.t\",\"path\":\"p\",\"observation\":{\"stop\":\"Complete\"}}],\"refusals\":[],\"passed\":1,\"failed\":0,\"refused\":0,\"ok\":true}"
+    assert run(0u8, ok).passed()
+    assert !run(1u8, ok).passed()
+    assert !run(0u8, ok.replace("\"passed\":1", "\"passed\":2")).passed()
+    assert !run(0u8, ok.replace("Complete", "Budget")).passed()
+    assert !run(0u8, ok.replace("\"refusals\":[]", "\"refusals\":[{\"name\":\"a.b\",\"why\":\"no\"}]")).passed()
+    assert run(0u8, "{\"choices\":[],\"refusals\":[],\"passed\":0,\"ok\":true}").tests is .NotRun
+    assert !run(0u8, "garbage").passed()
+    assert !run(0u8, "").passed()
+    for e in [End.Killed, End.Stopped, End.TimedOut] {
+        let r = Result { check: .Passed }
+        read_test(mut r, e, ok, "")
+        assert !r.passed()
+    }
+    let unchecked = Result { tests: .Passed }
+    assert !unchecked.passed()
+}
+
+test "check diagnostics keep their position" {
+    let r = Result {}
+    read_check(mut r, .Exit { code: 1u8 }, "{\"ok\":false,\"diagnostics\":[\"[load] rejected unbound_name: `x` is not bound at src/log.blood:5:16\\n --> z\"]}", "")
+    assert r.check is .Failed
+    assert r.problems[0].path == "src/log.blood" && r.problems[0].line == 5 && r.problems[0].col == 16
+}
+
+test "any change in the inputs is reported" {
+    let a: Vec<Stamp> = [Stamp { path: "a", hash: "1" }, Stamp { path: "b", hash: "2" }]
+    let b: Vec<Stamp> = [Stamp { path: "a", hash: "1" }, Stamp { path: "b", hash: "3" }, Stamp { path: "c", hash: "4" }]
+    assert changed(a, a).is_empty()
+    assert changed(a, b) == ["b", "c"]
+    assert changed(b, a) == ["b", "c"]
+}
+
+test "expected strings are read from regression tests" {
+    let e = expectations("t", "test \"n\" {\n    assert line(e) == \"k=\\\"v\\\"\"\n    assert x == 3\n}")
+    assert e.len() == 1 && e[0].value == "k=\"v\"" && e[0].line == 2 && e[0].name == "n"
+}

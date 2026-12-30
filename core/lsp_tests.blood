@@ -1,0 +1,33 @@
+namespace pen.lsp
+
+test "分割された受信をつなげ、続きの 2 件目も読む" {
+    let r = Reader {}
+    let raw = "${message("{\"a\":1}")}${message("{\"b\":\"日本\"}")}"
+    let got: Vec<str> = []
+    for i in 0..raw.len() { for m in r.feed(std.bytes.of_str(raw)[i..i + 1]) { got.push(m.clone()) } }
+    assert got == ["{\"a\":1}", "{\"b\":\"日本\"}"]
+    assert !r.broken
+}
+
+test "長さのない見出しは受信を止める" {
+    let r = Reader {}
+    assert r.feed("X: 1\r\n\r\n{}").is_empty()
+    assert r.broken
+}
+
+test "URI は往復し、作業領域の外は受け取らない" {
+    let u = uri("/w/デモ", "src/a b.blood")
+    assert path_of("/w/デモ", u) == .Some("src/a b.blood")
+    assert path_of("/w/デモ", "file:///etc/passwd") is .None
+    assert path_of("/w", "file:///w/../etc/passwd") is .None
+}
+
+test "診断の版が今の版と違えば使わない" {
+    let b = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"${uri("/w", "a.blood")}\",\"version\":3,\"diagnostics\":[{\"range\":{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":1,\"character\":5}},\"severity\":1,\"code\":\"x\",\"message\":\"m\"}]}}"
+    let .Some(.Diagnostics { path, version, items }) = read("/w", b) else { assert false; return }
+    assert path == "a.blood"
+    assert items.len() == 1 && items[0].range.start == pen.text.pos(1, 2)
+    assert current(version, 3)
+    assert !current(version, 4)
+    assert !current(.None, 1)
+}

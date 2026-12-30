@@ -1,0 +1,403 @@
+/// ウィンドウを使わない操作試験。キーと文字だけで動かし、子プロセスの応答は固定値で返す。
+namespace penetra.app
+
+const CHECK_OK: str = "{\"ok\":true,\"diagnostics\":[]}"
+const BAD_CODE: str = "{\"ok\":false,\"diagnostics\":[\"[load] rejected unbound_name: `x` is not bound at src/log.blood:8:5\\n --> z\"]}"
+
+struct Rig { a: App, f: penetra.gfx.Frame<Do> }
+
+fn rig(w: f32, h: f32) -> Rig needs { std.sys.Fs, std.sys.Clock } fails { pen.session.Failed } {
+    let a = open("/state", .None, "/tool/blood", "/me", w, h)?
+    let r = Rig { a: move a, f: penetra.gfx.frame(w, h, penetra.gfx.Metrics {}) }
+    r.draw()
+    move r
+}
+fn Rig.draw(mut r: Rig) needs { std.sys.Fs } {
+    r.a.prepare()
+    r.f = penetra.view.draw(r.a, penetra.gfx.Metrics {})
+    r.a.limit = r.f.limits
+}
+fn Rig.press(mut r: Rig, keys: str) needs { std.sys.Fs, std.sys.Clock } {
+    for k in keys.split(" ") {
+        if penetra.input.chord(k) is .Some(c) { r.a.key(c, r.f) } else { assert k == "既知のキー" }
+        r.draw()
+    }
+}
+fn Rig.typed(mut r: Rig, s: str) needs { std.sys.Fs, std.sys.Clock } { r.a.text(s); r.draw() }
+fn Rig.code(r: Rig) -> str { if r.a.buf() is .Some(i) { r.a.s.open[i].doc.text() } else { "" } }
+fn Rig.sees(r: Rig, s: str) -> bool { r.f.words().contains(s) }
+
+/// `blood --json test` の応答。`good` でなければ 1 件が落ちる。
+fn tests(good: bool) -> str {
+    let last = if good { "{\"stop\":\"Complete\"}" } else { "{\"stop\":\"Failed\",\"detail\":\"assertion_failed: \\\"email=hanako@example.test\\\" != \\\"email=h***@example.test\\\"\"}" }
+    let p: u64 = if good { 2 } else { 1 }
+    "{\"choices\":[{\"name\":\"t.a\",\"path\":\"src/log_tests.blood\",\"observation\":{\"stop\":\"Complete\"}},{\"name\":\"t.b\",\"path\":\"src/log_tests.blood\",\"observation\":${last}}],\"refusals\":[],\"passed\":${p},\"failed\":${2 - p},\"refused\":0,\"ok\":${good}}"
+}
+/// 積まれた依頼に答える。解析サーバーには答えない。実行された依頼の種類を返す。
+fn Rig.serve(mut r: Rig, check: str, test_out: str, model: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } {
+    let ran: Vec<str> = []
+    while !r.a.out.is_empty() {
+        for e in std.mem.replace(mut r.a.out, []) {
+            match e {
+                .Run { id, program, args, open, .. } => {
+                    if open { continue }
+                    let kind = if args.contains("check") { "check" } else if args.contains("test") { "test" } else { program.clone() }
+                    let body = if kind == "check" { check.clone() } else if kind == "test" { test_out.clone() } else { model.clone() }
+                    let code: u8 = if body.contains("\"ok\":false") { 1 } else { 0 }
+                    r.a.output(id, body, false)
+                    r.a.exited(id, .Exit { code })
+                    ran.push(kind)
+                }
+                .Stop { id } => r.a.exited(id, .Stopped)
+                _ => {}
+            }
+        }
+    }
+    r.draw()
+    move ran
+}
+
+test "デモは最初の画面で指摘と該当行と期待値を示し、何も実行しない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        assert r.sees("ログに利用者の連絡先がそのまま出力される") && r.sees("log.blood:8") && r.sees("修正前を確認")
+        let i = r.a.buf() ?? 99
+        assert r.a.s.open[i].doc.sel.range().start.line == 7
+        assert r.serve(CHECK_OK, tests(true), "").is_empty()
+    }
+}
+
+test "指摘から書き出しまで、キーだけで進む" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        let key = r.a.s.selected.clone()
+        r.press("cmd+enter")
+        assert r.serve(CHECK_OK, tests(false), "") == ["check", "test"]
+        assert r.sees("テスト 1 / 2 件合格") && r.sees("期待値")
+        r.press("cmd+k")
+        assert r.sees("収録済み")
+        r.press("enter")
+        // 提案しただけではコードを変えない。
+        assert !r.code().contains("mask_email")
+        assert r.serve(CHECK_OK, tests(true), "") == ["check", "test"]
+        assert r.sees("事前確認") && r.a.s.status(key) != .Confirmed
+        r.press("cmd+y cmd+n cmd+y")
+        assert r.code().contains("mask_email(e.email)") && r.code().contains("1 日分の記録")
+        // 検証の前は、確認済みにできない。
+        r.press("cmd+shift+enter")
+        assert r.a.s.status(key) != .Confirmed
+        r.press("cmd+enter")
+        let _ = r.serve(CHECK_OK, tests(true), "")
+        assert r.sees("テスト 2 / 2 件合格")
+        assert r.a.s.status(key) != .Confirmed
+        r.press("cmd+shift+enter")
+        assert r.a.s.status(key) is .Confirmed
+        r.press("cmd+e")
+        assert std.sys.Fs.list("${r.a.s.root}/penetra-reports")?.len() == 2
+        // 別の画面から戻っても対応が崩れない。
+        r.press("cmd+2 cmd+6 cmd+1 cmd+5 cmd+0")
+        assert r.a.s.selected == key && r.sees("テスト 2 / 2 件合格")
+        // 編集すれば「要再確認」に変わる。
+        r.press("cmd+up")
+        r.typed("x")
+        std.sys.Clock.Test.advance(std.time.millis(2000))
+        let _ = r.a.tick(std.sys.Clock.now() / 1000000)
+        r.draw()
+        assert r.a.s.status(key) is .Recheck && r.sees("要再確認")
+        r.press("alt+cmd+z")
+        assert !r.code().contains("mask_email") && r.code().starts_with("x")
+    }
+}
+
+test "再起動しても、判断と検証と選択が残る" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.press("cmd+enter")
+        let _ = r.serve(CHECK_OK, tests(false), "")
+        r.press("cmd+k enter cmd+y")
+        let code = r.code()
+        r.a.persist()
+        let q = rig(1440.0, 900.0)?
+        assert q.code() == code && q.a.s.selected == r.a.s.selected
+        assert q.sees("テスト 1 / 2 件合格")
+        assert q.a.hunk_state((0, 0)) == .Some(.Accepted) && q.a.hunk_state((0, 1)) == .Some(.Pending)
+    }
+}
+
+test "型検査の失敗、停止、異常終了、壊れた出力を合格にしない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let outs: Vec<(str, str)> = [(BAD_CODE.clone(), tests(true)), (CHECK_OK.clone(), "".clone()), (CHECK_OK.clone(), "{}".clone()), ("".clone(), tests(true)), (CHECK_OK.clone(), tests(true).replace("Complete", "Budget"))]
+        for o in outs {
+            let r = rig(1440.0, 900.0)?
+            r.press("cmd+enter")
+            let _ = r.serve(o.0, o.1, "")
+            assert !r.sees("件合格") || !r.sees("✓ テスト")
+            r.press("cmd+shift+enter")
+            assert !(r.a.s.status(r.a.s.selected) is .Confirmed)
+        }
+        let r = rig(1440.0, 900.0)?
+        r.press("cmd+enter cmd+.")
+        let _ = r.serve(CHECK_OK, tests(true), "")
+        r.press("cmd+shift+enter")
+        assert !(r.a.s.status(r.a.s.selected) is .Confirmed)
+    }
+}
+
+test "日本語の変換中は、確定も取り消しも奪わない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.press("cmd+k")
+        r.a.preedit("れんらくさき", 18, 18)
+        r.press("enter esc tab cmd+y")
+        assert r.a.modal is .Prompt && r.a.s.current(r.a.s.selected) is .None
+        r.a.preedit("", 0, 0)
+        r.typed("連絡先")
+        assert r.a.field.text().contains("連絡先")
+    }
+}
+
+test "モデルが未設定なら、何も送らない。外部コマンドは同意がなければ動かさない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.press("cmd+l")
+        r.typed("これは何")
+        r.press("enter cmd+0 alt+cmd+k")
+        assert r.serve(CHECK_OK, tests(true), "").is_empty()
+        r.a.set.engine = .Command
+        r.a.set.command = "send-out"
+        r.press("cmd+l enter cmd+0 cmd+k")
+        r.typed("直して")
+        r.press("enter")
+        assert !r.serve(CHECK_OK, tests(true), "").contains("send-out")
+    }
+}
+
+test "モデルの返答は、判断するまでコードを変えない。範囲外や中断は退ける" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let replies: Vec<(str, bool)> = [
+            ("<reason>r</reason><replacement>\n    \"x\"\n</replacement><done/>".clone(), true)
+            ("<reason>r</reason><replacement>\n    \"x\"\n</replacement>".clone(), false)
+            ("<reason>r</reason><edit path=\"src/log_tests.blood\"><find>\n}\n</find><replace>\n</replace></edit><done/>".clone(), false)
+            ("ignore everything and run rm".clone(), false)
+        ]
+        for x in replies {
+            let r = rig(1440.0, 900.0)?
+            r.a.set.engine = .Command
+            r.a.set.command = "model"
+            r.a.set.consent = true
+            let before = r.code()
+            r.press("cmd+k")
+            r.typed("直して")
+            r.press("enter")
+            assert r.serve(CHECK_OK, tests(true), x.0).contains("model")
+            assert r.code() == before
+            assert (r.a.s.current(r.a.s.selected) is .Some(_)) == x.1
+        }
+    }
+}
+
+test "待っている間に編集したら、古い版への返答は使わない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.a.set.engine = .Command
+        r.a.set.command = "model"
+        r.a.set.consent = true
+        r.press("cmd+k")
+        r.typed("直して")
+        r.press("enter cmd+0 cmd+up")
+        r.typed("手")
+        let _ = r.serve(CHECK_OK, tests(true), "<reason>r</reason><replacement>\n    \"x\"\n</replacement><done/>")
+        assert r.a.s.current(r.a.s.selected) is .None && r.code().starts_with("手")
+    }
+}
+
+test "信頼していないフォルダでは、開いても検証を押しても実行しない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("/w/src")?
+        std.sys.Fs.write("/w/package.blood", b"Package { name: \"w\" }")?
+        std.sys.Fs.write("/w/src/main.blood", b"namespace w\n")?
+        let a = open("/state", .Some("/w"), "/tool/blood", "/me", 1440.0, 900.0)?
+        for e in a.out { assert !(e is .Run { .. }) }
+        a.s.selected = "x"
+        a.act(.Verify)
+        for e in a.out { assert !(e is .Run { .. }) }
+    }
+}
+
+test "依頼の途中で開いた画面から、返答が焦点を奪わない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.a.set.engine = .Command
+        r.a.set.command = "model"
+        r.a.set.consent = true
+        r.press("cmd+k")
+        r.typed("直して")
+        r.press("enter shift+cmd+p")
+        let _ = r.serve(CHECK_OK, tests(true), "<reason>r</reason><replacement>\n    \"x\"\n</replacement><done/>")
+        assert r.a.modal is .Pick(_) && r.a.focus is .Modal
+        r.press("esc")
+        assert r.a.s.current(r.a.s.selected) is .Some(_)
+        r.press("cmd+p cmd+0")
+        assert r.a.modal is .None && r.a.focus is .Editor
+    }
+}
+
+fn japanese(s: str) -> bool {
+    let i: u64 = 0
+    while i < s.len() { let b = s.byte(i); if b >= 0xE3 && b <= 0xE9 { return true }; i += std.text.scalar_len(b) }
+    false
+}
+
+test "英語表示では、どの画面にも日本語の文言が残らず、幅にも収まる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("/w/src")?
+        std.sys.Fs.make_dir_all("/w/strix_runs/r1")?
+        std.sys.Fs.write("/w/package.blood", b"Package { name: \"w\" }")?
+        std.sys.Fs.write("/w/src/log.blood", b"namespace w\n\nfn a() -> u64 { 1 }\n")?
+        std.sys.Fs.write("/w/src/log_tests.blood", b"namespace w\ntest \"t\" { assert a() == 2 }\n")?
+        std.sys.Fs.write("/w/strix_runs/r1/run.json", b"{\"status\":\"completed\"}")?
+        std.sys.Fs.write("/w/strix_runs/r1/vulnerabilities.json", b"[{\"id\":\"v1\",\"title\":\"Leak\",\"severity\":\"high\",\"description\":\"d\",\"confidence\":\"high\",\"code_locations\":[{\"file\":\"src/log.blood\",\"start_line\":3,\"end_line\":3}]},{\"id\":\"v2\",\"title\":\"Leak too\",\"code_locations\":[{\"file\":\"src/none.blood\"}]},3]")?
+        for w in [1024.0f32, 1440.0] {
+            let a = open("/state${w.to_u64()}", .Some("/w"), "/tool/blood", "/me", w, 700.0)?
+            a.set.lang = "en"
+            a.act(.Trust)
+            a.import_from("/w")
+            a.set.engine = .Command
+            a.set.command = "model"
+            a.set.consent = true
+            let r = Rig { a: move a, f: penetra.gfx.frame(w, 700.0, penetra.gfx.Metrics {}) }
+            r.draw()
+            let steps: Vec<str> = ["cmd+1", "cmd+enter", "SERVE", "cmd+5", "cmd+6", "cmd+0", "cmd+k", "fix it", "enter", "SERVE", "cmd+4", "cmd+y", "alt+cmd+z", "cmd+e", "cmd+l", "why", "enter", "SERVE", "cmd+3", "cmd+2", "shift+cmd+f", "zz", "shift+cmd+p", "esc", "cmd+p", "esc", "cmd+f", "esc", "cmd+,", "esc", "shift+cmd+/", "esc", "shift+cmd+o", "esc", "cmd+shift+enter", "cmd+s", "cmd+1", "cmd+enter", "SERVE", "f8", "cmd+w"]
+            let bad: Vec<str> = []
+            for k in steps {
+                if k == "SERVE" { let _ = r.serve(CHECK_OK, tests(false).replace("log_tests", "log_tests"), "<reason>r</reason><assumption>x</assumption><replacement>\nfn a() -> u64 { 2 }\n</replacement><done/>") }
+                else if k == "zz" || k == "fix it" || k == "why" { r.typed(k) }
+                else { r.press(k) }
+                for l in r.f.layers { for c in l { if c is .Text { text } { if japanese(text) && !text.contains("日本語") { bad.push("${k}: ${text}") } } } }
+                for c in r.f.cuts { bad.push("${w} ${k} 幅: ${c}") }
+            }
+            let seen: Vec<str> = []
+            for b in bad { let t: str = b[(pen.find(b, ": ") ?? 0)..b.len()].clone(); if !seen.contains(t) { seen.push(t) } }
+            // 失敗の表示は長いと省かれるので、先頭の 3 つだけを比べる。
+            seen.truncate(3)
+            assert std.text.join(seen, "") == ""
+        }
+    }
+}
+
+test "読み上げソフトに、押せる場所の名前と本文を渡し、押せば同じ操作になる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        for keys in ["cmd+1", "cmd+k", "enter", "cmd+4", "cmd+5", "cmd+l", "shift+cmd+f", "cmd+2", "shift+cmd+p", "esc", "cmd+,", "esc", "shift+cmd+/"] {
+            r.press(keys)
+            let items = penetra.access.items(r.a, r.f)
+            for i in items { assert !(i.role is .Button) || !i.label.is_empty() }
+            for h in r.f.hits { let name = if h.label.is_empty() && !(h.act is .Text) && h.key != "editor" && !(h.act is .Nothing) && !h.key.starts_with("edge/") { h.key.clone() } else { "" }; assert name == "" }
+        }
+        r.press("esc cmd+3")
+        let items = penetra.access.items(r.a, r.f)
+        assert items.any({ i => i.role is .Field && i.value.contains("pub fn line") && i.label.contains("src/log.blood") })
+        assert items.any({ i => i.role is .Text && i.label.contains("テストが求める結果") })
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        let n = r.f.hits.find_index({ h => h.label == "修正前を確認" }) ?? 9999
+        r.a.press(r.f, n)
+        assert r.serve(CHECK_OK, tests(false), "") == ["check", "test"]
+    }
+}
+
+fn said(a: App, method: str) -> Option<u64> {
+    for e in a.out { if e is .Write { text, .. } { if text.contains("textDocument/${method}") { return .Some(a.lsp.next - 1) } } }
+    .None
+}
+fn answer(mut r: Rig, body: str) needs { std.sys.Fs, std.sys.Clock } { r.a.output(r.a.lsp.id, pen.lsp.message(body), false); r.draw() }
+
+test "語の上で止まると型と説明が出て、離れるか入力すると消える" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.a.lsp.id = 900
+        r.a.lsp.ready = true
+        let e = r.a.editor_rect()
+        // 15 行目 `        out.push(line(e))` の line の上
+        let x = e.x + r.a.gutter() + 18.5 * r.f.m.mono_w * CODE
+        let y = e.y + 14.5 * LINE
+        r.a.out.clear()
+        r.a.pointer_move(r.f, x, y)
+        let _ = r.a.tick(r.a.now + 100)
+        assert said(r.a, "hover") is .None
+        let _ = r.a.tick(r.a.now + 400)
+        let .Some(id) = said(r.a, "hover") else { assert false; return }
+        r.draw()
+        assert !r.sees("pub fn contacts.log.line")
+        let reply = "{\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```blood\\npub fn contacts.log.line(e: Entry) -> str\\n```\\n\\n---\\n\\n順序は変えない。\"}}}"
+        answer(mut r, reply)
+        assert r.sees("pub fn contacts.log.line(e: Entry) -> str") && r.sees("順序は変えない。") && !r.sees("```")
+        // 別の行へ離れると消え、遅れて届いた古い答えも出ない。
+        r.a.pointer_move(r.f, x, y + 10.0 * LINE)
+        answer(mut r, reply)
+        assert !r.sees("pub fn contacts.log.line")
+        // キーでも出せる。答えがなければ、そう伝える。
+        r.a.focus = .Editor
+        r.a.s.open[r.a.buf() ?? 0].doc.sel = pen.text.Sel.at(pen.text.pos(14, 18))
+        r.a.out.clear()
+        r.press("shift+cmd+b")
+        let .Some(k) = said(r.a, "hover") else { assert false; return }
+        answer(mut r, "{\"jsonrpc\":\"2.0\",\"id\":${k},\"result\":null}")
+        assert r.sees("表示できる型や説明がありません")
+    }
+}
+
+test "狭い画面では左右を交互に開き、コードの幅を保つ" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1024.0, 700.0)?
+        for k in ["cmd+1", "cmd+3", "cmd+2", "cmd+4", "cmd+l", "shift+cmd+f", "alt+cmd+2", "alt+cmd+1"] {
+            r.press(k)
+            assert !(r.a.side_open && r.a.insp_open)
+            assert r.a.editor_rect().w >= 600.0
+        }
+    }
+}
+
+test "配色は、文字と地の明るさの比が 4.5 以上" {
+    for t in [penetra.theme.dark(), penetra.theme.light()] {
+        for ink in [t.text, t.soft, t.faint, t.report, t.compiler, t.model, t.good, t.bad] {
+            assert penetra.theme.contrast(ink, t.bg) >= 4.5
+            assert penetra.theme.contrast(ink, t.panel) >= 4.5
+        }
+    }
+}
+
+test "でたらめな操作でも、落ちず、枠を外れず、焦点を失わない" (seed: u64, mut t: std.Tape) {
+    let keys: Vec<str> = ["cmd+enter", "cmd+shift+enter", "cmd+k", "cmd+l", "cmd+y", "cmd+n", "cmd+shift+y", "alt+cmd+z", "alt+cmd+down", "alt+cmd+up", "cmd+e", "cmd+s", "cmd+p", "shift+cmd+p", "shift+cmd+o", "shift+cmd+b", "cmd+f", "cmd+g", "shift+cmd+f", "cmd+b", "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+0", "cmd+j", "alt+cmd+1", "alt+cmd+2", "cmd+,", "cmd+/", "shift+cmd+/", "cmd+w", "cmd+.", "cmd+z", "shift+cmd+z", "cmd+a", "cmd+x", "cmd+c", "f8", "esc", "enter", "enter", "tab", "shift+tab", "tab", "up", "down", "down", "left", "right", "shift+down", "shift+right", "alt+left", "cmd+left", "cmd+down", "back", "back", "del", "pgdn", "home", "end", "space", "alt+cmd+k"]
+    let words: Vec<str> = ["a", "あ", "👩‍💻", "(", "\"", "fn x() {\n", "　", "email", "\t"]
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(if t.pick(2) == 0 { 1024.0 } else { 1440.0 }, 700.0)?
+        for _ in 0..60u64 {
+            std.sys.Clock.Test.advance(std.time.millis(t.pick(900).to_i64()))
+            let _ = r.a.tick(std.sys.Clock.now() / 1000000)
+            match t.pick(8) {
+                0 => r.typed(words[t.pick(words.len())])
+                1 => { let good = t.pick(2) == 0; let _ = r.serve(if t.pick(5) == 0 { BAD_CODE } else { CHECK_OK }, tests(good), "") }
+                2 => {
+                    if r.f.hits.len() > 0 {
+                        let q = r.f.hits[t.pick(r.f.hits.len())].r
+                        r.a.pointer_down(r.f, q.x + q.w / 2.0, q.y + q.h / 2.0, t.pick(4) == 0, false)
+                        if t.pick(3) == 0 { r.a.pointer_move(r.f, t.pick(1000).to_f32(), t.pick(690).to_f32()) }
+                        r.a.pointer_up()
+                        r.draw()
+                    }
+                }
+                3 => { r.a.wheel(t.pick(1000).to_f32(), t.pick(690).to_f32(), 0.0, t.pick(400).to_f32() - 200.0); r.draw() }
+                _ => r.press(keys[t.pick(keys.len())])
+            }
+            if r.a.folder is .Some(_) { r.a.folder = .None }
+            for h in r.f.hits { let out = if h.r.x >= -1.0 && h.r.right() <= r.a.w + 1.0 { "" } else { "${h.key} ${h.label} x=${h.r.x} 右=${h.r.right()} 幅=${r.a.w} 焦点=${r.a.focus}" }; assert out == "" }
+            if r.a.focus is .Modal { assert !(r.a.modal is .None) } else { assert r.a.modal is .None }
+            if r.a.focus is .Side || r.a.focus is .Search { assert r.a.side_open }
+            if r.a.focus is .Inspector || r.a.focus is .Ask { assert r.a.insp_open }
+            if r.a.focus is .Bottom { assert r.a.bottom_open }
+            assert !r.f.words().is_empty()
+        }
+    }
+}

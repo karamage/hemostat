@@ -1,0 +1,88 @@
+namespace pen.text
+
+test "roundtrip keeps LF, CRLF, mixed endings and a missing final newline" {
+    for t in ["", "a", "a\n", "a\r\nb\r\n", "a\r\nb\nc", "\n\n", "日本語\n🍐"] {
+        assert Doc.new(t).text() == t
+    }
+    assert Doc.new("a\r\nb\r\n").crlf
+    assert !Doc.new("a\r\nb\n").crlf
+}
+
+test "replace, undo and redo restore text and selection" {
+    let d = Doc.new("one\ntwo\nthree")
+    d.sel = Sel { anchor: pos(0, 1), caret: pos(2, 2) }
+    let _ = d.replace(d.sel.range(), "X\nY", .Other, 0)
+    assert d.text() == "oX\nYree"
+    assert d.sel == Sel.at(pos(1, 1))
+    assert d.undo()
+    assert d.text() == "one\ntwo\nthree"
+    assert d.sel == Sel { anchor: pos(0, 1), caret: pos(2, 2) }
+    assert d.redo()
+    assert d.text() == "oX\nYree"
+    assert !d.redo()
+}
+
+test "typing coalesces until a pause" {
+    let d = Doc.new("")
+    let t: u64 = 0
+    for c in ["a", "b", "c"] { let _ = d.replace(d.sel.range(), c, .Typing, t); t += 100 }
+    let _ = d.replace(d.sel.range(), "d", .Typing, t + 5000)
+    assert d.text() == "abcd"
+    assert d.undo()
+    assert d.text() == "abc"
+    assert d.undo()
+    assert d.text() == ""
+    assert !d.undo()
+}
+
+test "marks follow edits before them and turn dirty when touched inside" {
+    let d = Doc.new("a\nb\nc\nd\n")
+    d.marks.push(Mark { id: 1, start: pos(1, 0), end: pos(3, 0) })
+    let _ = d.replace(Range { start: pos(0, 0), end: pos(0, 0) }, "x\ny\n", .Other, 0)
+    assert d.mark(1) == .Some(Mark { id: 1, start: pos(3, 0), end: pos(5, 0) })
+    let _ = d.replace(Range { start: pos(5, 0), end: pos(5, 0) }, "tail", .Other, 0)
+    assert d.mark(1) == .Some(Mark { id: 1, start: pos(3, 0), end: pos(5, 0) })
+    let _ = d.replace(Range { start: pos(4, 1), end: pos(4, 1) }, "!", .Other, 0)
+    let .Some(m) = d.mark(1) else { assert false; return }
+    assert m.dirty
+    assert d.undo()
+    assert d.mark(1) == .Some(Mark { id: 1, start: pos(3, 0), end: pos(5, 0) })
+}
+
+test "an empty mark stays clean when text is inserted at its position" {
+    let d = Doc.new("a\nb\n")
+    d.marks.push(Mark { id: 7, start: pos(1, 0), end: pos(1, 0) })
+    let _ = d.replace(Range { start: pos(1, 0), end: pos(1, 0) }, "n\n", .Other, 0)
+    assert d.mark(7) == .Some(Mark { id: 7, start: pos(2, 0), end: pos(2, 0) })
+}
+
+test "display columns handle tabs, wide characters and clusters" {
+    let s = "\tあa👩‍💻b"
+    assert vcol(s, 1) == 4
+    assert vcol(s, 4) == 6
+    assert vcol(s, 5) == 7
+    assert vcol(s, s.len()) == 10
+    assert col_at(s, 4) == 1
+    assert col_at(s, 6) == 4
+    assert col_at(s, 99) == s.len()
+}
+
+test "random edits undo back to the original" (seed: u64, mut t: std.Tape) {
+    let base = "fn a() {\n    日本語 one\r\n\n}\nlast"
+    let d = Doc.new(base)
+    let steps: u64 = 0
+    for i in 0..20u64 {
+        let a = d.clamp(pos(t.pick(8), t.pick(14)))
+        let b = d.clamp(pos(t.pick(8), t.pick(14)))
+        let what = ["", "x", "\n", "あ\nい", "\t🍐"][t.pick(5)]
+        let _ = d.replace(Range { start: a.min(b), end: a.max(b) }, what, .Other, i * 10000)
+        steps += 1
+    }
+    let final_text = d.text()
+    let undone: u64 = 0
+    while d.undo() { undone += 1 }
+    assert d.text() == base
+    while d.redo() {}
+    assert d.text() == final_text
+    assert undone <= steps
+}

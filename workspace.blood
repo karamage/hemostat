@@ -1,0 +1,2 @@
+/// Penetra: Blood で書かれた、診断結果を直すための IDE。
+Workspace { members: ["core", "app", "cli"] }

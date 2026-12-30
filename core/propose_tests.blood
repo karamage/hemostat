@@ -1,0 +1,132 @@
+namespace pen.propose
+
+fn change(d: pen.text.Doc, new: str) -> FileChange {
+    let id: u64 = 100
+    FileChange { path: "a", base: pen.digest(d.text()), hunks: build(d, new, mut id) }
+}
+
+test "accepting every hunk yields the proposed text for awkward endings" {
+    let cases: Vec<(str, str)> = [
+        ("a\nb\nc\n", "a\nB\nc\n"), ("a\nb", "a\nb\nc"), ("a\nb\n", "a\nb"), ("a\nb", "a\nb\n"),
+        ("a\nb\nc", "a\nb"), ("a", ""), ("", "a\n"), ("a\nb\nc\n", "c\n"), ("x\n", "x\ny\n"), ("a\n\n\nb", "a\nb"), ("x\n", "x\ny\n\nz"), ("a\n\nb", "q\na\n"), ("a\n\n", "")
+    ]
+    for c in cases {
+        let d = pen.text.Doc.new(c.0)
+        let f = change(d, c.1)
+        assert attach(mut d, f)
+        assert preview(d, f) == c.1
+        for i in 0..f.hunks.len() { assert accept(mut d, mut f, i, 0) }
+        assert d.text() == c.1
+        for i in 0..f.hunks.len() { assert revert(mut d, mut f, i, 0) }
+        assert d.text() == c.0
+        // 後ろから採用しても同じ結果になる。
+        let k = f.hunks.len()
+        while k > 0 { k -= 1; assert accept(mut d, mut f, k, 0) }
+        assert d.text() == c.1
+    }
+}
+
+test "partial accept, manual edits elsewhere, then revert only the accepted hunk" {
+    let d = pen.text.Doc.new("one\ntwo\nthree\nfour\nfive\n")
+    let f = change(d, "ONE\ntwo\nTHREE\nfour\nFIVE\n")
+    assert f.hunks.len() == 3
+    assert attach(mut d, f)
+    assert accept(mut d, mut f, 1, 0)
+    reject(mut f, 2)
+    let _ = d.replace(pen.text.Range { start: pen.text.pos(3, 4), end: pen.text.pos(3, 4) }, " by hand", .Typing, 0)
+    let _ = d.replace(pen.text.Range { start: pen.text.pos(0, 0), end: pen.text.pos(0, 0) }, "top\n", .Other, 0)
+    assert revert(mut d, mut f, 1, 0)
+    assert d.text() == "top\none\ntwo\nthree\nfour by hand\nfive\n"
+    assert f.hunks[2].state is .Rejected
+}
+
+test "a hunk edited by hand is never overwritten" {
+    let d = pen.text.Doc.new("one\ntwo\n")
+    let f = change(d, "ONE\ntwo\n")
+    assert attach(mut d, f)
+    assert accept(mut d, mut f, 0, 0)
+    let _ = d.replace(pen.text.Range { start: pen.text.pos(0, 1), end: pen.text.pos(0, 1) }, "!", .Typing, 0)
+    assert !revert(mut d, mut f, 0, 0)
+    assert f.hunks[0].state is .Stale
+    assert d.text() == "O!NE\ntwo\n"
+}
+
+test "undo and redo keep hunk states in step with the document" {
+    let d = pen.text.Doc.new("one\ntwo\n")
+    let f = change(d, "ONE\ntwo\n")
+    assert attach(mut d, f)
+    assert accept(mut d, mut f, 0, 0)
+    assert d.undo()
+    sync(d, mut f)
+    assert f.hunks[0].state is .Pending
+    assert d.redo()
+    sync(d, mut f)
+    assert f.hunks[0].state is .Accepted
+}
+
+test "a rejected hunk stays rejected while its lines are edited and undone" {
+    let d = pen.text.Doc.new("one\ntwo\nthree\n")
+    let f = change(d, "ONE\ntwo\nTHREE\n")
+    assert attach(mut d, f)
+    assert accept(mut d, mut f, 0, 0)
+    reject(mut f, 1)
+    let _ = d.replace(pen.text.Range { start: pen.text.pos(2, 1), end: pen.text.pos(2, 1) }, "!", .Typing, 0)
+    sync(d, mut f)
+    assert f.hunks[1].state is .Rejected
+    assert d.undo()
+    sync(d, mut f)
+    assert f.hunks[1].state is .Rejected
+    assert f.hunks[0].state is .Accepted
+}
+
+test "a proposal for another version is not attached" {
+    let d = pen.text.Doc.new("one\n")
+    let f = change(d, "two\n")
+    let _ = d.replace(pen.text.Range { start: pen.text.pos(0, 0), end: pen.text.pos(0, 0) }, "x", .Typing, 0)
+    assert !attach(mut d, f)
+    assert d.marks.is_empty()
+}
+
+test "random texts: any subset of hunks can be accepted and reverted in any order" (seed: u64, mut t: std.Tape) {
+    let a = sample(mut t)
+    let b = sample(mut t)
+    let d = pen.text.Doc.new(a)
+    let f = change(d, b)
+    assert attach(mut d, f)
+    assert preview(d, f) == b
+    for _ in 0..12u64 {
+        if f.hunks.is_empty() { break }
+        let i = t.pick(f.hunks.len())
+        if f.hunks[i].state is .Accepted { assert revert(mut d, mut f, i, 0) } else { assert accept(mut d, mut f, i, 0) }
+    }
+    for i in 0..f.hunks.len() { if f.hunks[i].state is .Accepted { assert revert(mut d, mut f, i, 0) } }
+    assert d.text() == a
+    let k = f.hunks.len()
+    while k > 0 { k -= 1; assert accept(mut d, mut f, k, 0) }
+    assert d.text() == b
+}
+
+fn sample(mut t: std.Tape) -> str {
+    let words = ["", "a", "b", "日本", "}"]
+    let out: Vec<str> = []
+    for _ in 0..(1 + t.pick(9)) { out.push(words[t.pick(5)].clone()) }
+    std.text.join(out, "\n")
+}
+
+test "関数の追加は、空行から始まるひとかたまりとして見せる" {
+    let d = pen.text.Doc.new("fn a() {\n    out\n}\n")
+    let id: u64 = 1
+    let hs = build(d, "fn a() {\n    out\n}\n\nfn b() {\n    out\n}\n", mut id)
+    assert hs.len() == 1
+    assert hs[0].line == 3
+    assert hs[0].new == "\nfn b() {\n    out\n}\n"
+    assert hs[0].old == ""
+}
+
+test "1 行の中の違いを、離れた部分ごとに示す" {
+    let s = "email=hanako@example.test phone=090-0000-0199"
+    let got = [s[r.0..r.1].clone() for r in differs(s, "email=h***@example.test phone=***-****-0199")]
+    assert got == ["anako", "090-0000"]
+    assert differs("同じ", "同じ").is_empty()
+    assert differs("abc", "").len() == 1
+}
