@@ -11,7 +11,7 @@ step core env BLOOD_NO_VERDICT_CACHE=1 BLOOD_JOBS=4 scripts/blood.sh test core &
 step random scripts/seeds.sh app でたらめな操作 1000
 # 種は回ごとに変える。同じ 100 通りを 2 度通すだけにしない。
 step kill python3 quality/tools/kill.py 100 $((n * 1000 + 1))
-step screens python3 quality/tools/screens.py &
+{ step screens python3 quality/tools/screens.py; step auto python3 quality/tools/auto.py; } &
 step offline quality/tools/offline.sh "$app" &
 step untrusted env HEMOSTAT_APP="$app" python3 quality/tools/untrusted.py & wait
 bad=0

@@ -1,0 +1,92 @@
+/// コードの地図。関数がどこから呼ばれるか、どの権限で OS に触れるかを、コンパイラの出力と宣言から組み立てる。
+namespace hemo.map
+
+pub struct Caller { pub name: str, pub path: str, pub line: u64, pub depth: u64, pub is_test: bool }
+pub struct Reach { pub name: str = "", pub callers: Vec<Caller> = [], pub more: u64 = 0 }
+
+pub fn args(db: str, name: str) -> Vec<str> { ["--db".clone(), db.clone(), "--json".clone(), "show".clone(), "--callers".clone(), "--kind=calls".clone(), "--all".clone(), name.clone()] }
+
+/// `blood --json show --callers --all` の結果。読めなければ `None`。「呼び出し元なし」とは区別する。
+pub fn read(out: str) -> Option<Reach> {
+    let from = hemo.find(out, "{") ?? out.len()
+    let doc = std.json.Doc.parse(out[from..out.len()]) catch { std.json.Bad { .. } => { return .None } }
+    let r = doc.root()
+    let .Some(cs) = r.get("callers") else { return .None }
+    if !cs.is_array() { return .None }
+    let x = Reach { name: text(r, "target") }
+    let it = cs.elems()
+    while it.next(cs) is .Some(c) {
+        let path = text(c, "file")
+        if !hemo.paths.is_safe(path) { continue }
+        if x.callers.len() >= 200 { x.more += 1; continue }
+        x.callers.push(Caller { name: text(c, "name"), path: move path, line: num(c, "line"), depth: std.num.max(num(c, "depth"), 1), is_test: text(c, "kind") == "test" })
+    }
+    x.callers.sort_by { a, b => if a.depth != b.depth { if a.depth < b.depth { .Less } else { .Greater } } else { std.text.cmp(a.name, b.name) } }
+    .Some(move x)
+}
+priv fn text(n: std.json.DocNode, k: str) -> str { if n.get(k) is .Some(v) { v.as_str() ?? "" } else { "" } }
+priv fn num(n: std.json.DocNode, k: str) -> u64 { if n.get(k) is .Some(v) { v.as_u64() ?? 0 } else { 0 } }
+
+/// その行（0 始まり）を含む関数の完全な名前。
+pub fn around(source: str, line: u64) -> Option<str> {
+    let ss = hemo.effects.read(source) catch { hemo.effects.Unreadable { .. } => { return .None } }
+    let hit: Option<str> = .None
+    for s in ss { if s.line <= line { hit = .Some(s.name.clone()) } }
+    hit
+}
+
+/// 権限の種類。左の「権限」に、この順で並べる。
+pub struct Group { pub label: str, pub uses: Vec<Use> = [] }
+pub struct Use { pub name: str, pub path: str, pub line: u64, pub end: u64 = 0, pub need: str }
+
+priv const KINDS: [(str, str); 7] = [("通信", "std.sys.Net"), ("外部プログラムの起動", "std.sys.Process"), ("ファイルの読み書き", "std.sys.Fs"), ("環境変数", "std.sys.Env"), ("OS の低い層の機能", "std.os."), ("標準入出力", "std.sys.Stdio"), ("その他の権限", "")]
+
+/// 宣言の `needs` を種類ごとに集める。テストは含めない。
+pub struct Atlas { pub groups: Vec<Group>, pub pure: u64 = 0, pub total: u64 = 0, pub unread: Vec<str> = [] }
+pub fn atlas() -> Atlas { Atlas { groups: [Group { label: k.0.clone() } for k in KINDS] } }
+pub fn Atlas.add(mut a: Atlas, path: str, source: str) {
+    if hemo.verify.is_test(path) { return }
+    let ss = hemo.effects.read(source) catch { hemo.effects.Unreadable { .. } => { a.unread.push(path.clone()); return } }
+    for i in 0..ss.len() {
+        a.total += 1
+        if ss[i].needs.is_empty() { a.pure += 1; continue }
+        let end = if i + 1 < ss.len() { ss[i + 1].line } else { std.u64.MAX }
+        for n in ss[i].needs {
+            let k = KINDS.len() - 1
+            for j in 0..KINDS.len() - 1 { if n.starts_with(KINDS[j].1) { k = j; break } }
+            // Net のほかに名前解決なども通信として扱う。
+            if n.starts_with("std.sys.Dns") || n.starts_with("std.sys.Unix") { k = 0 }
+            a.groups[k].uses.push(Use { name: ss[i].name.clone(), path: path.clone(), line: ss[i].line, end, need: n.clone() })
+        }
+    }
+}
+
+/// `from` が使っている名前空間のファイルを先に、`from` を使っているファイルを次に並べる。AI に渡す関連ファイルの選択に使う。
+pub fn related(from: str, all: Vec<(str, str)>) -> Vec<str> {
+    let mine = ""
+    let text = ""
+    for f in all { if f.0 == from { mine = space(f.1); text = f.1.clone() } }
+    let scored: Vec<(u64, str)> = []
+    for f in all {
+        if f.0 == from { continue }
+        let s = space(f.1)
+        let rank: u64 = if !s.is_empty() && s == mine { 0 } else if !s.is_empty() && mentions(text, s) { 1 } else if !mine.is_empty() && mentions(f.1, mine) { 2 } else { continue }
+        scored.push((rank, f.0.clone()))
+    }
+    scored.sort_by { a, b => if a.0 != b.0 { if a.0 < b.0 { .Less } else { .Greater } } else { std.text.cmp(a.1, b.1) } }
+    [x.1.clone() for x in scored]
+}
+pub fn space(source: str) -> str {
+    for l in source.split("\n") { if l.starts_with("namespace ") { return l[10..l.len()].trim() } }
+    ""
+}
+priv fn mentions(text: str, space: str) -> bool {
+    let want = "${space}."
+    let at: u64 = 0
+    loop {
+        let p = text.find_from(want, at) catch { std.NotFound {} => { return false } }
+        let clear = p == 0 || !(std.text.is_ascii_alnum(text.byte(p - 1)) || text.byte(p - 1) == '_' || text.byte(p - 1) == '.')
+        if clear { return true }
+        at = p + want.len()
+    }
+}

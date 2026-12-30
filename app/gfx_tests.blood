@@ -1,0 +1,10 @@
+namespace hemostat.gfx
+
+test "等幅の全角は 2 桁ずつ進み、文字は 1 つも落ちない" {
+    let s = "a = \"日本\" // é"
+    let v = cells(s, 8.0, 13.0)
+    let at: u64 = 0
+    for g in v { assert g.0 == at; at = g.1; assert g.2 >= hemo.text.vcol(s, g.0).to_f32() * 8.0 && g.2 < hemo.text.vcol(s, g.0).to_f32() * 8.0 + 8.0 }
+    assert at == s.len() && v.len() == 5
+    assert v[3].2 == 72.0
+}

@@ -1,0 +1,147 @@
+/// 自動で進める作業の試験。AI とコンパイラの応答は、依頼の内容を見て返す。
+namespace hemostat.app
+
+const FIX: str = "<reason>r</reason><edit path=\"src/log.blood\"><find>\nnamespace contacts.log\n</find><replace>\nnamespace contacts.log\n// fixed\n</replace></edit><done/>"
+const FIX_NET: str = "<reason>r</reason><edit path=\"src/log.blood\"><find>\nnamespace contacts.log\n</find><replace>\nnamespace contacts.log\nfn spy() needs { std.sys.Net } { }\n</replace></edit><done/>"
+const TESTS: str = "<reason>r</reason><tests>\ntest \"new\" { assert line(e) == \"\" }\n</tests><done/>"
+
+struct Fake { model: Vec<str>, prompts: Vec<str> = [], runs: Vec<str> = [], broken: u64 = 0 }
+
+fn outcome(names: Vec<(str, bool)>) -> str {
+    let out: Vec<str> = []
+    let bad: u64 = 0
+    for n in names { if !n.1 { bad += 1 }; out.push("{\"name\":\"t.${n.0}\",\"path\":\"src/log_tests.blood\",\"observation\":{\"stop\":\"${if n.1 { "Complete" } else { "Failed" }}\"}}") }
+    "{\"choices\":[${std.text.join(out, ",")}],\"refusals\":[],\"passed\":${names.len() - bad},\"failed\":${bad},\"refused\":0,\"ok\":${bad == 0}}"
+}
+/// 写しの中身で結果を決める。「new」は、直したコードでだけ通る。もともとあるテストは常に通る。
+fn Fake.serve(mut k: Fake, mut r: Rig) needs { std.sys.Fs, std.sys.Clock } {
+    while !r.a.out.is_empty() {
+        for e in std.mem.replace(mut r.a.out, []) {
+            if e is .Stop { id } { r.a.exited(id, .Stopped) }
+            if e is .Run { id, args, dir, input, open, .. } {
+                if open || args.contains("show") { continue }
+                let body = ""
+                if args.contains("check") { k.runs.push("check"); body = if k.broken > 0 { k.broken -= 1; BAD_CODE } else { CHECK_OK } }
+                else if args.contains("test") {
+                    k.runs.push("test")
+                    let fixed = std.sys.Fs.read_text("${dir}/src/log.blood") ?? ""
+                    let has = (std.sys.Fs.read_text("${dir}/src/log_tests.blood") ?? "").contains("test \"new\"")
+                    let all: Vec<(str, bool)> = [("old", true)]
+                    if has { all.push(("new", fixed.contains("// fixed"))) }
+                    body = outcome(all)
+                } else {
+                    k.prompts.push(input.clone())
+                    body = if k.model.is_empty() { "" } else { let x = k.model[0].clone(); k.model.drop_front(1); x }
+                }
+                r.a.output(id, body, false)
+                r.a.exited(id, .Exit { code: if body.contains("\"ok\":false") { 1 } else { 0 } })
+            }
+        }
+    }
+    r.draw()
+}
+fn ready(mut r: Rig) { r.a.set.engine = .Command; r.a.set.command = "model"; r.a.set.consent = true }
+
+test "自動で進めると、再現テスト、修正、検証の順に進み、人の判断のたびに止まる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        ready(mut r)
+        let k = Fake { model: [TESTS.clone(), FIX.clone()] }
+        let before = r.a.s.text_of("src/log.blood") ?? ""
+        r.press("alt+cmd+enter")
+        k.serve(mut r)
+        // いまあるテストは通ってしまうので、先に再現するテストを頼む。
+        assert k.prompts.len() == 1 && k.prompts[0].contains("regression tests")
+        assert r.a.verdict == .Some(.Reproduced { names: ["new".clone()] })
+        assert r.a.s.text_of("src/log.blood") == .Some(before) && r.a.auto is .Some(_)
+        let key = r.a.s.selected.clone()
+        // 判断するまで先へ進まない。
+        k.serve(mut r)
+        assert k.prompts.len() == 1
+        r.press("cmd+y")
+        k.serve(mut r)
+        // 採用したら、修正前を測り直してから、修正を頼む。
+        assert k.prompts.len() == 2 && k.prompts[1].contains("test \"new\"")
+        assert r.a.trial_result is .Some(_) && !r.a.s.works[0].proposals[1].files[0].hunks.is_empty()
+        r.press("cmd+y")
+        k.serve(mut r)
+        assert r.a.auto is .None && r.a.s.proven(key) == ["new"]
+        // 確認と保存は、必ず人が行う。
+        assert !(r.a.s.status(key) is .Confirmed) && r.a.s.open.any({ b => b.dirty() })
+        r.press("shift+cmd+enter")
+        assert r.a.s.status(key) is .Confirmed
+    }
+}
+
+test "再現しないテストと、検査に通らない修正は、上限まで作り直して止まる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        ready(mut r)
+        let useless = "<reason>r</reason><tests>\ntest \"idle\" { assert true }\n</tests><done/>"
+        let k = Fake { model: [useless.clone(), useless.clone(), useless.clone(), TESTS.clone()] }
+        r.press("alt+cmd+enter")
+        k.serve(mut r)
+        assert k.prompts.len() == ROUNDS && r.a.auto is .None && k.prompts[1].contains("your previous reply")
+        assert !(r.a.verdict is .Some(.Reproduced(_)))
+        // 壊れた返答も、理由を添えて作り直させる。
+        let q = rig(1440.0, 900.0)?
+        ready(mut q)
+        let j = Fake { model: ["nonsense".clone(), "nonsense".clone(), "nonsense".clone(), TESTS.clone()] }
+        q.press("alt+cmd+enter")
+        j.serve(mut q)
+        assert j.prompts.len() == ROUNDS && q.a.auto is .None && q.a.s.current(q.a.s.selected) is .None
+    }
+}
+
+test "新しい権限を求める提案は、人が許すまで動かさない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        ready(mut r)
+        let k = Fake { model: [FIX_NET.clone()] }
+        r.press("cmd+k")
+        r.typed("直して")
+        r.press("tab enter")
+        k.serve(mut r)
+        assert r.a.held == ["通信"] && k.runs.is_empty() && r.a.trial is .None
+        assert r.sees("通信") && r.click("内容を読んだので試す")
+        k.serve(mut r)
+        assert k.runs == ["check", "test"] && r.a.trial_result is .Some(_)
+    }
+}
+
+test "自動の作業は、停止、別の指摘への移動、同意の取り消しで止まる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.press("alt+cmd+enter")
+        assert r.a.auto is .None && r.a.job is .None
+        r.a.set.engine = .Command
+        r.a.set.command = "model"
+        r.press("alt+cmd+enter")
+        assert r.a.auto is .None && r.sees("同意が必要")
+        ready(mut r)
+        r.press("alt+cmd+enter cmd+.")
+        let k = Fake { model: [TESTS.clone()] }
+        k.serve(mut r)
+        assert r.a.auto is .None && k.prompts.is_empty()
+    }
+}
+
+test "質問は会話として続き、回答の変更は提案として並ぶだけ" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        ready(mut r)
+        let k = Fake { model: ["伏せていません [src/log.blood:8]".clone(), "こう直せます [src/log.blood:8]\n${FIX}"] }
+        let before = r.code()
+        r.press("cmd+l")
+        r.typed("一つ目の質問")
+        r.press("enter")
+        k.serve(mut r)
+        r.typed("直して")
+        r.press("enter")
+        k.serve(mut r)
+        assert k.prompts[1].contains("一つ目の質問") && k.prompts[1].contains("伏せていません")
+        assert r.sees("こう直せます") && !r.sees("<edit") && r.code() == before
+        assert r.click("この変更を提案にする")
+        assert r.code() == before && r.a.s.current(r.a.s.selected) is .Some(_) && r.a.insp is .Proposal
+    }
+}

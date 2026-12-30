@@ -18,10 +18,13 @@ namespace hemo.propose
 @derive(std.Json) pub struct FileChange { pub path: str, pub base: str, pub hunks: Vec<Hunk> = [] }
 
 @derive(Eq, Show, std.Json) pub enum Source { Recorded, Model { name: str } }
+/// 修正の提案か、指摘を再現する回帰テストの提案か。
+@derive(Copy, Eq, Show, std.Json) pub enum Kind { Fix, Test }
 
 @derive(std.Json) pub struct Proposal {
     pub id: u64
     pub finding: str = ""
+    pub kind: Kind = .Fix
     pub source: Source
     pub instruction: str = ""
     pub reason: str = ""

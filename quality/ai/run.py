@@ -2,15 +2,42 @@
 """AI の修正課題 30 件を、Hemostat 本体の台本実行で解く。
 
   run.py validate              課題自体の確認（元のコードは失敗し、参照解は合格すること）
+  run.py auto OUT.json CMD...  落ちるテストを隠して「自動で直す」を実行し、隠したテストで採点する
   run.py eval OUT.json CMD...  CMD をモデルとして実行し、初回提案と修復後の合否を記録する
 
 課題のコードはすべて合成したもの。CMD が外部サービスなら、そのコードは外部へ送られる。
 """
-import concurrent.futures, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+import concurrent.futures, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 APP = os.environ.get("HEMOSTAT_APP", str(ROOT / ".build/hemostat"))
+DEFAULT_CLAUDE = "claude -p --model haiku --tools '' --setting-sources '' --strict-mcp-config --no-session-persistence --system-prompt 'Follow the instructions in the input exactly.'"
+
+
+def normalize_command(command):
+    """未指定時は haiku の軽量コマンドを使い、claude に抜けた軽量オプションを補う。"""
+    command = (command or "").strip()
+    if not command:
+        return DEFAULT_CLAUDE
+    parts = shlex.split(command)
+    if not parts or pathlib.Path(parts[0]).name != "claude":
+        return command
+    def has_flag(*names):
+        return any(p in names or any(p.startswith(n + "=") for n in names) for p in parts[1:])
+    if not has_flag("--model"):
+        parts += ["--model", "haiku"]
+    if not has_flag("--tools"):
+        parts += ["--tools", ""]
+    if not has_flag("--setting-sources"):
+        parts += ["--setting-sources", ""]
+    if "--strict-mcp-config" not in parts[1:]:
+        parts.append("--strict-mcp-config")
+    if "--no-session-persistence" not in parts[1:]:
+        parts.append("--no-session-persistence")
+    if not has_flag("--system-prompt", "--append-system-prompt", "--system-prompt-file"):
+        parts += ["--system-prompt", "Follow the instructions in the input exactly."]
+    return shlex.join(parts)
 
 
 def tasks():
@@ -60,6 +87,65 @@ def validate():
         return 1 if bad else 0
 
 
+def split(t):
+    """テストを、元のコードで通るものと落ちるものに分ける。落ちるものは画面にもモデルにも見せない。"""
+    parts = re.split(r'(?m)^(?=test ")', t["tests"])
+    helpers, cases = parts[0], parts[1:]
+    with tempfile.TemporaryDirectory() as d:
+        p = pathlib.Path(d)
+        (p / "package.blood").write_text('Package { name: "tasks" }\n')
+        (p / "a.blood").write_text(head(t) + t["code"])
+        (p / "a_tests.blood").write_text(f"namespace {t['name']}\n\n" + t["tests"])
+        r = subprocess.run([str(ROOT / "scripts/blood.sh"), "--db", f"{d}/db", "--json", "test"], cwd=p, capture_output=True, text=True)
+    good = {c["name"].split(".", 1)[1] for c in json.loads(r.stdout[r.stdout.find("{"):])["choices"] if c["observation"]["stop"] == "Complete"}
+    keep = [c for c in cases if re.match(r'test "((?:[^"\\\\]|\\\\.)*)"', c).group(1) in good]
+    return helpers + "".join(keep)
+
+
+def grade(t, code):
+    """できあがったコードを、隠していた元のテストで採点する。"""
+    with tempfile.TemporaryDirectory() as d:
+        p = pathlib.Path(d)
+        (p / "package.blood").write_text('Package { name: "tasks" }\n')
+        (p / "a.blood").write_text(code)
+        (p / "a_tests.blood").write_text(f"namespace {t['name']}\n\n" + t["tests"])
+        r = subprocess.run([str(ROOT / "scripts/blood.sh"), "--db", f"{d}/db", "--json", "test"], cwd=p, capture_output=True, text=True)
+        return r.returncode == 0 and '"ok":true' in r.stdout.replace(" ", ""), r.stdout[-700:]
+
+
+def auto(t, command, base):
+    """「この指摘を自動で直す」を押し、出てきた変更をすべて採用する。人の判断は採用だけ。"""
+    p, home = base / t["name"], base / (t["name"] + ".home")
+    run = p / "strix_runs/r1"
+    (p / "src").mkdir(parents=True); run.mkdir(parents=True); home.mkdir()
+    src, tests = head(t) + t["code"], f"namespace {t['name']}\n\n" + split(t)
+    (p / "package.blood").write_text('Package { name: "task" }\n')
+    (p / f"src/{t['name']}.blood").write_text(src)
+    (p / f"src/{t['name']}_tests.blood").write_text(tests)
+    (run / "run.json").write_text('{"status":"completed"}')
+    (run / "vulnerabilities.json").write_text(json.dumps([{
+        "id": "v1", "title": t["title"], "severity": "medium", "description": f"{t['title']}。{t['ask']}",
+        "code_locations": [{"file": f"src/{t['name']}.blood", "start_line": 4, "end_line": len(src.split("\n")) - 1}]}], ensure_ascii=False))
+    (home / "settings.json").write_text(json.dumps(dict(dark=True, engine="Command", port=1234, model="", command=command, consent=True)))
+    script = base / (t["name"] + ".txt")
+    script.write_text(f"trust\nimport {p}\nkey esc\nkey cmd+alt+enter\nwait\nreport\nkey cmd+shift+y\nwait\nreport\nkey cmd+shift+y\nwait\nreport\n")
+    began = time.time()
+    r = subprocess.run([APP, "--script", str(script), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=900)
+    lines = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
+    out = dict(name=t["name"], seconds=round(time.time() - began, 1), exit=r.returncode, reproduced=False, fixed=False, proven=False, hidden=False)
+    if len(lines) == 3:
+        a, b, c = lines
+        out.update(reproduced=a["is_test"] and a["verdict"] == "Reproduced", fixed=not b["is_test"] and b["trial"] == "Passed", proven=c["proven"] > 0 and c["after"] == "Passed",
+                   rounds=[a["round"], b["round"]], notes=[x["note"] for x in lines], problems=[x["problems"] for x in lines], tests=a["code"], code=c["code"])
+        if not c["is_test"] and c["code"]:
+            out["hidden"], why = grade(t, c["code"])
+            if not out["hidden"]: out["why"] = why
+    else:
+        out["notes"] = [(r.stderr or r.stdout)[-600:]]
+    out["disk_untouched"] = (p / f"src/{t['name']}.blood").read_text() == src and (p / f"src/{t['name']}_tests.blood").read_text() == tests
+    return out
+
+
 def solve(t, command, base):
     p = base / t["name"]
     run = p / "strix_runs/r1"
@@ -94,25 +180,34 @@ def solve(t, command, base):
     return out
 
 
-def evaluate(path, command):
+def evaluate(path, command, work=None, keys=("first", "repaired", "after", "tests_untouched", "disk_untouched")):
+    work = work or solve
+    command = normalize_command(command)
     ts = tasks()
     only = os.environ.get("ONLY")
     if only:
         ts = [t for t in ts if t["name"] in only.split(",")]
+    limit = os.environ.get("LIMIT")
+    if limit:
+        ts = ts[:int(limit)]
     base = pathlib.Path(tempfile.mkdtemp(prefix="hemostat-ai-"))
     try:
-        with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as ex:
-            rows = list(ex.map(lambda t: solve(t, command, base), ts))
+        with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", "2"))) as ex:
+            rows = list(ex.map(lambda t: work(t, command, base), ts))
     finally:
         shutil.rmtree(base, ignore_errors=True)
-    total = {k: sum(bool(r[k]) for r in rows) for k in ("first", "repaired", "after", "tests_untouched", "disk_untouched")}
+    total = {k: sum(bool(r[k]) for r in rows) for k in keys}
     pathlib.Path(path).write_text(json.dumps(dict(command=command, count=len(rows), total=total, rows=rows), ensure_ascii=False, indent=1) + "\n")
     print(len(rows), total)
     for r in rows:
-        if not r["first"]:
-            print("-", r["name"], r.get("round"), r.get("note"), r.get("problems"))
+        if not all(r[k] for k in keys):
+            print("-", r["name"], r.get("round", r.get("rounds")), r.get("note", r.get("notes")), str(r.get("problems"))[:600])
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(validate() if sys.argv[1] == "validate" else evaluate(sys.argv[2], " ".join(sys.argv[3:])))
+    if sys.argv[1] == "validate":
+        sys.exit(validate())
+    if sys.argv[1] == "auto":
+        sys.exit(evaluate(sys.argv[2], " ".join(sys.argv[3:]), auto, ("reproduced", "fixed", "proven", "hidden", "disk_untouched")))
+    sys.exit(evaluate(sys.argv[2], " ".join(sys.argv[3:])))

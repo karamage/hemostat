@@ -1,0 +1,51 @@
+namespace hemostat.app
+
+const CALLERS: str = "{\"target\":\"contacts.log.line\",\"callers\":[{\"name\":\"contacts.log.report\",\"kind\":\"fn\",\"file\":\"src/log.blood\",\"line\":12,\"depth\":1},{\"name\":\"contacts.log.t1\",\"kind\":\"test\",\"file\":\"src/log_tests.blood\",\"line\":7,\"depth\":1}]}"
+
+/// 呼び出し元の問い合わせにだけ答える。
+fn Rig.callers(mut r: Rig, body: str, code: u8) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let n: u64 = 0
+    for e in std.mem.replace(mut r.a.out, []) {
+        if e is .Run { id, args, .. } { if args.contains("show") { n += 1; r.a.output(id, body, false); r.a.exited(id, .Exit { code }) } }
+    }
+    r.draw()
+    n
+}
+
+test "指摘を選ぶと、含む関数と呼び出し元が出る。分からないときは、なしと言わない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        assert r.sees("contacts.log.line") && r.sees("呼び出し元を調べています")
+        assert r.callers(CALLERS, 0) == 1
+        assert r.sees("呼び出し元 1・届くテスト 1") && r.sees("contacts.log.report")
+        r.a.go_finding(r.a.s.selected.clone())
+        assert r.callers("", 1) == 1
+        assert r.sees("呼び出し元を調べられませんでした") && !r.sees("呼び出し元 0")
+        r.a.s.trusted = false
+        r.a.go_finding(r.a.s.selected.clone())
+        assert r.callers(CALLERS, 0) == 0
+    }
+}
+
+test "権限の一覧に、触れる先ごとの関数が並び、押すとその行へ移る" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("/w/src")?
+        std.sys.Fs.write("/w/package.blood", b"Package { name: \"w\" }")?
+        std.sys.Fs.write("/w/src/a.blood", b"namespace w\n\nfn pure() { }\n\nfn send() needs { std.sys.Net } { }\n")?
+        std.sys.Fs.write("/w/r.sarif", b"{\"runs\":[{\"tool\":{\"driver\":{\"name\":\"X\"}},\"results\":[{\"ruleId\":\"r1\",\"message\":{\"text\":\"Sends too much\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"src/a.blood\"},\"region\":{\"startLine\":5}}}]}]}]}")?
+        let a = open("/state", .Some("/w"), "/tool/blood", "/me", 1440.0, 900.0)?
+        let r = Rig { a: move a, f: hemostat.gfx.frame(1440.0, 900.0, hemostat.gfx.Metrics {}) }
+        // SARIF は、ファイルでも、それを含むフォルダでも取り込める。
+        r.a.import_from("/w/r.sarif")
+        r.a.import_from("/w")
+        r.draw()
+        assert r.a.s.findings.len() == 1 && r.sees("Sends too much") && r.sees("r.sarif")
+        r.press("cmd+7")
+        assert r.sees("関数 2 個のうち 1 個は") && r.sees("通信") && r.sees("w.send") && r.sees("指摘 1") && !r.sees("w.pure")
+        assert r.click("w.send std.sys.Net")
+        assert r.a.s.open[r.a.buf() ?? 9].doc.sel.caret.line == 4
+        r.a.import_from("/w/src")
+        r.draw()
+        assert r.sees("診断結果が見つかりません")
+    }
+}

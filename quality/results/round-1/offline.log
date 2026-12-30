@@ -1,4 +1,4 @@
-quality/tools/offline.sh: line 26: 57548 Killed: 9               sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2> /dev/null
-quality/tools/offline.sh: line 27: 57549 Killed: 9               sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2> /dev/null
+quality/tools/offline.sh: line 26: 47259 Killed: 9               sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2> /dev/null
+quality/tools/offline.sh: line 27: 47260 Killed: 9               sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2> /dev/null
 2 件の記録
 ok: 外部通信なしで完走

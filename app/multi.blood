@@ -1,0 +1,249 @@
+/// 複数のカーソルと、移動の履歴。
+/// 追加のカーソルは、文書と主な選択範囲が最後に見た姿と同じ間だけ有効にする。ほかの操作が割り込めば自然に消える。
+namespace hemostat.app
+
+pub struct Multi { pub path: str = "", pub rev: u64 = 0, pub main: hemo.text.Sel = hemo.text.Sel {}, pub more: Vec<hemo.text.Sel> = [] }
+/// カーソルに接した括弧の組。文書の版とカーソルが変われば調べ直す。
+pub struct Braces { pub rev: u64 = 0, pub at: hemo.text.Pos = hemo.text.Pos {}, pub both: Option<(hemo.text.Pos, hemo.text.Pos)> = .None }
+@derive(Eq, Show) pub struct Spot { pub path: str, pub line: u64, pub col: u64 }
+
+/// 主なカーソル以外の選択範囲。
+pub fn App.carets(a: App) -> Vec<hemo.text.Sel> {
+    let .Some(i) = a.buf() else { return [] }
+    if a.multi.more.is_empty() || a.multi.path != a.s.open[i].path || a.multi.rev != a.s.open[i].doc.rev || a.multi.main != a.s.open[i].doc.sel { return [] }
+    a.multi.more.clone()
+}
+
+/// 主なものを最後に置いた、すべての選択範囲を設定する。重なるものは 1 つにまとめる。
+fn App.set_carets(mut a: App, all: Vec<hemo.text.Sel>) {
+    let .Some(i) = a.buf() else { return }
+    if all.is_empty() { return }
+    let main = all[all.len() - 1]
+    let kept: Vec<hemo.text.Sel> = [main]
+    for s in all {
+        let r = s.range()
+        let hit = kept.any { k => let q = k.range(); q == r || (r.start.before(q.end) && q.start.before(r.end)) || (r.is_empty() && !q.is_empty() && !r.start.before(q.start) && !q.end.before(r.start)) || (q.is_empty() && !r.is_empty() && !q.start.before(r.start) && !r.end.before(q.start)) }
+        if !hit { kept.push(s) }
+    }
+    let more: Vec<hemo.text.Sel> = []
+    for k in 1..kept.len() { more.push(kept[k]) }
+    a.s.open[i].doc.sel = main
+    a.multi = Multi { path: a.s.open[i].path.clone(), rev: a.s.open[i].doc.rev, main, more: move more }
+    a.dirty = true
+}
+
+/// 前から順に並べた、すべての選択範囲と、主なものの番号。
+priv fn App.ordered(a: App, i: u64) -> (Vec<hemo.text.Sel>, u64) {
+    let main = a.s.open[i].doc.sel
+    let left = a.carets()
+    left.push(main)
+    let out: Vec<hemo.text.Sel> = []
+    let at: u64 = 0
+    while !left.is_empty() {
+        let k: u64 = 0
+        for j in 1..left.len() { if left[j].range().start.before(left[k].range().start) { k = j } }
+        let s = left[k]
+        let _ = left.try_remove(k)
+        if s == main { at = out.len() }
+        out.push(s)
+    }
+    (move out, at)
+}
+
+/// それぞれの範囲を別々の文字列に置き換え、カーソルを挿入の後ろへ置く。1 回の取り消しで戻る。
+priv fn App.replace_each(mut a: App, i: u64, edits: Vec<(hemo.text.Range, str)>, main: u64, kind: hemo.text.Kind) {
+    let ends = a.s.open[i].doc.replace_each(edits, main, kind, a.now)
+    let all: Vec<hemo.text.Sel> = []
+    for k in 0..ends.len() { if k != main { all.push(hemo.text.Sel.at(ends[k])) } }
+    if main < ends.len() { all.push(hemo.text.Sel.at(ends[main])) }
+    a.set_carets(all)
+}
+
+/// 入力をすべてのカーソルに入れる。追加のカーソルがなければ false。
+fn App.type_each(mut a: App, s: str) -> bool {
+    let .Some(i) = a.buf() else { return false }
+    if a.carets().is_empty() { return false }
+    let (all, main) = a.ordered(i)
+    // 行数が合う貼り付けは、1 行ずつ配る。
+    let parts = s.split("\n")
+    let deal = parts.len() == all.len() && parts.len() > 1
+    let edits: Vec<(hemo.text.Range, str)> = []
+    for k in 0..all.len() { edits.push((all[k].range(), if deal { parts[k].clone() } else { s.clone() })) }
+    a.replace_each(i, edits, main, if s.contains("\n") { .Other } else { .Typing })
+    true
+}
+
+/// キーをすべてのカーソルに効かせる。扱わないキーは false。
+fn App.key_each(mut a: App, k: hemostat.input.Key, page: u64) -> bool {
+    let .Some(i) = a.buf() else { return false }
+    if a.carets().is_empty() { return false }
+    if k.cmd && k.code is .Char { return false }
+    let (all, main) = a.ordered(i)
+    if k.code is .Enter || k.code is .Tab || k.code is .Space {
+        if k.code is .Tab && k.shift { return false }
+        let edits: Vec<(hemo.text.Range, str)> = []
+        for s in all {
+            let r = s.range()
+            edits.push((r, match k.code { .Space => " ", .Tab => std.text.repeat(" ", 4 - hemo.text.vcol(a.s.open[i].doc.line(r.start.line), r.start.col) % 4), _ => "\n${hemostat.input.pad(a.s.open[i].doc, r.start)}" }))
+        }
+        a.replace_each(i, edits, main, if k.code is .Space { .Typing } else { .Other })
+        return true
+    }
+    if k.code is .Back || k.code is .Del {
+        let edits: Vec<(hemo.text.Range, str)> = []
+        let last = hemo.text.Pos {}
+        for s in all {
+            let r = hemostat.input.erased(a.s.open[i].doc, s, k)
+            // 隣のカーソルと消す範囲が重なるときは、重ならない分だけを消す。
+            let from = if r.start.before(last) { last } else { r.start }
+            let to = if r.end.before(from) { from } else { r.end }
+            edits.push((hemo.text.Range { start: from, end: to }, ""))
+            last = to
+        }
+        a.replace_each(i, edits, main, .Delete)
+        return true
+    }
+    if k.ctrl { return false }
+    let out: Vec<hemo.text.Sel> = []
+    let mine = a.s.open[i].doc.sel
+    for n in 0..all.len() {
+        a.s.open[i].doc.sel = all[n]
+        if !hemostat.input.motion(mut a.s.open[i].doc, k, page, a.now) { a.s.open[i].doc.sel = mine; return false }
+        out.push(a.s.open[i].doc.sel)
+    }
+    let last = out.len() - 1
+    let m = out[main]
+    out[main] = out[last]
+    out[last] = m
+    a.set_carets(out)
+    true
+}
+
+/// 選択と同じ文字列を次に見つけて、カーソルを足す。選択がなければ、まず語を選ぶ。
+fn App.next_same(mut a: App) {
+    let .Some(i) = a.buf() else { return }
+    let sel = a.s.open[i].doc.sel
+    if sel.is_empty() {
+        let r = hemostat.input.word_at(a.s.open[i].doc, sel.caret)
+        if !r.is_empty() { a.s.open[i].doc.sel = hemo.text.Sel { anchor: r.start, caret: r.end } }
+        return
+    }
+    let r = sel.range()
+    if r.start.line != r.end.line { return }
+    let w = a.s.open[i].doc.slice(r)
+    let all = a.carets()
+    all.push(sel)
+    let n = a.s.open[i].doc.lines.len()
+    for step in 0..(n + 1) {
+        let l = (r.start.line + step) % n
+        for c in hemostat.input.places(a.s.open[i].doc.line(l), w, false) {
+            if step == 0 && c < r.end.col || step == n && c >= r.start.col { continue }
+            let s = hemo.text.Sel { anchor: hemo.text.pos(l, c), caret: hemo.text.pos(l, c + w.len()) }
+            if all.any({ o => o.range() == s.range() }) { continue }
+            all.push(s)
+            a.set_carets(all)
+            a.reveal(s.caret, false)
+            return
+        }
+    }
+    a.say("同じ文字列は、ほかにありません", .Info)
+}
+fn App.all_same(mut a: App) {
+    let .Some(i) = a.buf() else { return }
+    if a.s.open[i].doc.sel.is_empty() { a.next_same() }
+    let sel = a.s.open[i].doc.sel
+    let r = sel.range()
+    if r.is_empty() || r.start.line != r.end.line { return }
+    let w = a.s.open[i].doc.slice(r)
+    let all: Vec<hemo.text.Sel> = []
+    for l in 0..a.s.open[i].doc.lines.len() {
+        for c in hemostat.input.places(a.s.open[i].doc.line(l), w, false) {
+            if all.len() >= 2000 { break }
+            let s = hemo.text.Sel { anchor: hemo.text.pos(l, c), caret: hemo.text.pos(l, c + w.len()) }
+            if s.range() != r { all.push(s) }
+        }
+    }
+    all.push(hemo.text.Sel { anchor: r.start, caret: r.end })
+    a.set_carets(all)
+}
+/// ⌥ を押しながらのクリックで、カーソルを足す。同じ場所なら外す。
+fn App.toggle_caret(mut a: App, p: hemo.text.Pos) {
+    let .Some(i) = a.buf() else { return }
+    let all = a.carets()
+    let n = all.len()
+    all.retain { s => s.range() != hemo.text.Sel.at(p).range() }
+    if all.len() == n { all.push(a.s.open[i].doc.sel); all.push(hemo.text.Sel.at(p)) } else { all.push(a.s.open[i].doc.sel) }
+    a.set_carets(all)
+}
+/// すべての選択範囲を、上から順に改行でつなぐ。
+fn App.selected_each(a: App) -> Option<str> {
+    let .Some(i) = a.buf() else { return .None }
+    if a.carets().is_empty() { return .None }
+    let (all, _) = a.ordered(i)
+    .Some(std.text.join([a.s.open[i].doc.slice(s.range()) for s in all], "\n"))
+}
+
+// ---- 移動の履歴 ----
+
+fn App.spot(a: App) -> Option<Spot> { if a.buf() is .Some(i) { .Some(Spot { path: a.s.open[i].path.clone(), line: a.s.open[i].doc.sel.caret.line, col: a.s.open[i].doc.sel.caret.col }) } else { .None } }
+
+/// 離れた場所へ移る前に、いまの場所を覚える。
+fn App.remember(mut a: App) {
+    let .Some(s) = a.spot() else { return }
+    a.trail.truncate(a.trail_at)
+    if a.trail.len() > 0 { let l = a.trail.len() - 1; if a.trail[l].path == s.path && a.trail[l].line == s.line { a.trail_at = a.trail.len(); return } }
+    a.trail.push(move s)
+    if a.trail.len() > 100 { let _ = a.trail.try_remove(0) }
+    a.trail_at = a.trail.len()
+}
+fn App.travel(mut a: App, back: bool) needs { std.sys.Fs, std.sys.Clock } {
+    let n = a.trail.len()
+    if if back { a.trail_at == 0 } else { a.trail_at + 1 >= n } { return }
+    let here = a.spot()
+    let to = if back { a.trail_at - 1 } else { a.trail_at + 1 }
+    // 直前に覚えた場所にいるなら、もう 1 つ前へ戻る。
+    if back && to > 0 { if here is .Some(h) { if a.trail[to].path == h.path && a.trail[to].line == h.line { to -= 1 } } }
+    if back && a.trail_at == n { if here is .Some(s) { a.trail.push(move s) } }
+    let s = Spot { path: a.trail[to].path.clone(), line: a.trail[to].line, col: a.trail[to].col }
+    let keep = std.mem.take(mut a.trail)
+    let _ = a.goto(s.path, s.line, s.col)
+    a.trail = move keep
+    a.trail_at = to
+}
+
+// ---- 置換 ----
+
+/// いま選んでいる一致を置き換えて、次へ進む。
+fn App.swap_one(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.buf() else { return }
+    let q = a.field.text()
+    if q.is_empty() { return }
+    let r = a.s.open[i].doc.sel.range()
+    if r.start.line == r.end.line && std.text.eq_ignore_ascii_case(a.s.open[i].doc.slice(r), q) {
+        let _ = a.s.open[i].doc.replace(r, a.swap.text(), .Other, a.now)
+        a.edited()
+    }
+    a.find_in_file(true, false)
+}
+fn App.swap_all(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.buf() else { return }
+    let q = a.field.text()
+    if q.is_empty() { return }
+    let to = a.swap.text()
+    let edits: Vec<(hemo.text.Range, str)> = []
+    let l = a.s.open[i].doc.lines.len()
+    while l > 0 {
+        l -= 1
+        let s = a.s.open[i].doc.line(l)
+        let at: Vec<u64> = []
+        let p: u64 = 0
+        loop { let h: Option<u64> = try std.text.find_fold_from(s, q, p); let .Some(c) = h else { break }; at.push(c); p = c + q.len(); if p > s.len() { break } }
+        let k = at.len()
+        while k > 0 { k -= 1; edits.push((hemo.text.Range { start: hemo.text.pos(l, at[k]), end: hemo.text.pos(l, at[k] + q.len()) }, to.clone())) }
+    }
+    let n = edits.len()
+    if n == 0 { a.say("一致する箇所はありません", .Info); return }
+    a.s.open[i].doc.replace_many(edits, .None, a.now)
+    a.edited()
+    a.say("${n} 件を置き換えました。⌘Z で一度に戻せます", .Good)
+}

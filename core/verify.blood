@@ -40,6 +40,34 @@ pub fn Result.outcome(r: Result) -> Outcome {
 pub fn Result.passed(r: Result) -> bool { r.outcome() is .Passed }
 pub fn Result.count(r: Result, o: Outcome) -> u64 { r.cases.count { c => c.outcome == o } }
 
+/// 修正前に失敗し、修正後に合格したテスト。これが 1 件もなければ、合格は「直った」ことの裏付けにならない。
+pub fn proven(before: Result, after: Result) -> Vec<str> {
+    if !(before.check is .Passed) || !after.passed() { return [] }
+    [c.name.clone() for c in after.cases if c.outcome is .Passed && before.cases.any({ b => b.name == c.name && b.path == c.path && b.outcome is .Failed })]
+}
+
+/// ファイルにあるテストの名前。
+pub fn test_names(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in source.split("\n") {
+        if !l.starts_with("test \"") { continue }
+        let i: u64 = 6
+        while i < l.len() && l.byte(i) != '"' { i += if l.byte(i) == '\\' { 2 } else { 1 } }
+        if i < l.len() { out.push(l[6..i].clone()) }
+    }
+    move out
+}
+
+/// 新しい回帰テストを、直していないコードで試した結果。
+@derive(Eq, Show) pub enum Trial { Reproduced { names: Vec<str> }, Passes, Broken }
+pub fn reproduced(r: Result, path: str, names: Vec<str>) -> Trial {
+    if !(r.check is .Passed) || !(r.tests is .Failed) && !(r.tests is .Passed) { return .Broken }
+    let mine = [c.clone() for c in r.cases if c.path == path && names.contains(c.name)]
+    if mine.is_empty() { return .Broken }
+    let bad = [c.name.clone() for c in mine if c.outcome is .Failed]
+    if bad.is_empty() { .Passes } else { .Reproduced { names: move bad } }
+}
+
 pub fn is_input(path: str) -> bool { path.ends_with(".blood") || path.ends_with(".lock") || path.ends_with(".blood-toolchain") }
 pub fn is_test(path: str) -> bool { path.ends_with("_tests.blood") }
 

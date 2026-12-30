@@ -116,7 +116,7 @@ Strix の実行結果を取り込む	Import Strix results
 外部の内容を読み込みました。編集メニューの「取り消す」で自分の編集に戻せます	Loaded the outside version. Undo in the Edit menu brings your edits back
 Strix の実行結果（run.json / vulnerabilities.json）が見つかりません	No Strix results (run.json / vulnerabilities.json) found
 。読めなかった {} 件は一覧の下に示しています	. {} unreadable items are listed below the findings
-{} 件の実行を読み込みました（新規 {}、更新 {}、変更なし {}）{}	Loaded {} runs ({} new, {} updated, {} unchanged){}
+{} 件の実行を読み込みました（新規 {}、更新 {}、変更なし {}）{}	Runs loaded: {} ({} new, {} updated, {} unchanged){}
 このファイルに、コンパイラの診断はありません	No compiler diagnostics in this file
 同梱デモ（合成データ）	Bundled demo (synthetic data)
 右	Right
@@ -190,7 +190,7 @@ AI の提案	AI proposal
 位置未確認。報告に行番号がありません。コードの行を選んで紐付けられます。	Location unknown: the report has no line number. Select lines in the code to link them.
 紐付けを解除	Remove link
 選択行に紐付ける	Link selected lines
-似ている指摘 {} 件	{} similar findings
+似ている指摘 {} 件	Similar findings: {}
 テストが求める結果	What the tests expect
 取り込んだ報告（内容は未検証）	Imported report (not verified)
 取込元: {} / {}	Source: {} / {}
@@ -227,7 +227,7 @@ AI を設定	Set up AI
 未検証の{}	Unverified {}
 {}（渡した資料に存在しません）	{} (not in the material that was sent)
 応答を待っています…	Waiting for a response…
-渡す範囲: {} 全体（{}–{} 行を強調）と選択中の指摘	Sends {} (lines {}–{} marked) and the finding
+渡す範囲: {} 全体（{}{} 行を強調）と選択中の指摘	Sends {} (line {}{} marked) and the finding
 ファイルが開かれていません	No file is open
 コードについて質問	Ask about the code
 検証	Verify
@@ -266,7 +266,7 @@ AI を設定	Set up AI
 一致するものはありません	No matches
 {} の {}{} 行をどう変えますか	How should {} lines {}{} change?
 収録済みの提案を使います。AI は呼び出しません	Uses the recorded proposal. No AI is called
-{}–{} 行だけを変更。周辺を読むため、ファイル全体を渡します	Changes only lines {}–{}. The whole file is sent for context
+{}{} 行だけを変更。周辺を読むため、ファイル全体を渡します	Changes only line {}{}. The whole file is sent for context
 このファイル全体を変更の対象にします	The whole file may change
 関連ファイルも変更の対象にします（最大 5 件）	Related files may change too (up to 5)
 提案を作る	Propose
@@ -285,7 +285,7 @@ AI を設定	Set up AI
 ポート番号とモデル名を空白で区切ります	Separate the port and the model name with a space
 外部コマンド	External command
 依頼文を標準入力に渡します。送信先はコマンドによって決まります	The request goes to its standard input. The command decides where it is sent
-例: claude -p	e.g. claude -p
+例: claude -p --model haiku	e.g. claude -p --model haiku
 選んだコードと指摘を、このコマンドへ渡してよい	Allow the selected code and finding to be passed to this command
 オフの間は何も渡しません。コマンドを書き換えるとオフに戻ります	Nothing is passed while this is off. Editing the command turns it off
 明るい配色にする	Use the light theme
@@ -479,3 +479,115 @@ AI の提案 {} / {}	AI proposal {} / {}
 下の欄	Bottom Pane
 次を検索	Find next
 タブを閉じる	Close the tab
+この指摘を自動で直す	Fix this finding automatically
+回帰テストを作る	Write a regression test
+回答を待っています	Waiting for the answer
+回帰テストの案を待っています	Waiting for the regression test
+回帰テストの案です。確かめたい振る舞いになっているかを読んで、「採用」か「却下」を選びます	This is a draft regression test. Read whether it checks the behavior you want, then accept or reject it
+テストが変わりました。採用した修正を除いたコードで、もう一度確かめます	The tests changed. Check them again on the code without the accepted fix
+修正前に失敗したテスト {} 件が、合格に変わりました。変更と結果を見比べてから確定します	{} tests that failed before the fix now pass. Compare the changes and results, then confirm
+合格しましたが、修正前に失敗したテストがありません。直ったことの裏付けを作ります	It passed, but no test failed before the fix. Create evidence that the finding is fixed
+合格しました。ただし、修正前に失敗したテストがなく、直ったことの裏付けはありません。変更を読んで判断してください	It passed, but no test failed before the fix, so there is no evidence that the finding is fixed. Read the changes and decide
+いまのテストは、この指摘を捉えていません。直す前に、指摘を再現するテストを用意します	The current tests do not catch this finding. Prepare a test that reproduces it before fixing
+直す指摘を選んでください	Select a finding to fix
+自動で進めるには AI の設定が必要です。「設定」で選べます	Automatic fixing needs AI. Choose one in Settings
+報告された位置が、この作業領域にありません。コードの行を選んで紐付けてから進めてください	The reported location is not in this workspace. Select the lines and link them first
+別の指摘へ移ったため、自動の作業を止めました	Stopped the automatic work because you moved to another finding
+検証に合格しました。変更と結果を見比べてから、確認済みにしてください	Verification passed. Compare the changes and results, then confirm
+手数の上限に達したため、自動の作業を止めました	Stopped the automatic work at its step limit
+回帰テストの案を作るには AI の設定が必要です。「設定」で選べます	Writing a regression test needs AI. Choose one in Settings
+この指摘を再現する回帰テストを書く	Write a regression test that reproduces this finding
+回帰テストが通る最小の変更で、この指摘を直す	Repair this finding with the smallest change that passes the regression tests
+提案を結びつける指摘を選んでください	Select the finding this proposal belongs to
+指摘を再現するテストを作れませんでした。案は残しているので、直して使うか却下してください	Could not write a test that reproduces the finding. The draft is kept: edit it or reject it
+作り直しても検査に通りませんでした。提案は残しているので、読んで判断してください	The proposal still does not pass after retries. It is kept for you to read and decide
+自動で進めています。採用と確認は、必ずあなたが選びます。	Working automatically. Accepting and confirming are always up to you.
+自動で進めると、この指摘、該当するファイル、関係するファイル（最大 4 件）を AI に渡します。	Automatic fixing sends this finding, its file, and up to 4 related files to the AI.
+回帰テストの案	Draft regression test
+前の案は検査に通らず、理由を添えて {} 回直させた版です。	Earlier drafts did not pass. Corrections with the reasons attached: {}
+まだ動かしていません	Not run yet
+この提案は、いままで使っていなかった機能に触れます: {}。変更の中身を読んでから、試すかどうかを選んでください。	This proposal reaches capabilities the code did not use before: {}. Read the changes, then choose whether to try it.
+内容を読んだので試す	I have read it. Try it
+直していないコードで、このテストが失敗するかを確かめています…	Checking that this test fails on the code before the fix…
+指摘を再現できました。直していないコードで、次のテストが失敗します。	The finding is reproduced. These tests fail on the code before the fix.
+指摘を再現できていません。直していないコードでも、このテストは合格します。	The finding is not reproduced. This test passes even before the fix.
+このテストは実行できません。	This test cannot run.
+{}　{} 秒	{}  {} s
+指摘を再現するテストを書いています…	Writing a test that reproduces the finding…
+提案を書いています…	Writing the proposal…
+検査に通らなかったため、理由を添えて直させています（{} 回目 / {}）	It did not pass, so the reasons were sent back for another try ({} of {})
+渡した内容	Sent to the AI
+選択中の指摘（連絡先や鍵は伏せ字）	Selected finding (contacts and keys masked)
+この変更を提案にする	Turn these edits into a proposal
+裏付けあり: 修正前に失敗した {} 件のテストが、修正後に合格しました。	Evidence: tests that failed before the fix and pass after it: {}
+裏付けなし: 修正前に失敗したテストがないため、合格しても直ったことは示せません。	No evidence: no test failed before the fix, so passing does not show that it is fixed.
+テスト以外を変更する返答だったため、退けました	Rejected: the reply changed something other than tests
+応答に回帰テストがありません	The reply has no regression test
+回帰テストが長すぎるため、退けました	Rejected: the regression test is too long
+回帰テストの形式が正しくないため、退けました	Rejected: the regression test is not in the right form
+回帰テストが実際の環境に触れるため、退けました（{}）	Rejected: the regression test touches the real environment ({})
+同じ名前のテストがすでにあるため、退けました: {}	Rejected: a test with this name already exists: {}
+回帰テストの案を受け取りました（{}）	Received a draft regression test ({})
+{} を開いてから、もう一度検証してください	Open {} and verify again
+採用した変更が後の編集と重なっているため、修正前の姿を作れません: {}	Later edits overlap an accepted change, so the code before the fix cannot be rebuilt: {}
+利用者が確認しました（修正前に失敗し、修正後に合格したテスト {} 件）	Confirmed by the user (tests that failed before the fix and passed after it: {})
+利用者が確認しました（修正前に失敗したテストはなく、直ったことの裏付けはありません）	Confirmed by the user (no test failed before the fix, so there is no evidence that it is fixed)
+通信	Network
+外部プログラムの起動	Running programs
+OS の機能すべて	Every OS capability
+OS の機能	OS capabilities
+ファイルの読み書き	Files
+環境変数	Environment variables
+OS の低い層の機能	Low-level OS access
+Blood 以外で書かれた関数	Functions not written in Blood
+その他の権限	Other capabilities
+ファイルを開けません: {}	Cannot open the file: {}
+SARIF として読めません: {}	Cannot read as SARIF: {}
+結果の一覧がありません。指摘は 0 件として扱います	There is no result list. Treated as 0 findings
+報告元の道具では、対応不要として抑制されています	Suppressed in the tool that reported it
+規則の説明	About the rule
+規則	Rule
+値の流れ	Data flow
+権限の一覧	Capabilities
+権限	Access
+診断結果を取り込む（Strix、SARIF）	Import results (Strix, SARIF)
+診断結果が見つかりません。Strix の実行結果（run.json / vulnerabilities.json）か、SARIF（.sarif）を選んでください	No results found. Choose a Strix run (run.json / vulnerabilities.json) or a SARIF file (.sarif)
+Strix の実行結果のフォルダか、SARIF のファイル	A Strix run folder or a SARIF file
+Strix の実行結果か SARIF のファイルを取り込むと、ここに指摘が並びます。元のファイルは変更しません。	Import a Strix run or a SARIF file to list findings here. The original files are not changed.
+関数 {} 個のうち {} 個は、OS の機能に触れません。	Of {} functions, {} do not touch the OS.
+指摘 {}	Findings {}
+OS の機能に触れる関数はありません。	No function touches the OS.
+{} は構文を読み取れないため、含めていません。	{} is left out because its syntax cannot be read.
+影響範囲（コンパイラによる）	Impact (from the compiler)
+呼び出し元 {}・届くテスト {}	Callers {} · Tests that reach it {}
+この関数に届くテストがありません。	No test reaches this function.
+ほか {} 件	{} more
+呼び出し元を調べています…	Looking up callers…
+呼び出し元を調べられませんでした。コードに型の誤りがあると、調べられません。	Could not look up callers. This fails while the code has type errors.
+呼び出し元は、このフォルダを信頼すると調べられます。	Callers can be looked up once you trust this folder.
+裏付けなし: 修正前に失敗し、修正後に合格したテストはありません。	No evidence: no test failed before the fix and passed after it.
+裏付けあり: 修正前に失敗し、修正後に合格したテストが {} 件あります。	Evidence: tests that failed before the fix and passed after it: {}
+回帰テスト	Regression test
+このファイル内を置換	Replace in this file
+次の同じ語も選ぶ	Add next occurrence
+同じ語をすべて選ぶ	Select all occurrences
+行を上へ動かす	Move line up
+行を下へ動かす	Move line down
+行を上に複製	Copy line up
+行を下に複製	Copy line down
+行を削除	Delete line
+対応する括弧へ	Go to matching bracket
+前の場所へ戻る	Go back
+次の場所へ進む	Go forward
+置き換える文字列	Replace with
+置換して次へ	Replace and next
+すべて置換	Replace all
+同じ文字列は、ほかにありません	There are no more occurrences
+一致する箇所はありません	No matches
+{} 件を置き換えました。⌘Z で一度に戻せます	Replaced {}. ⌘Z undoes them all at once
+添えるファイル: {}	Also sent: {}
+コードについて質問（@ でファイルを添える）	Ask about the code (@ adds a file)
+標準入出力	Standard input and output
+（{} か所を編集中）	 ({} cursors)
+案を写しで確かめています。結果が出たら、採用か却下を選べます	Checking the draft in a copy. You can accept or reject it once the result is in
+{} は大きすぎるため、渡していません	{} is too large, so it was not sent

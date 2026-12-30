@@ -1,0 +1,41 @@
+namespace hemostat.app
+
+test "質問欄の @ でファイルを選んで添えられ、渡すものはすべて画面に出る" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.a.set.engine = .Command
+        r.a.set.command = "model"
+        r.a.set.consent = true
+        r.press("cmd+l")
+        r.typed("これは @pack")
+        assert r.a.mentions().contains("package.blood") && r.sees("package.blood")
+        // 訳さない印が、等幅の文字にそのまま出ない。
+        assert !r.sees("\u{E000}")
+        r.press("enter")
+        assert r.a.ask.text() == "これは @package.blood " && r.a.mentions().is_empty() && r.a.talk is .None
+        assert r.sees("添えるファイル") && r.a.extra().contains("package.blood")
+        r.typed("と関係しますか")
+        r.press("enter")
+        let .Some(k) = r.a.talk else { assert false; return }
+        // 画面に出したものと、実際に渡すものが一致する。
+        assert k.ask.parts.any { p => p.path == "package.blood" }
+        for p in k.ask.parts { assert p.path == k.ask.path || p.path == "package.blood" }
+        for p in k.ask.refs { assert p.path == "src/log_tests.blood" }
+    }
+}
+
+test "長い質問は折り返し、範囲はすべての文字を重なりなく覆う" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        let s = std.text.repeat("折り返す長い質問 abc ", 12)
+        let rows = rows_of(r.f.m, s, 260.0)
+        let at: u64 = 0
+        for x in rows { assert x.0 == at && x.1 > x.0; at = x.1 }
+        assert at == s.len() && rows.len() > 3
+        r.press("cmd+l")
+        r.typed(s)
+        assert r.f.cuts.is_empty() && r.f.clashes().is_empty()
+        r.press("cmd+a back")
+        assert r.a.ask.text().is_empty() && rows_of(r.f.m, "", 100.0).len() == 1
+    }
+}

@@ -1,0 +1,183 @@
+/// 行単位の編集、括弧の組、語の一致。どれも 1 つの文書だけを相手にする。
+namespace hemostat.input
+
+/// 選択した行を 1 行分だけ上か下へ動かす。端では何もしない。
+pub fn move_lines(mut d: hemo.text.Doc, down: bool, now: u64) {
+    let (a, b) = d.selected_lines()
+    let last = d.lines.len() - 1
+    if if down { b >= last } else { a == 0 } { return }
+    let from = if down { a } else { a - 1 }
+    let to = if down { b + 1 } else { b }
+    let body = std.text.join([d.lines[i].clone() for i in a..(b + 1)], "\n")
+    let text: str = if down { "${d.lines[b + 1]}\n${body}" } else { "${body}\n${d.lines[a - 1]}" }
+    let s = d.sel
+    d.replace_many([(hemo.text.Range { start: hemo.text.pos(from, 0), end: hemo.text.pos(to, d.line_len(to)) }, text)], .Some(hemo.text.Sel { anchor: stepped(s.anchor, down), caret: stepped(s.caret, down) }), now)
+}
+
+priv fn stepped(p: hemo.text.Pos, down: bool) -> hemo.text.Pos { hemo.text.pos(if down { p.line + 1 } else { p.line - std.num.min(p.line, 1) }, p.col) }
+
+/// 選択した行を複製する。`down` なら複製した方へカーソルを移す。
+pub fn copy_lines(mut d: hemo.text.Doc, down: bool, now: u64) {
+    let (a, b) = d.selected_lines()
+    let body = std.text.join([d.lines[i].clone() for i in a..(b + 1)], "\n")
+    let at = hemo.text.pos(b, d.line_len(b))
+    let n = if down { b + 1 - a } else { 0 }
+    let s = d.sel
+    d.replace_many([(hemo.text.Range { start: at, end: at }, "\n${body}")], .Some(hemo.text.Sel { anchor: hemo.text.pos(s.anchor.line + n, s.anchor.col), caret: hemo.text.pos(s.caret.line + n, s.caret.col) }), now)
+}
+
+pub fn drop_lines(mut d: hemo.text.Doc, now: u64) {
+    let (a, b) = d.selected_lines()
+    let col = d.sel.caret.col
+    let last = d.lines.len() - 1
+    // 最後の行を消すときは、前の行の改行ごと消す。
+    let r = if b < last { hemo.text.Range { start: hemo.text.pos(a, 0), end: hemo.text.pos(b + 1, 0) } }
+        else if a > 0 { hemo.text.Range { start: hemo.text.pos(a - 1, d.line_len(a - 1)), end: d.end() } }
+        else { hemo.text.Range { start: hemo.text.Pos {}, end: d.end() } }
+    d.replace_many([(r, "")], .Some(hemo.text.Sel.at(hemo.text.pos(a, col))), now)
+}
+
+// ---- 括弧 ----
+
+priv fn closer(b: u8) -> Option<u8> { match b { '(' => .Some(')'), '[' => .Some(']'), '{' => .Some('}'), _ => .None } }
+priv fn opener(b: u8) -> Option<u8> { match b { ')' => .Some('('), ']' => .Some('['), '}' => .Some('{'), _ => .None } }
+
+/// 文字列とコメントの中か。中では括弧を補わず、対応も探さない。
+priv fn quiet(s: str, block: bool, blood: bool, col: u64) -> bool {
+    let b = block
+    for k in hemostat.lexer.lex(s, mut b, blood) {
+        if k.from >= col { break }
+        if k.kind is .Comment && col <= k.to { return true }
+        if k.kind is .Str && col < k.to { return true }
+    }
+    false
+}
+priv fn inside(blocks: Vec<bool>, l: u64) -> bool { if l < blocks.len() { blocks[l] } else { false } }
+
+/// 1 文字の入力。括弧と引用符は組にし、すでに閉じてあれば通り過ぎる。補ったか通り過ぎたら true。
+pub fn pair(mut d: hemo.text.Doc, s: str, blocks: Vec<bool>, blood: bool, now: u64) -> bool {
+    if s.len() != 1 { return false }
+    let c = s.byte(0)
+    let quote = c == '"'
+    let end: u8 = if quote { '"' } else { closer(c) ?? 0u8 }
+    let r = d.sel.range()
+    if !r.is_empty() {
+        // 選択した範囲を囲む。
+        if end == 0u8 || r.start.line != r.end.line { return false }
+        let _ = d.replace(r, "${s}${d.slice(r)}${std.text.from_scalar(end.to_u32())}", .Other, now)
+        d.sel = hemo.text.Sel { anchor: hemo.text.pos(r.start.line, r.start.col + 1), caret: hemo.text.pos(r.end.line, r.end.col + 1) }
+        return true
+    }
+    let p = r.start
+    let line = d.line(p.line).to_owned()
+    let next: u8 = if p.col < line.len() { line.byte(p.col) } else { 0u8 }
+    if next == c && (quote || opener(c) is .Some(_)) {
+        // 行の中で足りているときだけ通り過ぎる。足りないなら、そのまま打つ。
+        let opens = if quote { 0 } else { count(line, opener(c) ?? 0u8) }
+        let closes = count(line, c)
+        if if quote { closes % 2 == 0 && quiet(line, inside(blocks, p.line), blood, p.col) } else { closes >= opens } {
+            d.sel = hemo.text.Sel.at(hemo.text.pos(p.line, p.col + 1))
+            return true
+        }
+    }
+    if end == 0u8 || quiet(line, inside(blocks, p.line), blood, p.col) { return false }
+    if !(next == 0u8 || next == ' ' || next == ',' || next == ';' || opener(next) is .Some(_)) { return false }
+    if quote && p.col > 0 { let b = line.byte(p.col - 1); if b == '"' || b == '\\' || hemostat.lexer.is_word(b) { return false } }
+    let _ = d.replace(r, "${s}${std.text.from_scalar(end.to_u32())}", .Typing, now)
+    d.sel = hemo.text.Sel.at(hemo.text.pos(p.line, p.col + 1))
+    true
+}
+priv fn count(s: str, b: u8) -> u64 { let n: u64 = 0; for i in 0..s.len() { if s.byte(i) == b { n += 1 } }; n }
+
+/// 空の組の間で消すときは、両方を消す。
+pub fn unpair(mut d: hemo.text.Doc, now: u64) -> bool {
+    let p = d.sel.caret
+    let s = d.line(p.line)
+    if !d.sel.is_empty() || p.col == 0 || p.col >= s.len() { return false }
+    let a = s.byte(p.col - 1)
+    let b = s.byte(p.col)
+    if !(a == '"' && b == '"' || (closer(a) ?? 0u8) == b && b != 0u8) { return false }
+    let _ = d.replace(hemo.text.Range { start: hemo.text.pos(p.line, p.col - 1), end: hemo.text.pos(p.line, p.col + 1) }, "", .Other, now)
+    true
+}
+
+const REACH: u64 = 1500
+
+/// カーソルに接した括弧と、その相手。
+pub fn partner(d: hemo.text.Doc, blocks: Vec<bool>, blood: bool) -> Option<(hemo.text.Pos, hemo.text.Pos)> {
+    let p = d.sel.caret
+    let s = d.line(p.line)
+    for col in [p.col, p.col - std.num.min(p.col, 1)] {
+        if col >= s.len() || (col == p.col - std.num.min(p.col, 1) && p.col == 0 && col != 0) { continue }
+        let c = s.byte(col)
+        let fwd = closer(c)
+        let back = opener(c)
+        if fwd is .None && back is .None || quiet(s, inside(blocks, p.line), blood, col + 1) { continue }
+        let other = fwd ?? back ?? 0u8
+        if scan(d, blocks, blood, hemo.text.pos(p.line, col), c, other, fwd is .Some(_)) is .Some(q) { return .Some((hemo.text.pos(p.line, col), q)) }
+        return .None
+    }
+    .None
+}
+priv fn scan(d: hemo.text.Doc, blocks: Vec<bool>, blood: bool, from: hemo.text.Pos, me: u8, other: u8, down: bool) -> Option<hemo.text.Pos> {
+    let deep: u64 = 0
+    let l = from.line
+    for _ in 0u64..REACH {
+        let s = d.line(l)
+        let at: Vec<u64> = []
+        for i in 0..s.len() {
+            let b = s.byte(i)
+            if b != me && b != other { continue }
+            if l == from.line && (if down { i < from.col } else { i > from.col }) { continue }
+            at.push(i)
+        }
+        if !at.is_empty() {
+            let hide = quiets(s, inside(blocks, l), blood)
+            for k in 0..at.len() {
+                let i = if down { at[k] } else { at[at.len() - 1 - k] }
+                if hide.any({ h => i >= h.0 && i < h.1 }) { continue }
+                if s.byte(i) == me { deep += 1 } else { deep -= std.num.min(deep, 1); if deep == 0 { return .Some(hemo.text.pos(l, i)) } }
+            }
+        }
+        if down { l += 1; if l >= d.lines.len() { return .None } } else { if l == 0 { return .None }; l -= 1 }
+    }
+    .None
+}
+priv fn quiets(s: str, block: bool, blood: bool) -> Vec<(u64, u64)> {
+    let b = block
+    let out: Vec<(u64, u64)> = []
+    for k in hemostat.lexer.lex(s, mut b, blood) { if k.kind is .Comment || k.kind is .Str { out.push((k.from, k.to)) } }
+    move out
+}
+
+// ---- 語の一致 ----
+
+/// `s` の中の `w`。`whole` なら、前後が語の続きでないものだけ。
+pub fn places(s: str, w: str, whole: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if w.is_empty() { return move out }
+    let p: u64 = 0
+    loop {
+        let h: Option<u64> = try std.text.find_from(s, w, p)
+        let .Some(c) = h else { break }
+        let e = c + w.len()
+        if !whole || (c == 0 || !hemostat.lexer.is_word(s.byte(c - 1))) && (e >= s.len() || !hemostat.lexer.is_word(s.byte(e))) { out.push(c) }
+        p = e
+    }
+    move out
+}
+
+/// 同じ語に印を付けるための語。選択がなければカーソルの下の語、あれば 1 行に収まる選択。
+pub fn echo(d: hemo.text.Doc) -> (str, bool) {
+    if d.sel.is_empty() {
+        let r = word_at(d, d.sel.caret)
+        let w = d.slice(r)
+        return if w.len() < 2 || std.text.is_ascii_digit(w.byte(0)) { ("", true) } else { (move w, true) }
+    }
+    let r = d.sel.range()
+    if r.start.line != r.end.line || r.end.col - r.start.col > 200 { return ("", false) }
+    let w = d.slice(r)
+    if w.trim_view().len() < 2 { return ("", false) }
+    let whole = word_at(d, r.start) == r
+    (move w, whole)
+}

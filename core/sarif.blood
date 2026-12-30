@@ -1,0 +1,218 @@
+/// SARIF 2.1.0 の診断結果を読み取り専用で読む。CodeQL、Semgrep など、多くの道具が書き出せる共通の形式。
+/// 報告書の中身は信頼しない。リンクもコマンドも、文字として扱うだけにする。
+namespace hemo.sarif
+
+priv const MAX_FINDINGS: u64 = 20000
+
+pub fn is_name(name: str) -> bool { let n = std.text.ascii_lower_str(name); n.ends_with(".sarif") || n.ends_with(".sarif.json") }
+
+/// ファイルそのもの、またはフォルダの直下にある SARIF。
+pub fn discover(at: str) -> Vec<str> needs { std.sys.Fs } {
+    let name: str = std.path.file_name(at) ?? ""
+    if is_name(name) && (std.sys.Fs.list(at) catch { std.sys.IoError { .. } => [] }).is_empty() { return [at.clone()] }
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(at) catch { std.sys.IoError { .. } => [] } { if is_name(e.name) && !(e.kind is .Dir) { out.push(std.path.join(at, e.name)) } }
+    out.sort()
+    move out
+}
+
+pub fn load(path: str, root: str) -> Vec<hemo.strix.Import> needs { std.sys.Fs } fails { hemo.strix.Unreadable } {
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => fail hemo.strix.Unreadable { message: "ファイルを開けません: ${path}" } }
+    let bytes = std.sys.Fs.read_regular_bounded(real, hemo.strix.MAX_BYTES) catch {
+        std.sys.IoError { .. } => fail hemo.strix.Unreadable { message: "読み取れません（通常のファイルではないか、64 MB を超えています）: ${path}" }
+    }
+    parse(std.path.parent(real) ?? "/", std.path.file_name(real) ?? "sarif", root, std.text.from_utf8_lossy(bytes.view_of()))?
+}
+
+pub fn parse(source: str, name: str, root: str, text: str) -> Vec<hemo.strix.Import> fails { hemo.strix.Unreadable } {
+    let doc = std.json.Doc.parse(if text.starts_with("\u{FEFF}") { text[3..text.len()].clone() } else { text.clone() }) catch { std.json.Bad { .. } => fail hemo.strix.Unreadable { message: "SARIF として読めません: ${name}" } }
+    let r = doc.root()
+    let .Some(runs) = r.get("runs") else { fail hemo.strix.Unreadable { message: "SARIF として読めません: ${name}" } }
+    if !runs.is_array() { fail hemo.strix.Unreadable { message: "SARIF として読めません: ${name}" } }
+    let out: Vec<hemo.strix.Import> = []
+    let it = runs.elems()
+    let k: u64 = 0
+    while it.next(runs) is .Some(run) {
+        k += 1
+        let rules = rules_of(run)
+        let tool = at(run, "tool/driver/name")
+        let label = if runs.len() > 1 { "${name}#${k}" } else { name.clone() }
+        let x = hemo.strix.Import { run: hemo.strix.Run { source: source.clone(), name: move label, status: "completed", targets: if tool.is_empty() { [] } else { [tool.clone()] } } }
+        if run.get("results") is .Some(rs) && rs.is_array() {
+            let seen: Map<str, u64> = Map.new()
+            let jt = rs.elems()
+            let i: u64 = 0
+            while jt.next(rs) is .Some(e) { i += 1; add(e, i, rules, tool, root, mut seen, mut x) }
+        } else { x.run.warnings.push("結果の一覧がありません。指摘は 0 件として扱います") }
+        x.run.restored = x.findings.len()
+        out.push(move x)
+    }
+    move out
+}
+
+/// `a/b/0/c` のように、たどる鍵を並べて文字列を取り出す。途中が欠けていれば空。
+priv fn at(n: std.json.DocNode, path: str) -> str {
+    if path.is_empty() { return if n.is_number() { std.text.from_utf8_lossy(n.raw_bytes()) } else { n.as_str() ?? "" } }
+    let cut = hemo.find(path, "/") ?? path.len()
+    let head: str = path[0..cut].clone()
+    let rest: str = path[std.num.min(cut + 1, path.len())..path.len()].clone()
+    if n.is_array() { let i = std.text.parse_u64(head) catch { _ => { return "" } }; if n.at(i) is .Some(x) { return at(x, rest) }; return "" }
+    if n.get(head) is .Some(x) { at(x, rest) } else { "" }
+}
+priv fn num(n: std.json.DocNode, path: str) -> u64 { std.text.parse_u64(at(n, path)) catch { _ => 0 } }
+
+/// 規則の説明のうち、指摘に写すもの。
+priv struct Rule { id: str, short: str, full: str, help: str, level: str, score: str, cwe: str }
+priv fn rules_of(run: std.json.DocNode) -> Vec<Rule> {
+    let out: Vec<Rule> = []
+    let .Some(t) = run.get("tool") else { return move out }
+    if t.get("driver") is .Some(d) { rules_in(d, mut out) }
+    // 規則を追加の部品に置く道具もある。番号は driver のものを指すので、後ろに並べる。
+    if t.get("extensions") is .Some(xs) && xs.is_array() { let it = xs.elems(); while it.next(xs) is .Some(x) { rules_in(x, mut out) } }
+    move out
+}
+priv fn rules_in(part: std.json.DocNode, mut out: Vec<Rule>) {
+    let .Some(rs) = part.get("rules") else { return }
+    if !rs.is_array() { return }
+    let it = rs.elems()
+    while it.next(rs) is .Some(r) {
+        out.push(Rule {
+            id: at(r, "id"), short: at(r, "shortDescription/text").trim(), full: at(r, "fullDescription/text").trim(), help: at(r, "help/text").trim()
+            level: at(r, "defaultConfiguration/level"), score: at(r, "properties/security-severity"), cwe: cwe(r)
+        })
+    }
+}
+priv fn rule_of(rules: Vec<Rule>, id: str, e: std.json.DocNode) -> Rule {
+    if e.get("ruleIndex") is .Some(v) { if v.as_u64() is .Some(i) { if i < rules.len() && (rules[i].id == id || id.is_empty()) { return rules[i].clone() } } }
+    for r in rules { if r.id == id { return r.clone() } }
+    Rule { id: id.clone(), short: "", full: "", help: "", level: "", score: "", cwe: "" }
+}
+
+priv fn add(e: std.json.DocNode, index: u64, rules: Vec<Rule>, tool: str, root: str, mut seen: Map<str, u64>, mut out: hemo.strix.Import) {
+    if !e.is_object() { out.run.skipped += 1; if out.run.warnings.len() < 200 { out.run.warnings.push("${index} 件目は指摘の形式ではないため除きました") }; return }
+    if out.findings.len() >= MAX_FINDINGS { out.run.skipped += 1; return }
+    // 抑制済みと、問題なしの結果は、指摘として並べない。
+    let kind = at(e, "kind")
+    if kind == "pass" || kind == "notApplicable" { return }
+    let hidden = if e.get("suppressions") is .Some(s) { s.is_array() && s.len() > 0 } else { false }
+    let raw = std.text.from_utf8_lossy(e.raw_bytes())
+    let id = at(e, "ruleId")
+    if id.is_empty() { id = at(e, "rule/id") }
+    let rule = rule_of(rules, id, e)
+    if id.is_empty() { id = rule.id.clone() }
+    let message = at(e, "message/text").trim()
+    let name = if !rule.short.is_empty() { rule.short.clone() } else if !message.is_empty() { message.split("\n")[0].clone() } else if !id.is_empty() { id.clone() } else { "（題名なし）" }
+    let f = hemo.finding.Finding { key: "", source: out.run.source.clone(), run: out.run.name.clone(), id: "", title: move name, digest: hemo.digest(raw) }
+    f.severity = severity(e, rule)
+    places(e, root, mut f)
+    let where: str = if f.locations.is_empty() { "" } else { "${f.locations[0].file}:${f.locations[0].start}" }
+    // 同じ規則が同じ行で複数回出ることがあるので、通し番号で分ける。
+    let print = print_of(e)
+    let base = "${if id.is_empty() { "no-rule" } else { id.clone() }}@${if print.is_empty() { where.clone() } else { print.clone() }}"
+    let n = seen.lookup(base) ?? 0
+    seen.insert(base.clone(), n + 1)
+    f.id = if n == 0 { base.clone() } else { "${base}#${n + 1}" }
+    f.key = hemo.finding.key(out.run.source, out.run.name, f.id)
+    if hidden { f.notes.push("報告元の道具では、対応不要として抑制されています") }
+    section(mut f, "説明", message)
+    if rule.full != message && rule.full != rule.short { section(mut f, "規則の説明", rule.full) }
+    if rule.help != rule.full { section(mut f, "修正方針", rule.help) }
+    fact(mut f, "規則", id)
+    fact(mut f, "報告元", tool)
+    fact(mut f, "CWE", rule.cwe)
+    fact(mut f, "CVSS", rule.score)
+    out.findings.push(move f)
+}
+priv fn section(mut f: hemo.finding.Finding, name: str, body: str) { if !body.is_empty() { f.sections.push(hemo.finding.Section { name: name.clone(), body: body.clone() }) } }
+priv fn fact(mut f: hemo.finding.Finding, name: str, body: str) { if !body.is_empty() { f.facts.push(hemo.finding.Section { name: name.clone(), body: body.clone() }) } }
+
+/// 行が動いても同じ指摘と分かるよう、道具が付けた指紋を優先する。
+priv fn print_of(e: std.json.DocNode) -> str {
+    for k in ["fingerprints", "partialFingerprints"] {
+        if e.get(k) is .Some(o) && o.is_object() {
+            let raw = std.text.from_utf8_lossy(o.raw_bytes())
+            if raw.len() > 4 { return hemo.digest(raw)[0..12].clone() }
+        }
+    }
+    ""
+}
+
+/// 数値の深刻度があれば CVSS の区分に従い、なければ level から決める。
+priv fn severity(e: std.json.DocNode, rule: Rule) -> hemo.finding.Severity {
+    let x: f64 = std.num.parse_f64(rule.score) catch { _ => -1.0 }
+    if x >= 0.0 {
+        return if x >= 9.0 { .Critical } else if x >= 7.0 { .High } else if x >= 4.0 { .Medium } else if x > 0.0 { .Low } else { .Info }
+    }
+    let level = at(e, "level")
+    if level.is_empty() { level = rule.level.clone() }
+    match level { "error" => .High, "note" => .Low, "none" => .Info, _ => .Medium }
+}
+
+priv fn cwe(rule: std.json.DocNode) -> str {
+    let .Some(p) = rule.get("properties") else { return "" }
+    let .Some(ts) = p.get("tags") else { return "" }
+    if !ts.is_array() { return "" }
+    let out: Vec<str> = []
+    let it = ts.elems()
+    while it.next(ts) is .Some(t) {
+        let s = std.text.ascii_lower_str(t.as_str() ?? "")
+        let .Some(q) = hemo.find(s, "cwe-") else { continue }
+        let k = q + 4
+        while k < s.len() && std.text.is_ascii_digit(s.byte(k)) { k += 1 }
+        let digits: str = s[q + 4..k].clone()
+        while digits.len() > 1 && digits.starts_with("0") { digits = digits[1..digits.len()].clone() }
+        let c = "CWE-${digits}"
+        if !digits.is_empty() && !out.contains(c) { out.push(move c) }
+    }
+    std.text.join(out, ", ")
+}
+
+priv fn places(e: std.json.DocNode, root: str, mut f: hemo.finding.Finding) {
+    if e.get("locations") is .Some(ls) && ls.is_array() { let it = ls.elems(); while it.next(ls) is .Some(l) { place(l, root, "", mut f) } }
+    // 値の流れ。最初の 1 本だけを、順番が分かる形で加える。
+    let .Some(cf) = e.get("codeFlows") else { return }
+    let .Some(c) = cf.at(0) else { return }
+    let .Some(tf) = c.get("threadFlows") else { return }
+    let .Some(t) = tf.at(0) else { return }
+    let .Some(ls) = t.get("locations") else { return }
+    if !ls.is_array() { return }
+    let it = ls.elems()
+    let n: u64 = 0
+    while it.next(ls) is .Some(l) {
+        n += 1
+        if n > 20 { break }
+        let why = at(l, "location/message/text")
+        if l.get("location") is .Some(x) { place(x, root, "${n}. ${if why.is_empty() { "値の流れ" } else { move why }}", mut f) }
+    }
+}
+
+priv fn place(l: std.json.DocNode, root: str, label: str, mut f: hemo.finding.Finding) {
+    let file = decode(at(l, "physicalLocation/artifactLocation/uri"))
+    if file.is_empty() { return }
+    if file.starts_with("file://") { file = file[7..file.len()].clone() }
+    if file.starts_with("${root}/") { file = file[root.len() + 1..file.len()].clone() }
+    if file.starts_with("./") { file = file[2..file.len()].clone() }
+    if !hemo.paths.is_safe(file) { f.notes.push("作業領域の外を指す位置を除きました"); return }
+    let start = num(l, "physicalLocation/region/startLine")
+    let end = std.num.max(num(l, "physicalLocation/region/endLine"), start)
+    // 終わりが次の行の先頭なら、その行は含まない。
+    if end > start && num(l, "physicalLocation/region/endColumn") == 1 { end -= 1 }
+    if start == 0 { f.notes.push("${file} の行番号がありません") }
+    if f.locations.any({ x => x.file == file && x.start == start && x.end == end }) { return }
+    // 引用は行の一部のことがある。1 行に収まるときだけ照合に使う。
+    f.locations.push(hemo.finding.Location { file: move file, start, end, snippet: at(l, "physicalLocation/region/snippet/text"), label: label.clone() })
+}
+priv fn decode(u: str) -> str {
+    if !u.contains("%") { return u.clone() }
+    let raw: Vec<u8> = []
+    let i: u64 = 0
+    while i < u.len() {
+        if u.byte(i) == '%' && i + 3 <= u.len() && u.is_char_boundary(i + 1) && u.is_char_boundary(i + 3) {
+            let v = std.num.parse_u64_radix(u[i + 1..i + 3], 16u8) catch { _ => 256 }
+            if v < 256 { raw.push(v.to_u8()); i += 3; continue }
+        }
+        raw.push(u.byte(i))
+        i += 1
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}

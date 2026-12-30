@@ -68,7 +68,7 @@ def main():
         if ja.count("{}") != en.count("{}"): bad.append(f"差し込みの数が違う: {ja}")
         if JA.search(en.replace("日本語", "")): bad.append(f"訳に日本語が残っている: {ja}")
         table[ja] = en
-    files = [root / x for x in ("app/app.blood", "app/view.blood", "app/menu.blood", "app/main.blood", "core/demo.blood", "core/finding.blood", "core/verify.blood", "core/ai.blood", "core/local.blood", "core/session.blood", "core/store.blood", "core/strix.blood", "core/report.blood")]
+    files = [root / x for x in ("app/app.blood", "app/flow.blood", "app/multi.blood", "app/mention.blood", "app/reach.blood", "app/view.blood", "app/menu.blood", "app/main.blood", "core/demo.blood", "core/finding.blood", "core/verify.blood", "core/ai.blood", "core/local.blood", "core/session.blood", "core/store.blood", "core/strix.blood", "core/report.blood", "core/guard.blood", "core/map.blood", "core/sarif.blood")]
     for s in collect(files):
         if s not in table and not SKIP.search(s): bad.append(f"訳がない: {s!r}")
     q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$")

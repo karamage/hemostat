@@ -1,2 +1,2 @@
-{"lines": 9998, "findings": 1000, "typing_ms": {"n": 200, "p50": 15.7, "p95": 19.1, "max": 24.3}, "select_ms": {"n": 100, "p50": 13.9, "p95": 16.4, "max": 17.6}, "demo_script_s": {"runs": [1.57, 1.56, 1.6, 1.55, 1.57], "median": 1.57}, "machine": "MacBookAir10,1 macOS 26.3.1"}
+{"lines": 9998, "findings": 1000, "typing_ms": {"n": 200, "p50": 15.1, "p95": 18.7, "max": 26.4}, "select_ms": {"n": 100, "p50": 13.3, "p95": 16.0, "max": 17.9}, "demo_script_s": {"runs": [1.99, 2.02, 2.0, 2.03, 2.02], "median": 2.02}, "machine": "MacBookAir10,1 macOS 26.3.1"}
 ok

@@ -26,13 +26,13 @@ pub enum Cmd {
 pub struct Hit<A> { pub r: R, pub act: A, pub key: str, pub label: str, pub pointer: Pointer, pub stop: bool, pub clip: Option<R> = .None }
 
 /// 書体ごとの ASCII の送り幅。全角は 1em とみなす。
-pub struct Metrics { pub en: bool = false, pub tables: Vec<Table> = [], pub mono_w: f32 = 0.6012, pub ascent: f32 = 0.95 }
+pub struct Metrics { pub en: bool = false, pub tables: Vec<Table> = [], pub mono_w: f32 = 0.6012, pub wide: f32 = 1.0, pub ascent: f32 = 0.95 }
 pub struct Table { pub face: Face, pub size: f32, pub adv: Vec<f32>, pub wide: f32, pub marks: Vec<f32> = [] }
 /// 送り幅を個別に測る記号
-const MARKS: str = "⌘⇧⌥↩↓↑→✓✕–−…・■"
+const MARKS: str = "⌘⇧⌥⌃↩↓↑→✓✕–−…・■"
 
 /// 画面の文言として描くときの文字列。等幅で描くコードは訳さない。
-pub fn Metrics.say(m: Metrics, s: str, face: Face) -> str { if face is .Mono || face is .MonoBold { s.clone() } else { hemo.words.say(s, m.en) } }
+pub fn Metrics.say(m: Metrics, s: str, face: Face) -> str { hemo.words.say(s, m.en && !(face is .Mono || face is .MonoBold)) }
 pub fn Metrics.width(m: Metrics, s: str, size: f32, face: Face) -> f32 { m.advance(m.say(s, face), size, face) }
 /// 訳さずに測る。
 pub fn Metrics.advance(m: Metrics, s: str, size: f32, face: Face) -> f32 {
@@ -212,6 +212,36 @@ priv fn face_id(x: Face) -> u8 {
     match x { .Regular => ui.FACE_REGULAR, .Medium => ui.FACE_MEDIUM, .Bold => ui.FACE_SEMIBOLD, .Mono => ui.FACE_USER, .MonoBold => ui.FACE_USER + 1u8 }
 }
 
+priv fn put_text(mut v: ui.View<u8>, r: R, s: str, size: f32, face: Face, ink: Ink) {
+    let _ = v.paint_text(s, ui.PaintText {
+        at: ui.Rect.new(r.x, r.y, r.w, r.h), color: ui.Color.from_rgb(ink.rgb, ink.a)
+        font: ui.Font { face: face_id(face), size_pt: size, explicit_face: true }
+    })
+}
+
+/// 等幅の文字列を、実際に描く単位に分ける。全角の字は 2 桁の中央に置き、カーソルや選択とずれないようにする。
+/// 返すのは、範囲と、左端からのずれ。
+pub fn cells(s: str, cell: f32, wide: f32) -> Vec<(u64, u64, f32)> {
+    let out: Vec<(u64, u64, f32)> = []
+    let i: u64 = 0
+    let col: u64 = 0
+    while i < s.len() {
+        if s.byte(i) < 128 {
+            let from = i
+            while i < s.len() && s.byte(i) < 128 { i += 1 }
+            out.push((from, i, col.to_f32() * cell))
+            col += i - from
+        } else {
+            let next = std.text.next_grapheme(s, i)
+            let n = std.num.max(std.text.str_width_range(s, i, next), 1)
+            out.push((i, next, col.to_f32() * cell + if n == 2 { std.num.max((cell * 2.0 - wide) / 2.0, 0.0) } else { 0.0 }))
+            col += n
+            i = next
+        }
+    }
+    move out
+}
+
 pub fn paint<A>(f: Frame<A>, mut v: ui.View<u8>) {
     v.stack("root", ui.Box.fill()) { mut v =>
         let i: u64 = 0
@@ -228,10 +258,9 @@ pub fn paint<A>(f: Frame<A>, mut v: ui.View<u8>) {
                 }
                 for c in l {
                     if c is .Text { r, text, size, face, ink } {
-                        let _ = v.paint_text(text, ui.PaintText {
-                            at: ui.Rect.new(r.x, r.y, r.w, r.h), color: ui.Color.from_rgb(ink.rgb, ink.a)
-                            font: ui.Font { face: face_id(face), size_pt: size, explicit_face: true }
-                        })
+                        if face is .Mono || face is .MonoBold {
+                            for g in cells(text, f.m.mono_w * size, size * f.m.wide) { put_text(mut v, rect(r.x + g.2, r.y, r.w, r.h), text[g.0..g.1], size, face, ink) }
+                        } else { put_text(mut v, r, text, size, face, ink) }
                     }
                 }
             }
@@ -257,5 +286,7 @@ pub fn measure(mut sh: ui.Window) -> Metrics needs { ui.WindowHost } {
     }
     let w = sh.measure_text("MMMMMMMMMMMMMMMMMMMM", 13.0, ui.FACE_USER, "") / 20.0 / 13.0
     if w > 0.4 && w < 0.8 { m.mono_w = w }
+    let z = sh.measure_text("連絡先を伏せる確認", 13.0, ui.FACE_USER, "") / 9.0 / 13.0
+    if z > 0.8 && z < 1.3 { m.wide = z }
     move m
 }

@@ -54,3 +54,24 @@ test "expected strings are read from regression tests" {
     let e = expectations("t", "test \"n\" {\n    assert line(e) == \"k=\\\"v\\\"\"\n    assert x == 3\n}")
     assert e.len() == 1 && e[0].value == "k=\"v\"" && e[0].line == 2 && e[0].name == "n"
 }
+
+fn ran(name: str, o: Outcome) -> Case { Case { name: name.clone(), outcome: o, path: "a_tests.blood" } }
+
+test "裏付けになるのは、修正前に失敗して修正後に合格したテストだけ" {
+    let a = Result { check: .Passed, tests: .Failed, cases: [ran("x", .Failed), ran("y", .Passed)] }
+    let b = Result { check: .Passed, tests: .Passed, cases: [ran("x", .Passed), ran("y", .Passed), ran("z", .Passed)] }
+    assert proven(a, b) == ["x"]
+    assert proven(b, b).is_empty() && proven(a, a).is_empty()
+    // 型検査が通っていなければ、修正前に失敗した理由が指摘のせいとは言えない。
+    let c = Result { check: .Failed, tests: .NotRun, cases: [ran("x", .Failed)] }
+    assert proven(c, b).is_empty()
+}
+
+test "再現できたかは、新しいテストの結果だけで決める" {
+    let r = Result { check: .Passed, tests: .Failed, cases: [ran("old", .Failed), ran("n1", .Passed), ran("n2", .Failed)] }
+    assert reproduced(r, "a_tests.blood", ["n1".clone(), "n2".clone()]) == .Reproduced { names: ["n2".clone()] }
+    assert reproduced(r, "a_tests.blood", ["n1".clone()]) == .Passes
+    assert reproduced(r, "b_tests.blood", ["n1".clone()]) == .Broken
+    assert reproduced(Result { check: .Failed }, "a_tests.blood", ["n1".clone()]) == .Broken
+    assert test_names("test \"a \\\"q\\\" b\" { }\n  test \"no\"\n@skip(\"x\")\ntest \"c\" { }") == ["a \\\"q\\\" b", "c"]
+}

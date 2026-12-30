@@ -1,0 +1,57 @@
+/// 指摘がどこまで影響するか。呼び出し元の問い合わせと、権限ごとの関数の一覧。
+/// 問い合わせは `blood show` による読み取りだけで、プロジェクトのコードは実行しない。
+namespace hemostat.app
+
+pub struct Look { pub id: u64, pub name: str, pub out: Vec<u8> = [] }
+
+/// 選んでいる指摘の行を含む関数を、呼び出し元まで調べる。
+fn App.look_up(mut a: App) needs { std.sys.Fs } {
+    if a.look.take() is .Some(l) { a.out.push(.Stop { id: l.id }) }
+    a.reach = .None
+    a.reach_name = ""
+    let ls = a.s.locations(a.s.selected)
+    let .Some(k) = a.reported_file() else { return }
+    let line = if a.s.find(ls[k].file) is .Some(i) {
+        match hemo.finding.place(a.s.open[i].doc, ls[k]) { .Exact { line, .. } => line, .Moved { line, .. } => line, .Changed { line, .. } => line, _ => { return } }
+    } else if ls[k].start > 0 { ls[k].start - 1 } else { return }
+    let .Some(name) = hemo.map.around(a.s.text_of(ls[k].file) ?? "", line) else { return }
+    a.reach_name = name.clone()
+    if !a.s.trusted || a.blood.is_empty() { return }
+    let id = a.next_job
+    a.next_job += 1
+    a.out.push(.Run { id, program: a.blood.clone(), args: hemo.map.args(std.path.join(a.s.area, "map-db"), name), dir: a.s.root.clone(), input: "", limit_ms: 30000, open: false })
+    a.look = .Some(Look { id, name: move name })
+}
+fn App.looked(mut a: App, move l: Look, end: hemo.verify.End) {
+    a.dirty = true
+    let ok = if end is .Exit { code } { code == 0u8 } else { false }
+    if !ok || l.name != a.reach_name { return }
+    a.reach = hemo.map.read(std.text.from_utf8_lossy(l.out.view_of()))
+}
+
+/// 権限の一覧を作り直す。開いているファイルは未保存の内容を使う。
+fn App.survey(mut a: App) needs { std.sys.Fs } {
+    let m = hemo.map.atlas()
+    let n: u64 = 0
+    for p in a.s.files {
+        if !p.ends_with(".blood") || p.ends_with("package.blood") || p.ends_with("workspace.blood") || hemo.verify.is_test(p) { continue }
+        n += 1
+        if n > 4000 { break }
+        if a.s.text_of(p) is .Some(t) { if t.len() < 1024 * 1024 { m.add(p, t) } }
+    }
+    a.atlas = .Some(move m)
+}
+
+/// AI に渡す関連ファイル。呼び出し元を先に、続けて名前空間で結びつくものを選ぶ。
+fn App.neighbours(a: App, path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if a.reach is .Some(r) { for c in r.callers { if !c.is_test && c.path != path && a.s.files.contains(c.path) && !out.contains(c.path) { out.push(c.path.clone()) } } }
+    let all: Vec<(str, str)> = []
+    for p in a.s.files {
+        if all.len() >= 2000 { break }
+        if !p.ends_with(".blood") || hemo.verify.is_test(p) || p.ends_with("package.blood") || p.ends_with("workspace.blood") { continue }
+        if a.s.text_of(p) is .Some(t) { if t.len() < 20000 || p == path { all.push((p.clone(), move t)) } }
+    }
+    for p in hemo.map.related(path, all) { if !out.contains(p) { out.push(p.clone()) } }
+    move out
+}

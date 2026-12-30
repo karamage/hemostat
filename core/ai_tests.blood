@@ -61,6 +61,15 @@ test "コマンドはシェルを通さず、引用符だけを解釈する" {
     assert words("x; rm $$HOME") == ["x;", "rm", "$$HOME"]
 }
 
+test "claude コマンドは未指定の軽量オプションと haiku を補い、他のコマンドは変えない" {
+    let a = command_args("claude -p")
+    assert a[0] == "claude" && a.contains("--model") && a.contains("haiku")
+    assert a.contains("--tools") && a.contains("--setting-sources") && a.contains("--strict-mcp-config") && a.contains("--no-session-persistence") && a.contains("--system-prompt")
+    let b = command_args("/usr/local/bin/claude -p --model sonnet")
+    assert b.contains("sonnet") && !b.contains("haiku") && b.contains("--tools")
+    assert command_args("python3 model.py") == ["python3", "model.py"]
+}
+
 test "資料の書き手は、囲みを閉じる印を自分の文に入れられない" {
     for kind in [0u64, 1, 2] {
         let a = ask(.File)
@@ -76,3 +85,43 @@ test "資料の書き手は、囲みを閉じる印を自分の文に入れら�
     }
 }
 fn made(a: Ask, kind: u64) -> str { let p = if kind == 0 { prompt(a) } else if kind == 1 { explain_prompt(a) } else { complete_prompt(a.path, a.parts[0].text, "") }; p.user.clone() }
+
+fn tests_of(body: str) -> str { "<reason>r</reason><tests>\n${body}\n</tests><done/>" }
+fn test_ask() -> Ask {
+    let a = ask(.File)
+    a.goal = .Test
+    a.tests = "a_tests.blood"
+    a.parts[0].text = "namespace x.y\nfn f() -> u64 { 1 }\n"
+    a.refs[0].text = "namespace x.y\n\ntest \"old\" { assert f() == 1 }\n"
+    move a
+}
+
+test "回帰テストは書き足すだけで、いまあるテストは残る" {
+    let r = resolve(test_ask(), tests_of("test \"new\" { assert f() == 2 }"))?
+    assert r.files.len() == 1 && r.files[0].path == "a_tests.blood"
+    assert r.files[0].text == "namespace x.y\n\ntest \"old\" { assert f() == 1 }\n\ntest \"new\" { assert f() == 2 }\n"
+    let a = test_ask()
+    a.refs.clear()
+    assert resolve(a, tests_of("test \"new\" { }"))?.files[0].text == "namespace x.y\n\ntest \"new\" { }\n"
+}
+
+test "実際の環境に触れるテスト、重複、形式違いを退ける" {
+    let a = test_ask()
+    assert why(try resolve(a, tests_of("test \"n\" { provide { std.sys.Host } { } }"))).contains("実際の環境")
+    assert why(try resolve(a, tests_of("test \"n\" { provide { std.sys.Net . Live } { } }"))).contains("実際の環境")
+    assert why(try resolve(a, tests_of("test \"old\" { }"))).contains("同じ名前")
+    assert why(try resolve(a, tests_of("test \"n\" { }\ntest \"n\" { }"))).contains("同じ名前")
+    assert why(try resolve(a, tests_of("namespace q\ntest \"n\" { }"))).contains("形式")
+    assert why(try resolve(a, tests_of("fn g() { }"))).contains("回帰テストがありません")
+    assert why(try resolve(a, "<edit path=\"a.blood\"><find>\nfn\n</find><replace>\n</replace></edit><done/>")).contains("テスト以外")
+    // 頼んだ後にテストのファイルが変わっていれば使わない。
+    assert moved(a, [Part { path: "a.blood", text: a.parts[0].text.clone() }, Part { path: "a_tests.blood", text: "changed" }]) == .Some("a_tests.blood")
+}
+
+test "回答の文章と変更を分ける" {
+    let raw = "理由です [a.blood:1]\n<edit path=\"a.blood\"><find>\ntwo\n</find><replace>\nTWO\n</replace></edit>\n<done/>"
+    assert has_edits(raw) && !has_edits("ただの説明 <done/>")
+    assert prose(raw) == "理由です [a.blood:1]"
+    assert read_answer(ask(.File), raw).claims.len() == 1
+    assert resolve(ask(.File), raw)?.files[0].text == "one\nTWO\nthree\ntwo2\n"
+}

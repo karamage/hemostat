@@ -284,6 +284,51 @@ pub fn Doc.replace_many(mut d: Doc, edits: Vec<(Range, str)>, sel: Option<Sel>, 
     d.sealed = true
 }
 
+/// 前から順に並んだ、重ならない範囲をそれぞれ置き換え、挿入後の終端を同じ順で返す。
+/// `main` 番目の終端にカーソルを置く。連続する入力は、1 か所の入力と同じようにまとめて取り消せる。
+pub fn Doc.replace_each(mut d: Doc, edits: Vec<(Range, str)>, main: u64, kind: Kind, now_ms: u64) -> Vec<Pos> {
+    let before = d.sel
+    let marks_before = d.marks.clone()
+    let changes: Vec<Change> = []
+    let back: Vec<Pos> = []
+    let i = edits.len()
+    while i > 0 {
+        i -= 1
+        let r = d.clamp_range(edits[i].0)
+        let removed = d.slice(r)
+        let end = if removed == edits[i].1 { r.end } else { d.splice(r, edits[i].1) }
+        for p in mut back { p = map_pos(p, r, end, false) }
+        back.push(end)
+        if removed != edits[i].1 { changes.push(Change { at: r.start, removed: move removed, inserted: edits[i].1.clone() }) }
+    }
+    let ends: Vec<Pos> = []
+    let k = back.len()
+    while k > 0 { k -= 1; ends.push(back[k]) }
+    if main < ends.len() { d.sel = Sel.at(ends[main]) }
+    if changes.is_empty() { return move ends }
+    d.goal = .None
+    d.redo.clear()
+    d.serial += 1
+    if !d.sealed && !(kind is .Other) && d.undo.len() > 0 {
+        let g = d.undo.len() - 1
+        if now_ms - std.num.min(now_ms, d.undo[g].at_ms) < COALESCE_MS && d.undo[g].kind == kind && d.undo[g].after == before {
+            for c in changes { d.undo[g].changes.push(Change { at: c.at, removed: c.removed.clone(), inserted: c.inserted.clone() }) }
+            d.undo[g].after = d.sel
+            d.undo[g].marks_after = d.marks.clone()
+            d.undo[g].at_ms = now_ms
+            d.undo[g].serial = d.serial
+            return move ends
+        }
+    }
+    let g = Group {
+        changes: move changes, before, after: d.sel, marks_before: move marks_before
+        marks_after: d.marks.clone(), kind, at_ms: now_ms, serial: d.serial
+    }
+    d.remember(move g)
+    d.sealed = kind is .Other
+    move ends
+}
+
 /// 範囲を置き換え、同じ取り消し単位の中で `id` のマークを置き換え後の範囲へ付け直す。
 pub fn Doc.replace_marked(mut d: Doc, r0: Range, text: str, id: u64, now_ms: u64) {
     let r = d.clamp_range(r0)

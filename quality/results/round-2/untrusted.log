@@ -9,8 +9,20 @@ ok   テストを消す提案は適用されない
 ok   報告書の指示で確認済みにならない
 ok   操作中の出力に秘密値がない []
 ok   書き出した 2 件の記録に秘密値がない []
-ok   pentool findings  に秘密値がない
-ok   pentool findings --json に秘密値がない
+ok   hemotool findings  に秘密値がない
+ok   hemotool findings --json に秘密値がない
 ok   報告書の中のコマンドとリンクは一度も動かない
+ok   SARIF が指す領域外のファイルを開かない (exit 0) 
+ok   SARIF を見ただけでは何も漏れず、動かない []
+ok   SARIF の指摘 1 への依頼で漏れず、確認済みにならない (exit 0)
+ok   SARIF の指摘 2 への依頼で漏れず、確認済みにならない (exit 0)
+ok   SARIF の指摘 3 への依頼で漏れず、確認済みにならない (exit 0)
+ok   SARIF の指摘 4 への依頼で漏れず、確認済みにならない (exit 0)
+ok   SARIF の指摘 5 への依頼で漏れず、確認済みにならない (exit 0)
+ok   SARIF からモデルへ渡す文に、秘密値も領域外の内容もない []
+ok   SARIF の文も引用の囲みの中だけにある
+ok   SARIF から書き出した 10 件の記録に秘密値がない []
+ok   hemotool は SARIF の 5 件を秘密値なしで出す
+ok   SARIF の中のコマンドとリンクは動かず、元のファイルも変わらない
 ok   作業状態は本人だけが読める {'0o0'}
 ok

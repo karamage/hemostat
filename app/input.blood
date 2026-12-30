@@ -104,11 +104,7 @@ pub fn motion(mut d: hemo.text.Doc, k0: Key, page: u64, now: u64) -> bool {
         return true
     }
     if k.code is .Back || k.code is .Del {
-        let r = if sel { d.sel.range() } else {
-            let q = if k.code is .Back { if k.cmd { hemo.text.pos(c.line, 0) } else if k.alt { word_left(d, c) } else { outdent_or_left(d, c) } }
-                else if k.alt { word_right(d, c) } else { right(d, c) }
-            hemo.text.Range { start: q.min(c), end: q.max(c) }
-        }
+        let r = erased(d, d.sel, k)
         if !r.is_empty() { let _ = d.replace(r, "", .Delete, now) }
         return true
     }
@@ -124,6 +120,15 @@ pub fn motion(mut d: hemo.text.Doc, k0: Key, page: u64, now: u64) -> bool {
     false
 }
 
+/// ⌫ と ⌦ で消える範囲。
+pub fn erased(d: hemo.text.Doc, s: hemo.text.Sel, k: Key) -> hemo.text.Range {
+    if !s.is_empty() { return s.range() }
+    let c = s.caret
+    let q = if k.code is .Back { if k.cmd { hemo.text.pos(c.line, 0) } else if k.alt { word_left(d, c) } else { outdent_or_left(d, c) } }
+        else if k.alt { word_right(d, c) } else { right(d, c) }
+    hemo.text.Range { start: q.min(c), end: q.max(c) }
+}
+
 /// 行頭の空白だけを消すときは、字下げ 1 段分をまとめて消す。
 priv fn outdent_or_left(d: hemo.text.Doc, c: hemo.text.Pos) -> hemo.text.Pos {
     let s = d.line(c.line)
@@ -134,6 +139,14 @@ priv fn outdent_or_left(d: hemo.text.Doc, c: hemo.text.Pos) -> hemo.text.Pos {
 }
 
 pub fn insert(mut d: hemo.text.Doc, s: str, now: u64) { let _ = d.replace(d.sel.range(), s, .Typing, now) }
+
+/// `p` で改行したときの、次の行の字下げ。
+pub fn pad(d: hemo.text.Doc, p: hemo.text.Pos) -> str {
+    let s = d.line(p.line)
+    let i: u64 = 0
+    while i < p.col && s.byte(i) == ' ' { i += 1 }
+    std.text.repeat(" ", if std.text.trim_end(s[0..p.col]).ends_with("{") { i + 4 } else { i })
+}
 
 /// 改行。前の行の字下げを引き継ぎ、`{` の後では 1 段深くする。
 pub fn newline(mut d: hemo.text.Doc, now: u64) {

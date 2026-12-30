@@ -14,6 +14,11 @@ namespace hemo.report
     pub reason: str = ""
     pub assumptions: Vec<str> = []
     pub decisions: Vec<Decision> = []
+    /// 修正前に失敗し、修正後に合格したテスト。空なら、直ったことの裏付けはない
+    pub proven: Vec<str> = []
+    /// 採用した回帰テストの出典と理由
+    pub regression: str = ""
+    pub regression_reason: str = ""
     pub before: Option<hemo.verify.Result> = .None
     pub after: Option<hemo.verify.Result> = .None
     pub current: bool = false
@@ -31,8 +36,19 @@ pub fn build(mut s: hemo.session.Session, key: str) -> Option<Record> needs { st
     r.after = s.works[w].after.clone()
     r.confirmed_at = if s.works[w].status is .Confirmed { s.works[w].confirmed_at.clone() } else { "" }
     r.events = s.works[w].events.clone()
-    if s.current(key) is .Some(c) {
-        let p = s.works[c.0].proposals[c.1].clone()
+    r.proven = s.proven(key)
+    for q in s.works[w].proposals {
+        if !(q.kind is .Test) || q.count(.Accepted) == 0 { continue }
+        r.regression = hemo.session.source_name(q.source)
+        r.regression_reason = q.reason.clone()
+    }
+    // 修正の提案のうち最新のもの。なければ、最新の提案。
+    let n = s.works[w].proposals.len()
+    let at: Option<u64> = .None
+    for i in 0..n { if s.works[w].proposals[i].kind is .Fix { at = .Some(i) } }
+    if at is .None && n > 0 && r.regression.is_empty() { at = .Some(n - 1) }
+    if at is .Some(i) {
+        let p = s.works[w].proposals[i].clone()
         r.source = hemo.session.source_name(p.source)
         r.instruction = p.instruction.clone()
         r.reason = p.reason.clone()
@@ -106,6 +122,7 @@ pub fn markdown(r: Record, english: bool = false) -> str {
         for d in r.decisions { o.push("- `${d.path}:${d.line}` ${w(e, d.state)}\n") }
         o.push("\n")
     }
+    if !r.regression.is_empty() { o.push("- ${w(e, "回帰テスト")}: ${inline(w(e, r.regression))}\n- ${w(e, "理由")}: ${inline(r.regression_reason)}\n\n") }
     for f in r.files { if f.is_test { o.push("**${w(e, "テストの変更を含みます。")}**\n\n") }; o.push("${fenced(if f.diff.starts_with("（復元用") { w(e, f.diff) } else { f.diff.clone() }, "diff")}\n") }
     if r.files.is_empty() { o.push("${w(e, "修正前後の両方を検証していないため、差分はありません。")}\n\n") }
     o.push("## ${w(e, "検証")}\n\n")
@@ -114,6 +131,7 @@ pub fn markdown(r: Record, english: bool = false) -> str {
     o.push("| ${w(e, "テスト")} | ${w(e, cell(r.before) { x => x.tests })} | ${w(e, cell(r.after) { x => x.tests })} |\n")
     for name in case_names(r) { o.push("| ${inline(name)} | ${w(e, case_cell(r.before, name))} | ${w(e, case_cell(r.after, name))} |\n") }
     o.push("\n")
+    if r.after is .Some(_) { o.push("**${w(e, if r.proven.is_empty() { "裏付けなし: 修正前に失敗し、修正後に合格したテストはありません。" } else { "裏付けあり: 修正前に失敗し、修正後に合格したテストが ${r.proven.len()} 件あります。" })}**\n\n") }
     if r.before is .Some(b) {
         for c in b.cases {
             if c.expected.is_empty() && c.actual.is_empty() { continue }
@@ -155,6 +173,7 @@ pub fn json(r: Record) -> str {
     for l in mut c.locations { scrub(mut l) }
     c.instruction = hemo.redact.clean(c.instruction)
     c.reason = hemo.redact.clean(c.reason)
+    c.regression_reason = hemo.redact.clean(c.regression_reason)
     for a in mut c.assumptions { a = hemo.redact.clean(a) }
     for f in mut c.files { f.diff = hemo.redact.clean(f.diff) }
     c.before = scrubbed(r.before)

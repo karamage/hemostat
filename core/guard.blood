@@ -1,0 +1,69 @@
+/// AI が書いたコードを、人が読む前に自動で動かしてよいかの判定。
+/// Blood では、OS に触れるには service か実物の layer を必ず完全な名前で書く。名前が増えていなければ、触れる先も増えない。
+namespace hemo.guard
+
+/// 触れる先と、その印になる名前。`once` は、元のファイルにすでにあれば増減を問わない。
+priv struct Power { name: str, label: str, once: bool = false }
+
+priv fn powers() -> Vec<Power> {
+    [
+        Power { name: "std.sys.Net", label: "通信" }, Power { name: "std.sys.Dns", label: "通信" }, Power { name: "std.sys.Unix", label: "通信" }
+        Power { name: "std.sys.Process", label: "外部プログラムの起動" }, Power { name: "std.sys.SystemProcess", label: "外部プログラムの起動" }
+        Power { name: "std.sys.Host", label: "OS の機能すべて" }, Power { name: ".Live", label: "OS の機能" }
+        Power { name: "std.sys.SystemFs", label: "ファイルの読み書き" }, Power { name: "std.sys.SystemEnv", label: "環境変数" }
+        Power { name: "std.r#test.TempDir", label: "ファイルの読み書き" }
+        Power { name: "std.os", label: "OS の低い層の機能" }, Power { name: "extern", label: "Blood 以外で書かれた関数" }
+        Power { name: "std.sys.Fs", label: "ファイルの読み書き", once: true }, Power { name: "std.sys.Env", label: "環境変数", once: true }
+    ]
+}
+
+/// 空白で区切って書かれた名前も見つけられるよう、詰めてから探す。コメントの中も数える（見落とすより安全）。
+priv fn squeeze(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    let gap = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { gap = true; continue }
+        if b >= 128 { gap = false; out.push("?"); continue }
+        // 語と語の間の空白だけは残す。「pub extern」を 1 語にしないため。
+        if gap && out.len() > 0 && word(out.byte(out.len() - 1)) && word(b) { out.push(" ") }
+        gap = false
+        out.push_byte(b)
+    }
+    move out
+}
+priv fn word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
+
+priv fn count(s: str, name: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    loop {
+        let p = s.find_from(name, at) catch { std.NotFound {} => { break } }
+        let end = p + name.len()
+        let left = p == 0 || name.starts_with(".") || !(word(s.byte(p - 1)) || s.byte(p - 1) == '.')
+        if left && (end >= s.len() || !word(s.byte(end))) { n += 1 }
+        at = end
+    }
+    n
+}
+
+/// 変更で新しく触れるようになる先。空なら、いままでと同じ範囲でしか動かない。
+pub fn added(old: str, new: str) -> Vec<str> {
+    let a = squeeze(old)
+    let b = squeeze(new)
+    let out: Vec<str> = []
+    for p in powers() {
+        let x = count(a, p.name)
+        let y = count(b, p.name)
+        if y > x && !(p.once && x > 0) && !out.contains(p.label) { out.push(p.label.clone()) }
+    }
+    move out
+}
+
+/// 回帰テストが、模擬ではない OS に触れるか。メモリ上のファイルや固定の時計は構わない。
+pub fn real(tests: str) -> Vec<str> {
+    let b = squeeze(tests)
+    let out: Vec<str> = []
+    for p in powers() { if !p.once && count(b, p.name) > 0 && !out.contains(p.label) { out.push(p.label.clone()) } }
+    move out
+}

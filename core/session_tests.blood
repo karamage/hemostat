@@ -227,3 +227,61 @@ test "a journal cut at any byte restores the edits written before the cut" {
         }
     }
 }
+
+const NEW_TEST: str = "namespace demo\n\ntest \"new\" { assert true }\n"
+
+test "回帰テストの新しいファイルは、採用して保存するまでディスクに現れない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = demo()?
+        let key = s.selected.clone()
+        let path = "src/extra_tests.blood"
+        let files: Vec<NewFile> = [NewFile { path: path.clone(), text: NEW_TEST }]
+        // 修正の提案では、新しいファイルは作れない。
+        assert (try s.propose(key, .Recorded, "", "", [], files)) is .Err(_)
+        let _ = s.propose(key, .Recorded, "", "", [], files, .Test)?
+        let i = s.find(path) ?? 99
+        assert s.open[i].created && !s.open[i].dirty()
+        // 未採用なら検証の対象にも入らない。試すときだけ写しに入る。
+        assert !s.stamps().any({ x => x.path == path })
+        let t = s.prepare(key, .Trial, s.supposed(key)?)?
+        assert std.sys.Fs.read_text("${t.dir}/${path}")? == NEW_TEST
+        assert s.act(key, 0, 0, .Accept)?
+        assert s.stamps().any({ x => x.path == path })
+        assert !hemo.paths.exists("${s.root}/${path}")
+        // 落ちても、採用した内容は残る。
+        s.persist()?
+        let again = start(HOME, s.root)?
+        let k = again.find(path) ?? 99
+        assert again.open[k].created && again.open[k].doc.text() == NEW_TEST
+        assert again.save(k)? == .Done
+        assert std.sys.Fs.read_text("${s.root}/${path}")? == NEW_TEST
+        assert !again.open[k].created && again.files.contains(path)
+    }
+}
+
+test "回帰テストを後から足しても、修正を除いたコードで修正前を確かめる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = demo()?
+        let key = s.selected.clone()
+        let original = s.open[0].doc.text()
+        hemo.demo.propose(mut s, key)?
+        assert s.act(key, 0, 0, .Accept)?
+        assert s.act(key, 0, 2, .Accept)?
+        let fixed = s.open[0].doc.text()
+        let _ = s.propose(key, .Recorded, "", "", [], [NewFile { path: "src/extra_tests.blood", text: NEW_TEST }], .Test)?
+        assert s.act(key, 0, 0, .Accept)?
+        assert !s.before_covers(key) && s.has_tests(key)
+        let p = s.prepare(key, .Before)?
+        assert std.sys.Fs.read_text("${p.dir}/src/log.blood")? == original
+        assert std.sys.Fs.read_text("${p.dir}/src/extra_tests.blood")? == NEW_TEST
+        s.record(p, hemo.verify.Result { check: .Passed, tests: .Failed, cases: [hemo.verify.Case { name: "new", path: "src/extra_tests.blood", outcome: .Failed }] })
+        assert s.before_covers(key)
+        let q = s.prepare(key, .After)?
+        assert std.sys.Fs.read_text("${q.dir}/src/log.blood")? == fixed
+        s.record(q, hemo.verify.Result { check: .Passed, tests: .Passed, cases: [hemo.verify.Case { name: "new", path: "src/extra_tests.blood", outcome: .Passed }] })
+        assert s.proven(key) == ["new"]
+        // 回帰テストを戻しても、修正は残る。
+        assert s.revert_all(key)?.0 == 1
+        assert s.open[0].doc.text() == fixed
+    }
+}

@@ -1,0 +1,29 @@
+namespace hemo.map
+
+test "呼び出し元を深さの順に読み、読めない応答を「なし」と取り違えない" {
+    let r = read("note\n{\"target\":\"a.f\",\"callers\":[{\"name\":\"a.main\",\"kind\":\"fn\",\"file\":\"src/m.blood\",\"line\":3,\"depth\":2},{\"name\":\"a.t\",\"kind\":\"test\",\"file\":\"src/a_tests.blood\",\"line\":4,\"depth\":1},{\"name\":\"std.x\",\"kind\":\"fn\",\"file\":\"/usr/x.blood\",\"line\":1,\"depth\":1}]}")
+    let .Some(x) = r else { assert false; return }
+    assert x.callers.len() == 2 && x.callers[0].is_test && x.callers[1].name == "a.main"
+    assert read("{\"ok\":false}") is .None && read("") is .None
+    assert read("{\"target\":\"a\",\"callers\":[]}") is .Some(_)
+}
+
+test "行を含む関数の名前を返す" {
+    let s = "namespace a.b\n\nfn one() { }\n\nfn P.two(p: P) -> u64 {\n    1\n}\n"
+    assert around(s, 2) == .Some("a.b.one") && around(s, 5) == .Some("a.b.P.two") && around(s, 0) is .None
+    assert around("fn (", 0) is .None
+}
+
+test "needs を種類ごとに集め、読めないファイルは数えずに知らせる" {
+    let a = atlas()
+    a.add("a.blood", "namespace a\nfn x() needs { std.sys.Net, std.sys.Fs } { }\nfn y() { }\nfn z() needs { my.Db } { }\n")
+    a.add("a_tests.blood", "namespace a\nfn t() needs { std.sys.Net } { }\n")
+    a.add("b.blood", "fn { \"")
+    assert a.groups[0].uses.len() == 1 && a.groups[2].uses.len() == 1 && a.groups[6].uses[0].name == "a.z"
+    assert a.total == 3 && a.pure == 1 && a.unread == ["b.blood"]
+}
+
+test "関連ファイルは、名前空間で結びつくものだけを選ぶ" {
+    let all: Vec<(str, str)> = [("m.blood", "namespace app\nfn f() { app.db.get() }"), ("z.blood", "namespace zz\n"), ("u.blood", "namespace app.ui\nfn g() { app.f() }"), ("d.blood", "namespace app.db\n"), ("n.blood", "namespace app\n")]
+    assert related("m.blood", all) == ["n.blood", "d.blood", "u.blood"]
+}

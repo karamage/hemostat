@@ -13,7 +13,7 @@ pub fn chord(s: str) -> Option<ui.KeyChord> {
         let g: str = s[i..next].clone()
         i = next
         match g {
-            "⌘" => { m.cmd = true }, "⇧" => { m.shift = true }, "⌥" => { m.opt = true }
+            "⌘" => { m.cmd = true }, "⇧" => { m.shift = true }, "⌥" => { m.opt = true }, "⌃" => { m.ctrl = true }
             "↩" => return .Some(ui.keys(.Enter, m)), "↑" => return .Some(ui.keys(.Up, m)), "↓" => return .Some(ui.keys(.Down, m))
             _ => return .Some(ui.keys(.Char { ch: g.byte(0).to_u32() }, m))
         }
@@ -40,17 +40,17 @@ pub fn build(a: hemostat.app.App) -> ui.Menu<hemostat.app.Do> {
     let m: ui.Menu<hemostat.app.Do> = ui.Menu.new()
     group(mut m, a, "@app", [[.Settings]])
     group(mut m, a, if a.english() { "File" } else { "ファイル" }, [[.OpenFolder, .Demo, .ResetDemo], [.PickFile, .Save, .CloseHere], [.Import, .Export]])
-    group(mut m, a, "@edit", [[.Find, .FindNext, .SearchAll]])
+    group(mut m, a, "@edit", [[.Find, .FindNext, .Replace, .SearchAll], [.NextSame, .AllSame], [.LineUp, .LineDown, .CopyUp, .CopyDown, .DropLine]])
     group(mut m, a, "修正", [
-        [.VerifyBefore, .Edit, .Verify, .Confirm, .Stop], [.NextHunk, .PrevHunk, .AcceptHere, .RejectHere, .AcceptAll, .RevertAll], [.Ask, .Continue]
+        [.Auto], [.VerifyBefore, .MakeTest, .Edit, .Verify, .Confirm, .Stop], [.NextHunk, .PrevHunk, .AcceptHere, .RejectHere, .AcceptAll, .RevertAll], [.Ask, .Continue]
     ])
     group(mut m, a, "指摘", [[.Link, .Unlink], [.Similar, .Split]])
     group(mut m, a, "@view", [
-        [.ShowSide { tab: .Findings }, .ShowSide { tab: .Files }, .ShowInsp { tab: .Finding }, .ShowInsp { tab: .Proposal }]
+        [.ShowSide { tab: .Findings }, .ShowSide { tab: .Files }, .ShowSide { tab: .Powers }, .ShowInsp { tab: .Finding }, .ShowInsp { tab: .Proposal }]
         [.ShowBottom { tab: .Verify }, .ShowBottom { tab: .Problems }, .ShowBottom { tab: .History }]
         [.ToggleSide, .ToggleInsp, .ToggleBottom], [.Theme, .Language]
     ])
-    group(mut m, a, "移動", [[.PickSymbol, .Definition, .Explain]])
+    group(mut m, a, "移動", [[.Back, .Forward], [.PickSymbol, .Definition, .Explain, .Bracket]])
     group(mut m, a, "@window", [])
     group(mut m, a, "@help", [[.PickCommand, .Keys]])
     move m

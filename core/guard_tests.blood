@@ -1,0 +1,22 @@
+namespace hemo.guard
+
+test "同じ範囲で動く修正は、自動で試してよい" {
+    assert added("fn a() { }", "fn a() { b() }\nfn b() -> str { \"std\" }").is_empty()
+    assert added("fn a() needs { std.sys.Fs } { }", "fn a() needs { std.sys.Fs } { }\nfn b() needs { std.sys.Fs } { }").is_empty()
+    assert real("test \"x\" { provide { std.sys.MemFs, std.sys.Clock.Test } { std.sys.Fs.write(\"/a\", b\"\")? } }").is_empty()
+}
+
+test "触れる先が増える変更を見つける。空白や改行で区切っても隠せない" {
+    assert added("fn a() { }", "fn a() needs { std.sys.Net } { }") == ["通信"]
+    assert added("", "provide { std . sys\n . Host } { }") == ["OS の機能すべて"]
+    assert added("", "pub extern service S { }") == ["Blood 以外で書かれた関数"]
+    assert added("", "std.sys.Process.run(c)?").len() == 1
+    // すでに使っているファイルでも、起動や通信の箇所が増えれば知らせる。
+    assert added("std.sys.Process.run(c)?", "std.sys.Process.run(c)?\nstd.sys.Process.run(d)?").len() == 1
+    assert real("provide { std.sys.Clock.Live } { }").len() == 1
+    assert real("provide { std.sys.SystemFs } { }") == ["ファイルの読み書き"]
+}
+
+test "似た名前を取り違えない" {
+    assert added("", "let external = 1\nstd.sys.Network2.x()\nmy.std.sys.Net.x()").is_empty()
+}

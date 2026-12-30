@@ -1,0 +1,84 @@
+/// 質問欄の入力。折り返しと、`@` でファイルを添える操作。
+namespace hemostat.app
+
+/// 質問文を幅で折り返した、各行の範囲。描画とクリックの位置合わせで同じものを使う。
+pub fn rows_of(m: hemostat.gfx.Metrics, s: str, w: f32) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    let x: f32 = 0.0
+    while i < s.len() {
+        let next = std.text.next_grapheme(s, i)
+        let cw = m.advance(s[i..next], 13.0, .Regular)
+        if x + cw > w && i > from { out.push((from, i)); from = i; x = 0.0 }
+        x += cw
+        i = next
+    }
+    out.push((from, s.len()))
+    move out
+}
+
+/// カーソルの手前で書きかけの `@…`。始まりの位置と、`@` の後の文字列。
+priv fn App.partial(a: App) -> Option<(u64, str)> {
+    if !(a.focus is .Ask) || !a.ask.sel.is_empty() { return .None }
+    let s = a.ask.line(0)
+    let c = a.ask.sel.caret.col
+    let i = c
+    while i > 0 && s.byte(i - 1) != ' ' && s.byte(i - 1) != '@' { i -= 1 }
+    if i == 0 || s.byte(i - 1) != '@' { return .None }
+    .Some((i - 1, s[i..c].clone()))
+}
+
+/// 書きかけの `@…` に合うファイル。最大 6 件。
+pub fn App.mentions(a: App) -> Vec<str> {
+    let .Some(p) = a.partial() else { return [] }
+    if a.s.files.contains(p.1) { return [] }
+    let q = std.text.lower(p.1)
+    let near: Vec<str> = []
+    let far: Vec<str> = []
+    for f in a.s.files {
+        let l = std.text.lower(f)
+        if (std.path.file_name(l) ?? l).starts_with(q) { near.push(f.clone()) } else if l.contains(q) { far.push(f.clone()) }
+        if near.len() >= 6 { break }
+    }
+    for f in far { if near.len() < 6 { near.push(f.clone()) } }
+    move near
+}
+fn App.take_mention(mut a: App, index: u64) {
+    let all = a.mentions()
+    let .Some(p) = a.partial() else { return }
+    if index >= all.len() { return }
+    let c = a.ask.sel.caret
+    let _ = a.ask.replace(hemo.text.Range { start: hemo.text.pos(0, p.0), end: c }, "@${all[index]} ", .Other, a.now)
+    a.pick = 0
+    a.focus = .Ask
+    a.dirty = true
+}
+
+/// 質問文の `@パス` のうち、作業領域にあるもの。2 件まで。
+pub fn App.attached(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in a.ask.text().split(" ") {
+        if out.len() >= 2 { break }
+        if !w.starts_with("@") { continue }
+        let p: str = w[1..w.len()].clone()
+        if a.s.files.contains(p) && !out.contains(p) { out.push(move p) }
+    }
+    move out
+}
+
+/// 質問で、開いているファイルのほかに渡すファイル。隣のテストと、`@` で添えたもの。
+pub fn App.extra(a: App) -> Vec<str> {
+    let .Some(i) = a.buf() else { return [] }
+    let me = a.s.open[i].path.clone()
+    let out: Vec<str> = []
+    if me.ends_with(".blood") { let t = "${me[0..me.len() - 6]}_tests.blood"; if a.s.files.contains(t) && hemo.verify.is_test(t) { out.push(move t) } }
+    for p in a.attached() { if p != me && !out.contains(p) { out.push(p.clone()) } }
+    move out
+}
+fn App.attach(mut a: App, mut k: hemo.ai.Ask) needs { std.sys.Fs } {
+    for p in a.attached() {
+        if k.parts.any({ q => q.path == p }) || k.refs.any({ q => q.path == p }) { continue }
+        if a.s.text_of(p) is .Some(t) { if t.len() < 20000 { k.parts.push(hemo.ai.Part { path: p.clone(), text: t.replace("\r\n", "\n") }) } else { a.say("${p} は大きすぎるため、渡していません", .Info) } }
+    }
+}

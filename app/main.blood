@@ -131,8 +131,8 @@ fn Loop.effects(mut k: Loop, mut sh: ui.Window) needs { std.sys.Fs, std.sys.Cloc
                 .Reveal { path } => ui.desktop.reveal_file(path) catch { _ => {} }
                 .Pick { import } => {
                     let got = ui.desktop.open_files(ui.desktop.OpenFileOptions {
-                        title: .Some(k.app.word(if import { "Strix の実行結果" } else { "フォルダを開く" })), prompt: .Some(k.app.word(if import { "取り込む" } else { "開く" }))
-                        directory: .Some(k.app.s.root.clone()), can_choose_files: false, can_choose_directories: true
+                        title: .Some(k.app.word(if import { "Strix の実行結果のフォルダか、SARIF のファイル" } else { "フォルダを開く" })), prompt: .Some(k.app.word(if import { "取り込む" } else { "開く" }))
+                        directory: .Some(k.app.s.root.clone()), can_choose_files: import, can_choose_directories: true
                     }) catch { _ => .None }
                     if got is .Some(ps) { if ps.len() > 0 { if import { k.app.import_from(ps[0]) } else { k.app.folder = .Some(ps[0].clone()) } } }
                 }
@@ -255,7 +255,7 @@ fn Loop.event(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, e: ui.eng
         ui.engine.EV_TEXT => { let t = ui.field_ime_text(sh.host_handle(), e); if t.is_empty() && e.b > 0i32 { k.app.text(std.text.from_scalar(e.b.to_u32())) } else { k.app.text(t) } }
         ui.engine.EV_COMMIT => k.app.text(ui.field_ime_text(sh.host_handle(), e))
         ui.engine.EV_PREEDIT => k.app.preedit(ui.field_ime_text(sh.host_handle(), e), std.num.max(e.a, 0i32).to_u64(), std.num.max(e.b, 0i32).to_u64())
-        ui.engine.EV_DOWN => { if ui.engine.button_from_mods(e.mods) is .Left { k.app.pointer_down(k.frame, x, y, (e.mods & 2u32) != 0u32, (e.mods & 1u32) != 0u32) } }
+        ui.engine.EV_DOWN => { if ui.engine.button_from_mods(e.mods) is .Left { k.app.pointer_down(k.frame, x, y, (e.mods & 2u32) != 0u32, (e.mods & 1u32) != 0u32, (e.mods & 4u32) != 0u32) } }
         ui.engine.EV_UP => k.app.pointer_up()
         ui.engine.EV_MOVE => {
             k.px = x
@@ -294,7 +294,7 @@ fn Loop.settle(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, limit: u
         k.effects(mut sh)
         let _ = k.app.tick(ms())
         k.effects(mut sh)
-        let waiting = k.app.job is .Some(_) || k.app.trial is .Some(_) || k.app.talk is .Some(_) || k.app.recheck_at is .Some(_)
+        let waiting = k.app.job is .Some(_) || k.app.trial is .Some(_) || k.app.talk is .Some(_) || k.app.look is .Some(_) || k.app.recheck_at is .Some(_)
         if !waiting || ms() - from > limit { break }
         std.sys.Clock.sleep(std.time.millis(4))
     }

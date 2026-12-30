@@ -1,0 +1,95 @@
+namespace hemostat.app
+
+fn sheet(text: str) -> Rig needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/m/src")?
+    std.sys.Fs.write("/m/package.blood", b"Package { name: \"m\" }")?
+    std.sys.write_text("/m/src/a.blood", text)?
+    let a = open("/state-m", .Some("/m"), "/tool/blood", "/me", 1440.0, 900.0)?
+    let r = Rig { a: move a, f: hemostat.gfx.frame(1440.0, 900.0, hemostat.gfx.Metrics {}) }
+    r.a.act(.Open { path: "src/a.blood" })
+    r.draw()
+    r
+}
+fn Rig.put(mut r: Rig, line: u64, col: u64) { r.a.s.open[r.a.buf() ?? 0].doc.sel = hemo.text.Sel.at(hemo.text.pos(line, col)); r.a.focus = .Editor }
+
+test "⌘D で足したカーソルに同じ入力が入り、1 回の取り消しで戻る" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let old = "let id = 1\nuse(id, id)\n"
+        let r = sheet(old)?
+        r.put(0, 5)
+        r.press("cmd+d cmd+d cmd+d")
+        assert r.a.carets().len() == 2
+        r.a.text("n")
+        r.a.text("o")
+        assert r.code() == "let no = 1\nuse(no, no)\n"
+        r.press("back")
+        assert r.code() == "let n = 1\nuse(n, n)\n"
+        r.press("cmd+z cmd+z")
+        assert r.code() == old
+        // 全部を選んでからの移動、改行、貼り付け
+        r.put(0, 5)
+        r.press("shift+cmd+l right")
+        r.a.text("!")
+        assert r.code() == "let id! = 1\nuse(id!, id!)\n"
+        r.press("cmd+z")
+        r.put(0, 5)
+        r.press("shift+cmd+l")
+        r.a.paste("x\ny\nz")
+        assert r.code() == "let x = 1\nuse(y, z)\n"
+        // 取り消しやほかの操作の後に、古いカーソルは残らない。
+        r.press("cmd+z")
+        assert r.code() == old && r.a.carets().is_empty()
+        r.put(0, 5)
+        r.press("shift+cmd+l esc")
+        assert r.a.carets().is_empty()
+    }
+}
+
+test "隣り合うカーソルの削除は、同じ文字を二度消さない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = sheet("abcd\n")?
+        r.a.set_carets([hemo.text.Sel.at(hemo.text.pos(0, 2)), hemo.text.Sel.at(hemo.text.pos(0, 3))])
+        r.press("back")
+        assert r.code() == "ad\n" && r.a.carets().is_empty()
+        r.press("back")
+        assert r.code() == "d\n"
+    }
+}
+
+test "ファイル内の置換は、1 件ずつでもまとめてでも、1 回で戻せる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let old = "a(foo)\nfoo(Foo)\n"
+        let r = sheet(old)?
+        r.put(0, 0)
+        r.press("alt+cmd+f")
+        r.a.text("foo")
+        r.press("tab")
+        r.a.text("ba")
+        r.press("space")
+        assert r.sees("すべて置換") && r.a.swap.text() == "ba "
+        r.press("back enter")
+        assert r.code() == "a(ba)\nfoo(Foo)\n"
+        r.press("alt+enter")
+        assert r.code() == "a(ba)\nba(ba)\n"
+        r.press("esc cmd+z")
+        assert r.code() == "a(ba)\nfoo(Foo)\n"
+    }
+}
+
+test "離れた場所へ移ったあと、前の場所へ戻って、また進める" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = sheet("a\nb\nc\nd\ne\nf\n")?
+        r.a.trail.clear()
+        r.a.trail_at = 0
+        r.put(1, 0)
+        r.a.act(.Jump { path: "src/a.blood", line: 4, col: 0 })
+        r.a.act(.Jump { path: "src/a.blood", line: 5, col: 0 })
+        r.press("ctrl+-")
+        assert (r.a.spot() ?? Spot { path: "", line: 0, col: 0 }).line == 4
+        r.press("ctrl+-")
+        assert (r.a.spot() ?? Spot { path: "", line: 0, col: 0 }).line == 1
+        assert !r.a.can(.Back)
+        r.press("ctrl+shift+- ctrl+shift+-")
+        assert (r.a.spot() ?? Spot { path: "", line: 0, col: 0 }).line == 5 && !r.a.can(.Forward)
+    }
+}

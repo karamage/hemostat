@@ -1,7 +1,8 @@
-app: exit 0  ok listed=0 picked=16 executed=16 passed=16 failed=0 skipped=0 refused=0
+app: exit 0  ok listed=0 picked=38 executed=38 passed=38 failed=0 skipped=0 refused=0
+auto: exit 0  ok en-light-1024-risky 
 bench: exit 0  ok
-core: exit 0  ok listed=0 picked=59 executed=59 passed=59 failed=0 skipped=0 refused=0
-kill: exit 0  {"patterns": 100, "failed": 0, "seconds": 43.6, "failures": []}
+core: exit 0  ok listed=0 picked=77 executed=77 passed=77 failed=0 skipped=0 refused=0
+kill: exit 0  {"patterns": 100, "failed": 0, "seconds": 74.1, "failures": []}
 offline: exit 0  ok: 外部通信なしで完走
 random: exit 0  ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
 screens: exit 0  ok en-light-1440 

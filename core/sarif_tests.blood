@@ -1,0 +1,33 @@
+namespace hemo.sarif
+
+const ONE: str = "{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"Scan\",\"rules\":[{\"id\":\"r/x\",\"shortDescription\":{\"text\":\"Leaky log\"},\"help\":{\"text\":\"mask it\"},\"properties\":{\"security-severity\":\"7.5\",\"tags\":[\"security\",\"external/cwe/cwe-0532\"]}},{\"id\":\"r/y\",\"defaultConfiguration\":{\"level\":\"note\"}}]}},\"results\":[{\"ruleId\":\"r/x\",\"ruleIndex\":0,\"message\":{\"text\":\"email is logged\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"src/log%20a.blood\"},\"region\":{\"startLine\":8,\"endLine\":9,\"endColumn\":1}}}],\"codeFlows\":[{\"threadFlows\":[{\"locations\":[{\"location\":{\"message\":{\"text\":\"source\"},\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"src/in.blood\"},\"region\":{\"startLine\":2}}}}]}]}]},{\"ruleId\":\"r/y\",\"message\":{\"text\":\"m\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"../../etc/passwd\"}}}]},{\"ruleId\":\"r/y\",\"message\":{\"text\":\"m\"}},{\"ruleId\":\"r/y\",\"kind\":\"pass\",\"message\":{\"text\":\"ok\"}},7]}]}"
+
+test "規則、深刻度、CWE、位置、値の流れを読む" {
+    let r = parse("/s", "a.sarif", "/w", ONE)?
+    assert r.len() == 1 && r[0].findings.len() == 3 && r[0].run.skipped == 1
+    let f = r[0].findings[0].clone()
+    assert f.title == "Leaky log" && f.severity is .High && f.fact("CWE") == "CWE-532"
+    assert f.locations.len() == 2 && f.locations[0].file == "src/log a.blood" && f.locations[0].start == 8 && f.locations[0].end == 8
+    assert f.locations[1].label == "1. source" && f.section("修正方針") == "mask it"
+    // 領域の外を指す位置は使わず、level のない結果は規則の既定に従う。
+    assert r[0].findings[1].locations.is_empty() && r[0].findings[1].severity is .Low
+}
+
+test "読み直しても鍵が変わらず、同じ規則の別の結果は分かれる" {
+    let a = parse("/s", "a.sarif", "/w", ONE)?
+    let b = parse("/s", "a.sarif", "/w", ONE)?
+    for i in 0..a[0].findings.len() { assert a[0].findings[i].key == b[0].findings[i].key }
+    assert a[0].findings[1].key != a[0].findings[2].key
+}
+
+test "規則が追加の部品にある場合と、番号だけで指す場合も結びつける" {
+    let s = "{\"runs\":[{\"tool\":{\"driver\":{\"name\":\"S\",\"rules\":[{\"id\":\"a\",\"shortDescription\":{\"text\":\"A\"}}]},\"extensions\":[{\"name\":\"x\"},{\"rules\":[{\"id\":\"b\",\"shortDescription\":{\"text\":\"B\"},\"properties\":{\"security-severity\":\"9.8\"}}]}]},\"results\":[{\"ruleIndex\":0,\"message\":{\"text\":\"m\"}},{\"ruleId\":\"b\",\"ruleIndex\":0,\"message\":{\"text\":\"m\"}}]}]}"
+    let f = parse("/s", "a.sarif", "/w", s)?[0].findings.clone()
+    assert f[0].title == "A" && f[0].fact("規則") == "a"
+    assert f[1].title == "B" && f[1].severity is .Critical
+}
+
+test "壊れた内容と、別の形式を断る" {
+    for s in ["", "{", "[]", "{\"runs\":3}", "{\"a\":1}"] { assert (try parse("/s", "a.sarif", "/w", s)) is .Err(_) }
+    assert parse("/s", "a.sarif", "/w", "{\"runs\":[{}]}")?[0].run.warnings.len() == 1
+}

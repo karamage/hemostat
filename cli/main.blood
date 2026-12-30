@@ -30,8 +30,13 @@ fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${s}\n") catch
 fn findings(dir: str, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     let root = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("フォルダを開けません"); return 2 } }
     let out = Listing { runs: 0, skipped: 0, warnings: [], findings: [] }
-    for p in hemo.strix.discover(root) {
-        let got = hemo.strix.load(p) catch { hemo.strix.Unreadable { message } => { out.warnings.push(message.clone()); continue } }
+    let all: Vec<hemo.strix.Import> = []
+    for p in hemo.strix.discover(root) { all.push(hemo.strix.load(p) catch { hemo.strix.Unreadable { message } => { out.warnings.push(message.clone()); continue } }) }
+    for p in hemo.sarif.discover(root) {
+        let more = hemo.sarif.load(p, root) catch { hemo.strix.Unreadable { message } => { out.warnings.push(message.clone()); continue } }
+        for i in more { all.push(i.clone()) }
+    }
+    for got in all {
         out.runs += 1
         out.skipped += got.run.skipped
         for w in got.run.warnings { out.warnings.push(w.clone()) }

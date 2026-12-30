@@ -16,6 +16,8 @@ pub struct Buffer {
     /// 未保存の編集があるときに外部で変わった内容
     pub conflict: Option<str> = .None
     pub missing: bool = false
+    /// 提案で新しく作る、まだディスクにないファイル
+    pub created: bool = false
     pub recovered: bool = false
     priv saved: u64 = 0
     priv logged: Option<u64> = .None
@@ -110,7 +112,7 @@ priv fn Session.restore(mut s: Session) needs { std.sys.Fs, std.sys.Clock } {
     s.view = st.view.clone()
     for r in hemo.store.recover(s.area) { s.adopt(r) }
     for t in st.tabs {
-        let i = s.open_file(t.path) catch { Failed { message } => { s.notices.push("${t.path}: ${message}"); continue } }
+        let i = s.open_any(t.path) catch { Failed { message } => { s.notices.push("${t.path}: ${message}"); continue } }
         s.open[i].doc.sel = hemo.text.Sel { anchor: s.open[i].doc.clamp(t.sel.anchor), caret: s.open[i].doc.clamp(t.sel.caret) }
     }
     s.active = s.open.find_index { b => b.path == st.active }
@@ -126,7 +128,7 @@ priv fn Session.adopt(mut s: Session, r: hemo.store.Recovered) needs { std.sys.F
     let b = Buffer { path: r.path.clone(), doc: r.doc.clone(), base: r.base.clone(), recovered: true, logged: .Some(r.doc.rev), stamp: s.stat(r.path) }
     match disk {
         .Ok(t) => { if hemo.digest(t) != r.base { b.conflict = .Some(t.clone()) } }
-        .Err(_) => b.missing = true
+        .Err(_) => { if r.base == hemo.digest("") { b.created = true } else { b.missing = true } }
     }
     s.notices.push(if r.complete { "${r.path} の未保存の編集を復元しました" } else { "${r.path} の未保存の編集を、書き込みが完了していた時点まで復元しました" })
     s.open.push(move b)
@@ -155,6 +157,22 @@ pub fn Session.open_file(mut s: Session, path: str) -> u64 needs { std.sys.Fs } 
     let d = hemo.text.Doc.new(text)
     for m in s.marks { if m.path == path && m.hash == hash { d.marks = m.marks.clone() } }
     s.open.push(Buffer { path: path.clone(), doc: move d, base: move hash, stamp })
+    s.open.len() - 1
+}
+
+/// 提案が新しく作るファイルは、ディスクになくても空の文書として開く。
+pub fn Session.open_any(mut s: Session, path: str) -> u64 needs { std.sys.Fs } fails { Failed } {
+    if s.find(path) is .Some(i) { return i }
+    let empty = hemo.digest("")
+    let ours = hemo.paths.is_safe(path) && s.works.any { w => w.proposals.any { p => p.files.any { f => f.path == path && f.base == empty } } }
+    if ours && !hemo.paths.exists(std.path.join(s.root, path)) { return s.open_new(path) }
+    s.open_file(path)?
+}
+priv fn Session.open_new(mut s: Session, path: str) -> u64 needs { std.sys.Fs } {
+    let base = hemo.digest("")
+    let d = hemo.text.Doc.new("")
+    for m in s.marks { if m.path == path && m.hash == base { d.marks = m.marks.clone() } }
+    s.open.push(Buffer { path: path.clone(), doc: move d, base: move base, created: true, stamp: s.stat(path) })
     s.open.len() - 1
 }
 
@@ -231,6 +249,10 @@ priv fn Session.mark_saved(mut s: Session, i: u64, move hash: str) needs { std.s
     s.open[i].saved = s.open[i].doc.state()
     s.open[i].recovered = false
     s.open[i].missing = false
+    if s.open[i].created {
+        s.open[i].created = false
+        if !s.files.contains(path) { s.files.push(path.clone()); s.files.sort() }
+    }
     s.open[i].conflict = .None
     s.open[i].stamp = s.stat(path)
     s.open[i].logged = .None
@@ -381,15 +403,18 @@ pub fn Session.candidates(s: Session, key: str) -> Vec<str> {
 pub struct NewFile { pub path: str, pub text: str }
 
 /// 提案を登録し、対象の文書に印を付ける。文書の内容はまだ変えない。
-pub fn Session.propose(mut s: Session, key: str, source: hemo.propose.Source, instruction: str, reason: str, assumptions: Vec<str>, files: Vec<NewFile>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+pub fn Session.propose(mut s: Session, key: str, source: hemo.propose.Source, instruction: str, reason: str, assumptions: Vec<str>, files: Vec<NewFile>, kind: hemo.propose.Kind = .Fix) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     let w = s.work(key)
     let id = s.next_id
     s.next_id += 1
-    let p = hemo.propose.Proposal { id, finding: key.clone(), source: source.clone(), instruction: instruction.clone(), reason: reason.clone(), assumptions: assumptions.clone() }
+    let p = hemo.propose.Proposal { id, finding: key.clone(), kind, source: source.clone(), instruction: instruction.clone(), reason: reason.clone(), assumptions: assumptions.clone() }
     let targets: Vec<u64> = []
     for f in files {
-        if !s.files.contains(f.path) { fail Failed { message: "提案が存在しないファイルを指しています: ${f.path}" } }
-        let i = s.open_file(f.path)?
+        let known = s.files.contains(f.path) || s.find(f.path) is .Some(_)
+        // 新しく作れるのは回帰テストのファイルだけ。
+        let fresh = !known && kind is .Test && hemo.verify.is_test(f.path) && hemo.paths.is_safe(f.path) && !hemo.paths.exists(std.path.join(s.root, f.path))
+        if !known && !fresh { fail Failed { message: "提案が存在しないファイルを指しています: ${f.path}" } }
+        let i = if fresh { s.open_new(f.path) } else { s.open_any(f.path)? }
         if s.open[i].conflict is .Some(_) { fail Failed { message: "${f.path} は外部の変更と競合しています。先に解決してください" } }
         let base = hemo.digest(s.open[i].doc.text())
         let hunks = hemo.propose.build(s.open[i].doc, f.text, mut s.next_id)
@@ -407,7 +432,7 @@ pub fn Session.propose(mut s: Session, key: str, source: hemo.propose.Source, in
     }
     s.works[w].proposals.push(move p)
     if s.works[w].status is .Open { s.works[w].status = .Working }
-    s.note(w, "提案を受け取りました（${source_name(source)}）")
+    s.note(w, if kind is .Test { "回帰テストの案を受け取りました（${source_name(source)}）" } else { "提案を受け取りました（${source_name(source)}）" })
     s.works[w].proposals.len() - 1
 }
 
@@ -431,9 +456,13 @@ priv fn Session.dismiss(mut s: Session, key: str) {
 /// 変更箇所 1 つを採用・却下・取り消しする。手編集と重なっていれば何も書き換えず false を返す。
 pub fn Session.act(mut s: Session, key: str, file: u64, hunk: u64, act: Act) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     let .Some(c) = s.current(key) else { return false }
+    s.act_on(c, file, hunk, act)?
+}
+priv fn Session.act_on(mut s: Session, c: (u64, u64), file: u64, hunk: u64, act: Act) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     if file >= s.works[c.0].proposals[c.1].files.len() { return false }
     let path = s.works[c.0].proposals[c.1].files[file].path.clone()
-    let i = s.open_file(path)?
+    let i = s.open_any(path)?
+    if hunk >= s.works[c.0].proposals[c.1].files[file].hunks.len() { return false }
     let t = now_ms()
     let ok = match act {
         .Accept => hemo.propose.accept(mut s.open[i].doc, mut s.works[c.0].proposals[c.1].files[file], hunk, t)
@@ -448,15 +477,21 @@ pub fn Session.act(mut s: Session, key: str, file: u64, hunk: u64, act: Act) -> 
     ok
 }
 
-/// 採用した変更だけをまとめて戻す。戻せなかった数を返す。
+/// 採用した変更だけをまとめて戻す。戻せなかった数を返す。修正を戻しても、採用した回帰テストは残す（逆も同じ）。
 pub fn Session.revert_all(mut s: Session, key: str) -> (u64, u64) needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     let .Some(c) = s.current(key) else { return (0, 0) }
     let (done, blocked) = (0u64, 0u64)
-    for f in 0..s.works[c.0].proposals[c.1].files.len() {
-        for h in 0..s.works[c.0].proposals[c.1].files[f].hunks.len() {
-            let st = s.works[c.0].proposals[c.1].files[f].hunks[h].state
-            if st is .Accepted { if s.act(key, f, h, .Revert)? { done += 1 } else { blocked += 1 } }
-            else if st is .Stale { blocked += 1 }
+    let kind = s.works[c.0].proposals[c.1].kind
+    let p = c.1 + 1
+    while p > 0 {
+        p -= 1
+        if s.works[c.0].proposals[p].kind != kind { continue }
+        for f in 0..s.works[c.0].proposals[p].files.len() {
+            for h in 0..s.works[c.0].proposals[p].files[f].hunks.len() {
+                let st = s.works[c.0].proposals[p].files[f].hunks[h].state
+                if st is .Accepted { if s.act_on((c.0, p), f, h, .Revert)? { done += 1 } else { blocked += 1 } }
+                else if st is .Stale && p == c.1 { blocked += 1 }
+            }
         }
     }
     (done, blocked)
@@ -466,10 +501,11 @@ pub fn Session.revert_all(mut s: Session, key: str) -> (u64, u64) needs { std.sy
 pub fn Session.sync(mut s: Session) {
     for w in 0..s.works.len() {
         let n = s.works[w].proposals.len()
-        if n == 0 { continue }
-        for f in 0..s.works[w].proposals[n - 1].files.len() {
-            if s.find(s.works[w].proposals[n - 1].files[f].path) is .Some(i) {
-                hemo.propose.sync(s.open[i].doc, mut s.works[w].proposals[n - 1].files[f])
+        for p in 0..n {
+            for f in 0..s.works[w].proposals[p].files.len() {
+                // 前の提案は、却下で終わったものを除いて、採用した変更の行方を追い続ける。
+                if p + 1 < n && s.works[w].proposals[p].files[f].hunks.all({ h => h.state is .Rejected || h.state is .Stale }) { continue }
+                if s.find(s.works[w].proposals[p].files[f].path) is .Some(i) { hemo.propose.sync(s.open[i].doc, mut s.works[w].proposals[p].files[f]) }
             }
         }
     }
@@ -488,6 +524,46 @@ pub struct Plan {
     pub skipped: Vec<str> = []
 }
 
+/// ディスクにあるファイルと、提案で作ったばかりでまだ保存していないファイル。
+priv fn Session.everything(s: Session) -> Vec<str> {
+    let out = s.files.clone()
+    for b in s.open { if b.created && !(b.doc.lines.len() == 1 && b.doc.lines[0].is_empty()) && !out.contains(b.path) { out.push(b.path.clone()) } }
+    if out.len() > s.files.len() { out.sort() }
+    move out
+}
+
+/// 採用した修正を除いた姿。回帰テストを後から足しても「修正前」を確かめられるようにする。
+pub fn Session.unfixed(s: Session, key: str) -> Vec<NewFile> fails { Failed } {
+    let out: Vec<NewFile> = []
+    let .Some(w) = s.peek(key) else { return move out }
+    let docs: Vec<(str, hemo.text.Doc)> = []
+    let p = s.works[w].proposals.len()
+    while p > 0 {
+        p -= 1
+        if !(s.works[w].proposals[p].kind is .Fix) { continue }
+        for f in s.works[w].proposals[p].files {
+            if f.count(.Accepted) == 0 { continue }
+            let .Some(i) = s.find(f.path) else { fail Failed { message: "${f.path} を開いてから、もう一度検証してください" } }
+            let k = docs.find_index({ d => d.0 == f.path }) ?? docs.len()
+            if k == docs.len() { docs.push((f.path.clone(), s.open[i].doc.scratch())) }
+            let g = f.clone()
+            for h in 0..g.hunks.len() {
+                if g.hunks[h].state is .Accepted && !hemo.propose.revert(mut docs[k].1, mut g, h, 0) { fail Failed { message: "採用した変更が後の編集と重なっているため、修正前の姿を作れません: ${f.path}" } }
+            }
+        }
+    }
+    for d in docs { out.push(NewFile { path: d.0.clone(), text: hemo.text.join_lines(d.1.lines.view_of(), if d.1.crlf { "\r\n" } else { "\n" }) }) }
+    move out
+}
+
+/// 未判断の提案をすべて採用した姿。回帰テストの案は、直していないコードと組み合わせる。
+pub fn Session.supposed(s: Session, key: str) -> Vec<NewFile> fails { Failed } {
+    let .Some(c) = s.current(key) else { return [] }
+    let out: Vec<NewFile> = if s.works[c.0].proposals[c.1].kind is .Test { s.unfixed(key)? } else { [] }
+    for f in s.works[c.0].proposals[c.1].files { if s.find(f.path) is .Some(i) { out.push(NewFile { path: f.path.clone(), text: hemo.propose.preview(s.open[i].doc, f) }) } }
+    move out
+}
+
 priv fn covered(path: str) -> bool { !path.ends_with(".md") && !path.starts_with("${REPORTS}/") }
 
 /// 検証の対象になる全ファイルの現在の姿。開いているタブは未保存の内容を使う。
@@ -495,7 +571,8 @@ pub fn Session.stamps(mut s: Session) -> Vec<hemo.verify.Stamp> needs { std.sys.
     let out: Vec<hemo.verify.Stamp> = []
     let fresh: Vec<Cached> = Vec.with_capacity(s.files.len())
     let k: u64 = 0
-    for path in s.files {
+    let all = s.everything()
+    for path in all {
         if !covered(path) { continue }
         if s.find(path) is .Some(i) { out.push(hemo.verify.Stamp { path: path.clone(), hash: hemo.digest(s.open[i].doc.text()) }); continue }
         let st = s.stat(path)
@@ -516,16 +593,19 @@ pub fn Session.stamps(mut s: Session) -> Vec<hemo.verify.Stamp> needs { std.sys.
 /// 検証用の写しを作る。実行中に編集しても、結果がどの内容のものか曖昧にならない。
 /// 利用者のフォルダでは何も実行せず、生成物も残さない。
 /// `overlay` は、まだ採用していない提案を写しの中だけで試すときに渡す。
-pub fn Session.prepare(mut s: Session, key: str, phase: Phase, overlay: Vec<NewFile> = []) -> Plan needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+pub fn Session.prepare(mut s: Session, key: str, phase: Phase, overlay0: Vec<NewFile> = []) -> Plan needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     if !s.trusted { fail Failed { message: "このフォルダのコードを実行するには、先に信頼する必要があります" } }
     s.files = hemo.paths.list(s.root)
     if !s.files.contains("package.blood") && !s.files.contains("workspace.blood") { fail Failed { message: "package.blood がないため、Blood の検査を実行できません" } }
+    let overlay = if phase is .Before && overlay0.is_empty() { s.unfixed(key)? } else { overlay0.clone() }
+    let all = s.everything()
+    for o in overlay { if !all.contains(o.path) { all.push(o.path.clone()) } }
     let dir = std.path.join(s.area, "run/${std.sys.Clock.now()}")
     let plan = Plan { key: key.clone(), phase, dir: dir.clone(), db: std.path.join(s.area, "db") }
     let total: u64 = 0
     try {
         std.sys.Fs.make_dir_all(dir)?
-        for path in s.files {
+        for path in all {
             if !covered(path) { continue }
             let to = std.path.join(dir, path)
             if hemo.rfind(path, "/") is .Some(_) { std.sys.Fs.make_dir_all(std.path.parent(to) ?? dir)? }
@@ -561,7 +641,7 @@ pub fn Session.record(mut s: Session, plan: Plan, move r: hemo.verify.Result) ne
         let extra = "写しに含めなかった大きいファイル: ${plan.skipped.len()} 件"
         r.note = if r.note.is_empty() { move extra } else { "${r.note}。${extra}" }
     }
-    for path in s.files {
+    for path in s.everything() {
         if !hemo.verify.is_test(path) { continue }
         if !(r.cases.any { c => c.path == path }) { continue }
         if s.text_of(path) is .Some(t) { hemo.verify.refine(mut r, path, t) }
@@ -599,6 +679,30 @@ pub fn Session.recheck(mut s: Session) -> bool needs { std.sys.Fs, std.sys.Clock
 
 priv fn missing_result() -> Vec<str> { ["検証結果".clone()] }
 
+/// 修正前に失敗し、修正後に合格したテスト。
+pub fn Session.proven(s: Session, key: str) -> Vec<str> {
+    let .Some(w) = s.peek(key) else { return [] }
+    let .Some(a) = s.works[w].before else { return [] }
+    let .Some(b) = s.works[w].after else { return [] }
+    hemo.verify.proven(a, b)
+}
+/// 「修正前」の結果に、いまあるテストがすべて入っているか。テストを足した後は、修正前から確かめ直す。
+pub fn Session.before_covers(s: Session, key: str) -> bool {
+    let .Some(w) = s.peek(key) else { return false }
+    let .Some(r) = s.works[w].before else { return false }
+    for p in s.works[w].proposals {
+        if !(p.kind is .Test) || p.count(.Accepted) == 0 { continue }
+        for f in p.files {
+            let .Some(i) = s.find(f.path) else { continue }
+            let now = hemo.digest(s.open[i].doc.text())
+            if !r.inputs.any({ x => x.path == f.path && x.hash == now }) { return false }
+        }
+    }
+    true
+}
+/// 採用された回帰テストがあるか。
+pub fn Session.has_tests(s: Session, key: str) -> bool { if s.peek(key) is .Some(w) { s.works[w].proposals.any { p => p.kind is .Test && p.count(.Accepted) > 0 } } else { false } }
+
 /// 修正前後の間に変わったテスト。
 pub fn Session.changed_tests(s: Session, key: str) -> Vec<str> {
     let .Some(w) = s.peek(key) else { return [] }
@@ -615,7 +719,8 @@ pub fn Session.confirm(mut s: Session, key: str) needs { std.sys.Fs, std.sys.Clo
     if !s.fresh(key) { s.works[w].status = .Recheck; fail Failed { message: "検証後にコードが変わっています。もう一度検証してください" } }
     s.works[w].status = .Confirmed
     s.works[w].confirmed_at = now()
-    s.note(w, "利用者が確認しました")
+    let n = s.proven(key).len()
+    s.note(w, if n > 0 { "利用者が確認しました（修正前に失敗し、修正後に合格したテスト ${n} 件）" } else { "利用者が確認しました（修正前に失敗したテストはなく、直ったことの裏付けはありません）" })
 }
 
 /// 復元用の内容を消す。未保存の編集は対象にしない。

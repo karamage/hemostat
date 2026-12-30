@@ -1,0 +1,68 @@
+namespace hemostat.input
+
+fn doc(s: str, line: u64, col: u64) -> hemo.text.Doc { let d = hemo.text.Doc.new(s); d.sel = hemo.text.Sel.at(hemo.text.pos(line, col)); d }
+
+test "行を動かす・複製する・消す操作は、端でも内容を失わず、1 回で戻る" {
+    let d = doc("a\nbb\nccc", 1, 1)
+    move_lines(mut d, false, 0)
+    assert d.text() == "bb\na\nccc" && d.sel.caret == hemo.text.pos(0, 1)
+    move_lines(mut d, false, 0)
+    assert d.text() == "bb\na\nccc"
+    move_lines(mut d, true, 0)
+    move_lines(mut d, true, 0)
+    assert d.text() == "a\nccc\nbb" && d.sel.caret == hemo.text.pos(2, 1)
+    move_lines(mut d, true, 0)
+    assert d.text() == "a\nccc\nbb"
+    let _ = d.undo()
+    assert d.text() == "a\nbb\nccc"
+    copy_lines(mut d, true, 0)
+    assert d.text() == "a\nbb\nbb\nccc" && d.sel.caret.line == 2
+    drop_lines(mut d, 0)
+    assert d.text() == "a\nbb\nccc"
+    d.sel = hemo.text.Sel { anchor: hemo.text.pos(1, 0), caret: hemo.text.pos(2, 2) }
+    drop_lines(mut d, 0)
+    assert d.text() == "a"
+    drop_lines(mut d, 0)
+    assert d.text() == ""
+    let _ = d.undo()
+    assert d.text() == "a"
+}
+
+test "括弧は組で入り、閉じ括弧は通り過ぎ、文字列とコメントの中では補わない" {
+    let none: Vec<bool> = [false]
+    let d = doc("f", 0, 1)
+    assert pair(mut d, "(", none, true, 0) && d.text() == "f()" && d.sel.caret.col == 2
+    assert pair(mut d, ")", none, true, 0) && d.text() == "f()" && d.sel.caret.col == 3
+    d = doc("g(f()", 0, 4)
+    // 足りない閉じ括弧は、通り過ぎずに打てる。
+    assert !pair(mut d, ")", none, true, 0)
+    d = doc("f()", 0, 2)
+    assert unpair(mut d, 0) && d.text() == "f"
+    d = doc("let s = ", 0, 8)
+    assert pair(mut d, "\"", none, true, 0) && d.text() == "let s = \"\""
+    assert !pair(mut d, "(", none, true, 0)
+    assert pair(mut d, "\"", none, true, 0) && d.sel.caret.col == 10
+    d = doc("// it", 0, 5)
+    assert !pair(mut d, "(", none, true, 0)
+    d = doc("ab", 0, 0)
+    assert !pair(mut d, "(", none, true, 0)
+    d.sel = hemo.text.Sel { anchor: hemo.text.pos(0, 0), caret: hemo.text.pos(0, 2) }
+    assert pair(mut d, "[", none, true, 0) && d.text() == "[ab]" && d.selected() == "ab"
+}
+
+test "対応する括弧は、文字列とコメントの中を数えない" {
+    let d = doc("fn f() {\n    g(\"}\") // }\n    if x { y() }\n}", 0, 7)
+    let b = hemostat.lexer.blocks(d.lines)
+    assert partner(d, b, true) == .Some((hemo.text.pos(0, 7), hemo.text.pos(3, 0)))
+    d.sel = hemo.text.Sel.at(d.end())
+    assert partner(d, b, true) == .Some((hemo.text.pos(3, 0), hemo.text.pos(0, 7)))
+    d = doc("f(", 0, 1)
+    assert partner(d, [false], true) is .None
+}
+
+test "同じ語は、語の区切りまで一致するものだけを数える" {
+    assert places("id idx (id) id2 id", "id", true) == [0u64, 8, 16]
+    assert places("ababab", "ab", false).len() == 3
+    assert places("識別 識別子", "識別", true).len() == 1
+    assert echo(doc("count + 1", 0, 3)).0 == "count" && echo(doc("a 12", 0, 3)).0.is_empty()
+}

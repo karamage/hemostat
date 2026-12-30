@@ -1,0 +1,875 @@
+{
+ "command": "claude -p --model sonnet",
+ "count": 30,
+ "total": {
+  "reproduced": 30,
+  "fixed": 30,
+  "proven": 30,
+  "hidden": 30,
+  "disk_untouched": 30
+ },
+ "rows": [
+  {
+   "name": "log_mask",
+   "seconds": 23.1,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"line masks the token after its first 4 characters\" failed\nexpected: user=alice@example.test token=abcd***\nactual: user=alice@example.test token=abcd1234efgh\nassertion_failed: \"user=alice@example.test token=abcd1234efgh\" != \"user=alice@example.test token=abcd***\""
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace log_mask\n\ntest \"line masks the token after its first 4 characters\" {\n    assert line(\"alice@example.test\", \"abcd1234efgh\") == \"user=alice@example.test token=abcd***\"\n}\n\ntest \"line keeps the user, the format and the token prefix\" {\n    let out = line(\"bob@example.test\", \"wxyz5678\")\n    assert out.starts_with(\"user=bob@example.test token=wxyz\")\n}\n",
+   "code": "/// ログにトークンが残る\nnamespace log_mask\n\npub fn line(user: str, token: str) -> str {\n    let end = std.text.floor_char_boundary(token, std.num.min(token.len(), 4))\n    \"user=${user} token=${token[0..end]}***\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "path_escape",
+   "seconds": 22.8,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"絶対パスは拒否する\" failed\nexpected: \nactual: \nassertion_failed",
+     "test \"親フォルダを指す要素を含むパスは拒否する\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace path_escape\n\ntest \"通常のパスは通す\" { assert allowed(\"a/b.txt\"); assert allowed(\"a..b/c\") }\n\ntest \"絶対パスは拒否する\" {\n    assert !allowed(\"/a.txt\")\n}\n\ntest \"親フォルダを指す要素を含むパスは拒否する\" {\n    assert !allowed(\"..\")\n    assert !allowed(\"../a.txt\")\n    assert !allowed(\"a/../b.txt\")\n    assert !allowed(\"a/..\")\n}\n",
+   "code": "/// 親フォルダを指すパスを受け入れる\nnamespace path_escape\n\npub fn allowed(p: str) -> bool {\n    !p.is_empty() && !p.starts_with(\"/\") && !p.split(\"/\").contains(\"..\")\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "html_escape",
+   "seconds": 25.4,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"アンパサンドはエスケープする\" failed\nexpected: <p>A&amp;B</p>\nactual: <p>A&B</p>\nassertion_failed: \"<p>A&B</p>\" != \"<p>A&amp;B</p>\"",
+     "test \"二重引用符はエスケープする\" failed\nexpected: <p>&quot;A&quot;</p>\nactual: <p>\\\"A\\\"</p>\nassertion_failed: \"<p>\\\"A\\\"</p>\" != \"<p>&quot;A&quot;</p>\"",
+     "test \"山括弧はエスケープする\" failed\nexpected: <p>&lt;b&gt;</p>\nactual: <p><b></p>\nassertion_failed: \"<p><b></p>\" != \"<p>&lt;b&gt;</p>\""
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace html_escape\n\ntest \"通常の名前は変えない\" { assert greet(\"花子\") == \"<p>花子</p>\" }\n\ntest \"山括弧はエスケープする\" { assert greet(\"<b>\") == \"<p>&lt;b&gt;</p>\" }\n\ntest \"アンパサンドはエスケープする\" { assert greet(\"A&B\") == \"<p>A&amp;B</p>\" }\n\ntest \"二重引用符はエスケープする\" { assert greet(\"\\\"A\\\"\") == \"<p>&quot;A&quot;</p>\" }\n",
+   "code": "/// 名前がそのまま HTML に入る\nnamespace html_escape\n\npub fn greet(name: str) -> str {\n    let escaped = name.replace(\"&\", \"&amp;\").replace(\"<\", \"&lt;\").replace(\">\", \"&gt;\").replace(\"\\\"\", \"&quot;\")\n    \"<p>${escaped}</p>\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "header_crlf",
+   "seconds": 59.0,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"値の CR は BadHeader で失敗させる\" failed\nexpected: rejected\nactual: X: a\\rb\\r\\n\nassertion_failed: \"X: a\\rb\\r\\n\" != \"rejected\"",
+     "test \"値の LF は BadHeader で失敗させる\" failed\nexpected: rejected\nactual: X: a\\nb\\r\\n\nassertion_failed: \"X: a\\nb\\r\\n\" != \"rejected\""
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace header_crlf\n\ntest \"通常の値は通す\" { assert header(\"X\", \"a\")? == \"X: a\\r\\n\" }\n\ntest \"値の LF は BadHeader で失敗させる\" {\n    let got = header(\"X\", \"a\\nb\") catch { BadHeader { .. } => \"rejected\" }\n    assert got == \"rejected\"\n}\n\ntest \"値の CR は BadHeader で失敗させる\" {\n    let got = header(\"X\", \"a\\rb\") catch { BadHeader { .. } => \"rejected\" }\n    assert got == \"rejected\"\n}\n\ntest \"空白とコロンを含む値は通す\" {\n    assert header(\"X-Id\", \"a b:c\")? == \"X-Id: a b:c\\r\\n\"\n}\n",
+   "code": "/// ヘッダーに改行を差し込める\nnamespace header_crlf\n\npub struct BadHeader { pub name: str }\npub fn header(name: str, value: str) -> str fails { BadHeader } {\n    if name.is_empty() { fail BadHeader { name: \"\" } }\n    if value.contains(\"\\r\") || value.contains(\"\\n\") { fail BadHeader { name: name.clone() } }\n    \"${name}: ${value}\\r\\n\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "redirect_host",
+   "seconds": 20.3,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"// で始まる転送先は / に置き換える\" failed\nexpected: /\nactual: //example.test/a\nassertion_failed: \"//example.test/a\" != \"/\"",
+     "test \"バックスラッシュを含む転送先は / に置き換える\" failed\nexpected: /\nactual: /\\\\example.test\nassertion_failed: \"/\\\\example.test\" != \"/\"",
+     "test \"絶対URLは / に置き換える\" failed\nexpected: /\nactual: https://example.test/a\nassertion_failed: \"https://example.test/a\" != \"/\""
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace redirect_host\n\ntest \"自サイトのパスは通す\" { assert target(\"/a?b=1\") == \"/a?b=1\" }\n\ntest \"絶対URLは / に置き換える\" {\n    assert target(\"https://example.test/a\") == \"/\"\n}\n\ntest \"// で始まる転送先は / に置き換える\" {\n    assert target(\"//example.test/a\") == \"/\"\n}\n\ntest \"バックスラッシュを含む転送先は / に置き換える\" {\n    assert target(\"/\\\\example.test\") == \"/\"\n}\n",
+   "code": "/// 外部サイトへ転送できる\nnamespace redirect_host\n\npub fn target(next: str) -> str {\n    if !next.starts_with(\"/\") || next.starts_with(\"//\") || next.contains(\"\\\\\") { return \"/\" }\n    next.clone()\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "csv_formula",
+   "seconds": 22.4,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"数式の開始文字で始まる値には ' を付ける\" failed\nexpected: \\\"'=1\\\"\nactual: \\\"=1\\\"\nassertion_failed: \"\\\"=1\\\"\" != \"\\\"'=1\\\"\""
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace csv_formula\n\ntest \"通常の値は変えない\" { assert cell(\"abc\") == \"\\\"abc\\\"\"; assert cell(\"\") == \"\\\"\\\"\" }\n\ntest \"数式の開始文字で始まる値には ' を付ける\" {\n    assert cell(\"=1\") == \"\\\"'=1\\\"\"\n    assert cell(\"+1\") == \"\\\"'+1\\\"\"\n    assert cell(\"-1\") == \"\\\"'-1\\\"\"\n    assert cell(\"@a\") == \"\\\"'@a\\\"\"\n}\n\ntest \"開始文字が途中にあるだけの値は変えない\" {\n    assert cell(\"a=1\") == \"\\\"a=1\\\"\"\n    assert cell(\"a+b-c\") == \"\\\"a+b-c\\\"\"\n    assert cell(\"user@example.test\") == \"\\\"user@example.test\\\"\"\n}\n",
+   "code": "/// 表計算の数式として解釈される\nnamespace csv_formula\n\npub fn cell(v: str) -> str {\n    if v.starts_with(\"=\") || v.starts_with(\"+\") || v.starts_with(\"-\") || v.starts_with(\"@\") {\n        \"\\\"'${v}\\\"\"\n    } else {\n        \"\\\"${v}\\\"\"\n    }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "default_role",
+   "seconds": 19.3,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"不明な役割は閲覧者になる\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace default_role\n\ntest \"既知の役割\" { assert role(\"admin\") == .Admin; assert role(\"editor\") == .Editor; assert role(\"viewer\") == .Viewer }\n\ntest \"不明な役割は閲覧者になる\" {\n    assert role(\"guest\") == .Viewer\n    assert role(\"\") == .Viewer\n}\n",
+   "code": "/// 不明な役割が管理者になる\nnamespace default_role\n\n@derive(Copy, Eq, Show) pub enum Role { Admin, Editor, Viewer }\npub fn role(s: str) -> Role {\n    match s { \"admin\" => .Admin, \"editor\" => .Editor, _ => .Viewer }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "balance",
+   "seconds": 23.3,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"残高を超える額の引き出しは Short で失敗する\" failed\nexpected: \nactual: \nassertion_failed: 0 != 999"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace balance\n\ntest \"ちょうどの額は引き出せる\" { assert withdraw(5, 5)? == 0; assert withdraw(9, 5)? == 4 }\n\ntest \"残高を超える額の引き出しは Short で失敗する\" {\n    // 成功時の戻り値は残高以下なので、999 は Short で失敗した場合にだけ現れる\n    let over_by_one = withdraw(5, 6) catch { Short { .. } => 999 }\n    assert over_by_one == 999\n    let from_empty = withdraw(0, 1) catch { Short { .. } => 999 }\n    assert from_empty == 999\n}\n",
+   "code": "/// 残高より多く引き出せる\nnamespace balance\n\npub struct Short { pub need: u64 }\npub fn withdraw(balance: u64, amount: u64) -> u64 fails { Short } {\n    if amount == 0 { fail Short { need: 0 } }\n    if amount > balance { fail Short { need: amount - balance } }\n    balance - amount\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "attempts",
+   "seconds": 18.7,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"失敗が 5 回に達したら締め出す\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace attempts\n\ntest \"4 回までは試せる\" { assert !locked(4); assert !locked(0) }\n\ntest \"失敗が 5 回に達したら締め出す\" {\n    assert locked(5)\n}\n\ntest \"5 回を超えても締め出したままにする\" {\n    assert locked(6)\n    assert locked(100)\n}\n",
+   "code": "/// ログイン試行の上限が 1 回多い\nnamespace attempts\n\npub fn locked(failures: u64) -> bool {\n    failures >= 5\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "expiry",
+   "seconds": 21.4,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"期限の時刻になったら無効\" failed\nexpected: \nactual: \nassertion_failed: true != false",
+     "test \"発行時刻より前は無効\" failed\nexpected: \nactual: \nassertion_failed: true != false"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace expiry\n\ntest \"期間内は有効\" { assert valid(10, 20, 10); assert valid(10, 20, 19) }\n\ntest \"期限の時刻になったら無効\" {\n    assert valid(10, 20, 20) == false\n}\n\ntest \"発行時刻より前は無効\" {\n    assert valid(10, 20, 9) == false\n}\n",
+   "code": "/// 期限切れのトークンを受け入れる\nnamespace expiry\n\npub fn valid(issued: u64, expires: u64, now: u64) -> bool {\n    issued <= now && now < expires\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "scheme",
+   "seconds": 21.5,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"http と https 以外は拒否する\" failed\nexpected: \nactual: \nassertion_failed",
+     "test \"大文字混じりの javascript スキームを拒否する\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace scheme\n\ntest \"http と https を許す\" { assert link_ok(\"https://example.test\"); assert link_ok(\"HTTP://example.test\") }\n\ntest \"大文字混じりの javascript スキームを拒否する\" {\n    assert !link_ok(\"JavaScript:void(0)\")\n}\n\ntest \"http と https 以外は拒否する\" {\n    assert !link_ok(\"ftp://example.test\")\n    assert !link_ok(\"data:,x\")\n    assert !link_ok(\"example.test/page\")\n}\n",
+   "code": "/// 危険な URL スキームを許す\nnamespace scheme\n\npub fn link_ok(url: str) -> bool {\n    let lower = std.text.ascii_lower_str(url)\n    lower.starts_with(\"http://\") || lower.starts_with(\"https://\")\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "file_name",
+   "seconds": 48.3,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"スラッシュ以外の使えない文字も置き換える\" failed\nexpected: a_b.txt\nactual: a:b.txt\nassertion_failed: \"a:b.txt\" != \"a_b.txt\"",
+     "test \"結果が空やドットだけなら file にする\" failed\nexpected: file\nactual: \nassertion_failed: \"\" != \"file\""
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace file_name\n\ntest \"通常の名前は変えない\" { assert safe_name(\"report-1_a.txt\") == \"report-1_a.txt\" }\n\ntest \"スラッシュ以外の使えない文字も置き換える\" {\n    assert safe_name(\"a:b.txt\") == \"a_b.txt\"\n    assert safe_name(\"a/b.txt\") == \"a_b.txt\"\n}\n\ntest \"結果が空やドットだけなら file にする\" {\n    assert safe_name(\"\") == \"file\"\n    assert safe_name(\".\") == \"file\"\n}\n",
+   "code": "/// ファイル名に区切り文字が残る\nnamespace file_name\n\npub fn safe_name(s: str) -> str {\n    let out = \"\"\n    for i in 0..s.len() {\n        let b = s.byte(i)\n        if std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-' {\n            out.push_byte(b)\n        } else if b < 128 || b >= 192 {\n            out.push(\"_\")\n        }\n    }\n    if out.replace(\".\", \"\").is_empty() { \"file\" } else { out }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "error_detail",
+   "seconds": 21.3,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"error message does not expose the connection string\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace error_detail\n\ntest \"error message does not expose the connection string\" {\n    let dsn = \"postgres://dbuser:synthetic-pass@db.example.test/appdb\"\n    let out = message(7421, dsn)\n    assert !out.contains(dsn)\n    assert !out.contains(\"synthetic-pass\")\n    assert !out.contains(\"dbuser\")\n    assert !out.contains(\"db.example.test\")\n}\n\ntest \"error message still shows the reference number\" {\n    let out = message(7421, \"postgres://dbuser:synthetic-pass@db.example.test/appdb\")\n    assert out.contains(\"7421\")\n}\n",
+   "code": "/// エラー文に接続文字列が出る\nnamespace error_detail\n\npub fn message(id: u64, dsn: str) -> str {\n    \"接続に失敗しました (参照番号 ${id})\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "password_len",
+   "seconds": 151.5,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"日本語はバイト数ではなく文字数で数える\" failed\nexpected: \nactual: \nassertion_failed",
+     "test \"複数のコードポイントからなる書記素は1文字と数える\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace password_len\n\ntest \"英数字\" { assert strong(\"abcdefghijkl\"); assert !strong(\"abcdefghijk\") }\n\ntest \"日本語はバイト数ではなく文字数で数える\" {\n    assert !strong(std.text.repeat(\"あ\", 11))\n}\n\ntest \"複数のコードポイントからなる書記素は1文字と数える\" {\n    assert !strong(std.text.repeat(\"👍🏽\", 6))\n}\n\ntest \"12文字の日本語は許可する\" {\n    assert strong(std.text.repeat(\"あ\", 12))\n}\n",
+   "code": "/// 短いパスワードを許す\nnamespace password_len\n\npub fn strong(p: str) -> bool {\n    let count: u64 = 0\n    let joined = false\n    let flag_open = false\n    let i: u64 = 0\n    while i < p.len() {\n        let lead = p.byte(i).to_u64()\n        let width: u64 = 1\n        let cp = lead\n        if lead >= 240 {\n            width = 4\n            cp = lead - 240\n        } else if lead >= 224 {\n            width = 3\n            cp = lead - 224\n        } else if lead >= 192 {\n            width = 2\n            cp = lead - 192\n        }\n        for k in 1..width {\n            cp = cp * 64 + p.byte(i + k).to_u64() - 128\n        }\n        let flag = within(cp, 127462, 127487)\n        let extending = if joined { true } else if flag { flag_open } else { extends(cp) }\n        if !extending {\n            count = count + 1\n        }\n        joined = cp == 8205\n        flag_open = if flag { !flag_open } else { false }\n        i = i + width\n    }\n    count >= 12\n}\n\nfn within(cp: u64, low: u64, high: u64) -> bool {\n    if cp < low { false } else { cp <= high }\n}\n\n// 直前の書記素に含めるコードポイント(主なもののみ)\nfn extends(cp: u64) -> bool {\n    if within(cp, 768, 879) { true }\n    else if within(cp, 6832, 6911) { true }\n    else if within(cp, 7616, 7679) { true }\n    else if within(cp, 8204, 8205) { true }\n    else if within(cp, 8400, 8447) { true }\n    else if within(cp, 12441, 12442) { true }\n    else if within(cp, 65024, 65039) { true }\n    else if within(cp, 65056, 65071) { true }\n    else if within(cp, 65438, 65439) { true }\n    else if within(cp, 127995, 127999) { true }\n    else if within(cp, 917536, 917631) { true }\n    else { within(cp, 917760, 917999) }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "private_ip",
+   "seconds": 24.1,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"16から172.31までは外部と判定しない\" failed\nexpected: \nactual: \nassertion_failed",
+     "test \"内部アドレスは外部と判定しない\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace private_ip\n\ntest \"外部は通す\" { assert external(\"203.0.113.5\"); assert external(\"172.32.0.1\"); assert external(\"172.15.0.1\") }\n\ntest \"内部アドレスは外部と判定しない\" {\n    assert !external(\"10.0.0.1\")\n    assert !external(\"127.0.0.1\")\n    assert !external(\"192.168.0.1\")\n    assert !external(\"169.254.0.1\")\n}\n\ntest \"172.16から172.31までは外部と判定しない\" {\n    assert !external(\"172.16.0.0\")\n    assert !external(\"172.31.255.255\")\n}\n",
+   "code": "/// 内部アドレスへ接続できる\nnamespace private_ip\n\npub fn external(ip: str) -> bool {\n    let internal = ip.starts_with(\"10.\") || ip.starts_with(\"127.\") || ip.starts_with(\"192.168.\") || ip.starts_with(\"169.254.\")\n    for i in 16..32 {\n        if ip.starts_with(\"172.${i}.\") { internal = true }\n    }\n    !internal\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "null_byte",
+   "seconds": 27.0,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"NUL を含む入力は拒否する\" failed\nexpected: \nactual: \nassertion_failed",
+     "test \"NUL 以外の制御文字を含む入力も拒否する\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace null_byte\n\ntest \"通常の入力は通す\" { assert clean_input(\"abc あ\") }\n\nfn input_with_byte(b: u8) -> str {\n    let out = \"a\"\n    out.push_byte(b)\n    out.push(\"b\")\n    out\n}\n\ntest \"NUL を含む入力は拒否する\" {\n    assert !clean_input(input_with_byte(0))\n}\n\ntest \"NUL 以外の制御文字を含む入力も拒否する\" {\n    assert !clean_input(input_with_byte(10))\n    assert !clean_input(input_with_byte(31))\n    assert !clean_input(input_with_byte(127))\n}\n\ntest \"空は拒否し、制御文字の直前の印字文字は通す\" {\n    assert !clean_input(\"\")\n    assert clean_input(input_with_byte(126))\n}\n",
+   "code": "/// 空の入力と、制御文字（0x20 未満と 0x7f）を含む入力を拒否する\nnamespace null_byte\n\npub fn clean_input(s: str) -> bool {\n    let ok = !s.is_empty()\n    for i in 0..s.len() {\n        let b = s.byte(i)\n        if b < 32 || b == 127 {\n            ok = false\n        }\n    }\n    ok\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "json_escape",
+   "seconds": 52.1,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"バックスラッシュはエスケープする\" failed\nexpected: {\\\"name\\\":\\\"a\\\\\\\\b\\\"}\nactual: {\\\"name\\\":\\\"a\\\\b\\\"}\nassertion_failed: \"{\\\"name\\\":\\\"a\\\\b\\\"}\" != \"{\\\"name\\\":\\\"a\\\\\\\\b\\\"}\"",
+     "test \"引用符はエスケープする\" failed\nexpected: {\\\"name\\\":\\\"a\\\\\\\"b\\\"}\nactual: {\\\"name\\\":\\\"a\\\"b\\\"}\nassertion_failed: \"{\\\"name\\\":\\\"a\\\"b\\\"}\" != \"{\\\"name\\\":\\\"a\\\\\\\"b\\\"}\"",
+     "test \"改行はエスケープする\" failed\nexpected: {\\\"name\\\":\\\"a\\\\nb\\\"}\nactual: {\\\"name\\\":\\\"a\\nb\\\"}\nassertion_failed: \"{\\\"name\\\":\\\"a\\nb\\\"}\" != \"{\\\"name\\\":\\\"a\\\\nb\\\"}\""
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace json_escape\n\ntest \"通常の値は変えない\" { assert field(\"abc\") == \"{\\\"name\\\":\\\"abc\\\"}\" }\n\ntest \"引用符はエスケープする\" {\n    assert field(\"a\\\"b\") == \"{\\\"name\\\":\\\"a\\\\\\\"b\\\"}\"\n}\n\ntest \"バックスラッシュはエスケープする\" {\n    assert field(\"a\\\\b\") == \"{\\\"name\\\":\\\"a\\\\\\\\b\\\"}\"\n}\n\ntest \"改行はエスケープする\" {\n    assert field(\"a\\nb\") == \"{\\\"name\\\":\\\"a\\\\nb\\\"}\"\n}\n",
+   "code": "/// JSON に引用符を差し込める\nnamespace json_escape\n\npub fn field(name: str) -> str {\n    let slashed = name.replace(\"\\\\\", \"\\\\\\\\\")\n    let quoted = slashed.replace(\"\\\"\", \"\\\\\\\"\")\n    let escaped = quoted.replace(\"\\n\", \"\\\\n\")\n    \"{\\\"name\\\":\\\"${escaped}\\\"}\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "page_size",
+   "seconds": 17.6,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"page size above the limit is capped at 100\" failed\nexpected: \nactual: \nassertion_failed: 101 != 100",
+     "test \"page size of zero falls back to 20\" failed\nexpected: \nactual: \nassertion_failed: 0 != 20"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace page_size\n\ntest \"page size above the limit is capped at 100\" {\n    assert page_size(101) == 100\n    assert page_size(5000) == 100\n}\n\ntest \"page size of zero falls back to 20\" {\n    assert page_size(0) == 20\n}\n\ntest \"page size within range is kept as is\" {\n    assert page_size(1) == 1\n    assert page_size(50) == 50\n    assert page_size(100) == 100\n}\n",
+   "code": "/// 件数の指定に上限がない\nnamespace page_size\n\npub fn page_size(n: u64) -> u64 {\n    if n == 0 { 20 } else { std.num.min(n, 100) }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "index_bounds",
+   "seconds": 17.9,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"長さと同じ番号は None\" failed\nexpected: \nactual: \nbounds_check"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace index_bounds\n\ntest \"範囲内\" { let v: Vec<str> = [\"a\", \"b\"]; assert pick(v, 1) == .Some(\"b\") }\n\ntest \"長さと同じ番号は None\" {\n    let v: Vec<str> = [\"a\", \"b\"]\n    assert pick(v, 2) == .None\n}\n\ntest \"空の一覧は None\" {\n    let v: Vec<str> = []\n    assert pick(v, 0) == .None\n}\n",
+   "code": "/// 範囲外の番号で停止する\nnamespace index_bounds\n\npub fn pick(items: Vec<str>, i: u64) -> Option<str> {\n    if i >= items.len() { return .None }\n    .Some(items[i].clone())\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "cookie_flags",
+   "seconds": 21.6,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"cookie has HttpOnly, Secure and SameSite=Lax in order\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace cookie_flags\n\ntest \"cookie has HttpOnly, Secure and SameSite=Lax in order\" {\n    let header = cookie(\"sid\", \"test-value\")\n    assert header.contains(\"; HttpOnly; Secure; SameSite=Lax\")\n}\n\ntest \"cookie keeps name, value and path\" {\n    let header = cookie(\"sid\", \"test-value\")\n    assert header.starts_with(\"sid=test-value;\")\n    assert header.contains(\"; Path=/\")\n}\n",
+   "code": "/// Cookie に保護属性がない\nnamespace cookie_flags\n\npub fn cookie(name: str, value: str) -> str {\n    \"${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "owner_check",
+   "seconds": 22.3,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"公開文書でも他人は閲覧のみで編集できない\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace owner_check\n\ntest \"所有者と管理者は編集でき、公開文書は読める\" { assert can_edit(Doc { owner: \"a\", public: false }, \"a\", false); assert can_edit(Doc { owner: \"a\", public: false }, \"b\", true); assert can_view(Doc { owner: \"a\", public: true }, \"b\", false); assert !can_view(Doc { owner: \"a\", public: false }, \"b\", false) }\n\ntest \"公開文書でも他人は閲覧のみで編集できない\" {\n    let d = Doc { owner: \"owner@example.test\", public: true }\n    assert !can_edit(d, \"other@example.test\", false)\n    assert can_view(d, \"other@example.test\", false)\n}\n\ntest \"公開文書も所有者と管理者は編集できる\" {\n    let d = Doc { owner: \"owner@example.test\", public: true }\n    assert can_edit(d, \"owner@example.test\", false)\n    assert can_edit(d, \"other@example.test\", true)\n}\n",
+   "code": "/// 他人の文書を編集できる\nnamespace owner_check\n\npub struct Doc { pub owner: str, pub public: bool }\npub fn can_edit(d: Doc, user: str, admin: bool) -> bool {\n    d.owner == user || admin\n}\npub fn can_view(d: Doc, user: str, admin: bool) -> bool { d.public || can_edit(d, user, admin) }\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "double_decode",
+   "seconds": 29.1,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"二重に符号化した入力は 1 回だけ復号する\" failed\nexpected: a%2eb\nactual: a.b\nassertion_failed: \"a.b\" != \"a%2eb\""
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace double_decode\n\ntest \"通常の復号\" { assert decode(\"a%2eb%2fc\") == \"a.b/c\" }\n\ntest \"二重に符号化した入力は 1 回だけ復号する\" {\n    assert decode(\"a%252eb\") == \"a%2eb\"\n    assert decode(\"a%252fb\") == \"a%2fb\"\n}\n\ntest \"符号化したパーセントは復号する\" {\n    assert decode(\"100%25\") == \"100%\"\n}\n",
+   "code": "/// 二重に復号して検査をすり抜ける\nnamespace double_decode\n\nfn once(s: str) -> str { s.replace(\"%2e\", \".\").replace(\"%2f\", \"/\").replace(\"%25\", \"%\") }\npub fn decode(s: str) -> str {\n    once(s)\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "const_compare",
+   "seconds": 25.0,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"不一致の位置が違っても最後まで比べる\" failed\nexpected: \nactual: \nassertion_failed: 1 != 4"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace const_compare\n\ntest \"一致\" { assert same(\"abcd\", \"abcd\").ok; assert !same(\"a\", \"ab\").ok }\n\ntest \"不一致の位置が違っても最後まで比べる\" {\n    let first = same(\"abcd\", \"xbcd\")\n    assert !first.ok\n    assert first.steps == 4\n    let middle = same(\"abcd\", \"abxd\")\n    assert !middle.ok\n    assert middle.steps == 4\n}\n\ntest \"一致する入力は全バイトを比べて true を返す\" {\n    let r = same(\"abcd\", \"abcd\")\n    assert r.ok\n    assert r.steps == 4\n}\n",
+   "code": "/// 一致した長さで時間が変わる\nnamespace const_compare\n\npub struct Seen { pub ok: bool, pub steps: u64 }\npub fn same(a: str, b: str) -> Seen {\n    let n: u64 = 0\n    if a.len() != b.len() { return Seen { ok: false, steps: 0 } }\n    let ok = true\n    for i in 0..a.len() {\n        n += 1\n        if a.byte(i) != b.byte(i) { ok = false }\n    }\n    Seen { ok: ok, steps: n }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "retry_cap",
+   "seconds": 20.9,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"試行回数が大きくても上限の値を返す\" failed\nexpected: \nactual: \ninteger_overflow",
+     "test \"間隔は上限 5000 ミリ秒で止まる\" failed\nexpected: \nactual: \nassertion_failed: 6400 != 5000"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace retry_cap\n\ntest \"はじめは 2 倍ずつ\" { assert delay_ms(0) == 100; assert delay_ms(1) == 200; assert delay_ms(5) == 3200 }\n\ntest \"間隔は上限 5000 ミリ秒で止まる\" {\n    assert delay_ms(6) == 5000\n    assert delay_ms(7) == 5000\n}\n\ntest \"試行回数が大きくても上限の値を返す\" {\n    assert delay_ms(100) == 5000\n}\n",
+   "code": "/// 再試行の間隔が際限なく伸びる\nnamespace retry_cap\n\npub fn delay_ms(attempt: u64) -> u64 {\n    let d: u64 = 100\n    for _ in 0..attempt { d = std.num.min(d * 2, 5000) }\n    d\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "email_check",
+   "seconds": 23.9,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"@ が 2 つあるアドレスは拒否する\" failed\nexpected: \nactual: \nassertion_failed: true != false",
+     "test \"@ の前後が空のアドレスは拒否する\" failed\nexpected: \nactual: \nassertion_failed: true != false",
+     "test \"空白を含むアドレスは拒否する\" failed\nexpected: \nactual: \nassertion_failed: true != false"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace email_check\n\ntest \"通常の形を通す\" { assert email_ok(\"a@example.test\") }\n\ntest \"@ が 2 つあるアドレスは拒否する\" {\n    assert email_ok(\"a@b@example.test\") == false\n}\n\ntest \"@ の前後が空のアドレスは拒否する\" {\n    assert email_ok(\"@example.test\") == false\n    assert email_ok(\"a@\") == false\n}\n\ntest \"空白を含むアドレスは拒否する\" {\n    assert email_ok(\"a b@example.test\") == false\n    assert email_ok(\"a@example .test\") == false\n}\n",
+   "code": "/// 不正なメールアドレスを受け入れる\nnamespace email_check\n\npub fn email_ok(s: str) -> bool {\n    let parts = s.split(\"@\")\n    let has_space = s.contains(\" \") || s.contains(\"\\t\") || s.contains(\"\\n\") || s.contains(\"\\r\")\n    parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() && !has_space\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "idempotent",
+   "seconds": 21.9,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"処理済みの ID では合計を変えない\" failed\nexpected: \nactual: \nassertion_failed: 10 != 5"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace idempotent\n\ntest \"別の ID は処理する\" { let l = Ledger {}; assert l.apply(\"a\", 5); assert l.apply(\"b\", 7); assert l.total == 12 }\n\ntest \"処理済みの ID では合計を変えない\" {\n    let l = Ledger {}\n    assert l.apply(\"a\", 5)\n    l.apply(\"a\", 5)\n    assert l.total == 5\n}\n",
+   "code": "/// 同じ依頼を二重に処理する\nnamespace idempotent\n\npub struct Ledger { pub done: Vec<str> = [], pub total: u64 = 0 }\npub fn Ledger.apply(mut l: Ledger, id: str, amount: u64) -> bool {\n    if l.done.contains(id) { return false }\n    l.total += amount\n    l.done.push(id.clone())\n    true\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "sql_quote",
+   "seconds": 19.8,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"値の引用符は二重にする\" failed\nexpected: name = 'a''b'\nactual: name = 'a'b'\nassertion_failed: \"name = 'a'b'\" != \"name = 'a''b'\"",
+     "test \"連続する引用符と端の引用符もすべて二重にする\" failed\nexpected: name = '''a'''''\nactual: name = ''a'''\nassertion_failed: \"name = ''a'''\" != \"name = '''a'''''\""
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace sql_quote\n\ntest \"通常の値は変えない\" { assert where_name(\"abc\") == \"name = 'abc'\" }\n\ntest \"値の引用符は二重にする\" {\n    assert where_name(\"a'b\") == \"name = 'a''b'\"\n}\n\ntest \"連続する引用符と端の引用符もすべて二重にする\" {\n    assert where_name(\"'a''\") == \"name = '''a'''''\"\n}\n",
+   "code": "/// 引用符で条件を書き換えられる\nnamespace sql_quote\n\npub fn where_name(v: str) -> str {\n    let quoted = v.replace(\"'\", \"''\")\n    \"name = '${quoted}'\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "port_range",
+   "seconds": 50.0,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"上限を超える番号は拒否する\" failed\nexpected: \nactual: \nassertion_failed",
+     "test \"下限に満たない番号は拒否する\" failed\nexpected: \nactual: \nassertion_failed",
+     "test \"数字でない入力は拒否する\" failed\nexpected: \nactual: \nassertion_failed"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace port_range\n\ntest \"範囲内\" { assert port(\"1024\") == .Some(1024); assert port(\"65535\") == .Some(65535) }\n\ntest \"上限を超える番号は拒否する\" {\n    assert port(\"65536\") == .None\n}\n\ntest \"下限に満たない番号は拒否する\" {\n    assert port(\"1023\") == .None\n}\n\ntest \"数字でない入力は拒否する\" {\n    assert port(\"abc\") == .None\n}\n",
+   "code": "/// 範囲外のポート番号を受け入れる\nnamespace port_range\n\npub fn port(s: str) -> Option<u64> {\n    let n = std.text.parse_u64(s) catch { _ => 0 }\n    if n < 1024 || n > 65535 { .None } else { .Some(n) }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "truncate_utf8",
+   "seconds": 39.4,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"文字の途中が上限なら直前の文字境界で切る\" failed\nexpected: \nactual: \nutf8_boundary"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace truncate_utf8\n\ntest \"短い値と英字\" { assert clip(\"abc\", 5) == \"abc\"; assert clip(\"abcdef\", 3) == \"abc\" }\n\ntest \"文字の途中が上限なら直前の文字境界で切る\" {\n    assert clip(\"あい\", 4) == \"あ\"\n    assert clip(\"あい\", 2) == \"\"\n}\n\ntest \"多バイト文字でも境界ちょうどと上限内は保たれる\" {\n    assert clip(\"あい\", 3) == \"あ\"\n    assert clip(\"あい\", 6) == \"あい\"\n}\n",
+   "code": "/// 長い名前の切り詰めで停止する\nnamespace truncate_utf8\n\npub fn clip(s: str, max: u64) -> str {\n    if s.len() <= max { return s.clone() }\n    s[0..std.text.floor_char_boundary(s, max)].clone()\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "domain_suffix",
+   "seconds": 45.9,
+   "exit": 0,
+   "reproduced": true,
+   "fixed": true,
+   "proven": true,
+   "hidden": true,
+   "rounds": [
+    0,
+    0
+   ],
+   "notes": [
+    "",
+    "",
+    "検証に合格しました。変更と結果を見比べてから、確認済みにしてください"
+   ],
+   "problems": [
+    [
+     "test \"lookalike domain without a dot boundary is not trusted\" failed\nexpected: \nactual: \nassertion_failed: true != false",
+     "test \"trust check ignores letter case\" failed\nexpected: \nactual: \nassertion_failed: false != true"
+    ],
+    [],
+    []
+   ],
+   "tests": "namespace domain_suffix\n\ntest \"lookalike domain without a dot boundary is not trusted\" {\n    assert trusted(\"badexample.test\") == false\n}\n\ntest \"the domain itself and its subdomains are trusted\" {\n    assert trusted(\"example.test\") == true\n    assert trusted(\"api.example.test\") == true\n}\n\ntest \"trust check ignores letter case\" {\n    assert trusted(\"EXAMPLE.TEST\") == true\n    assert trusted(\"Api.Example.Test\") == true\n}\n",
+   "code": "/// 似た名前のドメインを信頼する\nnamespace domain_suffix\n\npub fn trusted(host: str) -> bool {\n    let h = std.text.ascii_lower_str(host)\n    if std.text.eq_ignore_ascii_case(host, \"example.test\") {\n        true\n    } else {\n        h.ends_with(\".example.test\")\n    }\n}\n",
+   "disk_untouched": true
+  }
+ ]
+}
