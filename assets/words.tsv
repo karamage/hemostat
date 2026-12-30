@@ -22,7 +22,7 @@
 後から手で編集した部分と重なるため、戻しませんでした。提案タブで差を確認できます	It overlaps your later edits, so it was not reverted. Compare them in the Proposal tab
 検証を実行中です。「停止」で止められます	Verification is running. Use Stop to end it
 検証する指摘を選んでください	Select a finding to verify
-Blood v0.0.27 が見つかりません。scripts/setup.sh で導入してから、Penetra を開き直してください	Blood v0.0.27 was not found. Run scripts/setup.sh to install it, then reopen Penetra
+Blood v0.0.27 が見つかりません。scripts/setup.sh で導入してから、Hemostat を開き直してください	Blood v0.0.27 was not found. Run scripts/setup.sh to install it, then reopen Hemostat
 修正前	Before
 修正後	After
 修正前: {} 件のテストが期待どおりに動いていません	Before the fix: {} tests do not behave as expected
@@ -110,7 +110,7 @@ Strix の実行結果を取り込む	Import Strix results
 統合を解除しました	Unmerged
 このフォルダを信頼しました。検証は、実行を選んだときだけ行います	Folder trusted. Verification runs only when you ask for it
 復元用の内容を削除しました。原本と未保存の編集は残っています	Recovery data deleted. Originals and unsaved edits are kept
-保存していません。このファイルは外部でも変更されています	Not saved. This file also changed outside Penetra
+保存していません。このファイルは外部でも変更されています	Not saved. This file also changed outside Hemostat
 保存しました	Saved
 自分の編集を残しました。「保存」を押すと、外部の内容を置き換えます	Kept your edits. Saving replaces the outside version
 外部の内容を読み込みました。編集メニューの「取り消す」で自分の編集に戻せます	Loaded the outside version. Undo in the Edit menu brings your edits back
@@ -122,10 +122,10 @@ Strix の実行結果（run.json / vulnerabilities.json）が見つかりませ�
 右	Right
 下	Bottom
 左	Left
-このファイルは外部で削除されました。「保存」を押すと作り直します	This file was deleted outside Penetra. Save recreates it
+このファイルは外部で削除されました。「保存」を押すと作り直します	This file was deleted outside Hemostat. Save recreates it
 自分の編集を残す	Keep my edits
 外部の内容にする	Use the outside version
-未保存の編集がある間に、外部でも変更されました	Changed outside Penetra while you had unsaved edits
+未保存の編集がある間に、外部でも変更されました	Changed outside Hemostat while you had unsaved edits
 テスト	Tests
 型検査	Type check
 {}を実行中 {} 秒	Running: {}, {} s
@@ -297,7 +297,7 @@ AI を設定	Set up AI
 似ている指摘は見つかりません	No similar findings
 この指摘に統合	Merge into this one
 キー操作	Keyboard shortcuts
-使い方: penetra [フォルダ]	Usage: penetra [folder]
+使い方: hemostat [フォルダ]	Usage: hemostat [folder]
 Strix の実行結果	Strix results
 取り込む	Import
 開く	Open
@@ -354,7 +354,7 @@ Strix の実行結果	Strix results
 ファイルがありません	The file does not exist
 読み取れません（通常のファイルではないか、8 MB を超えています）	Could not read it (not a regular file, or over 8 MB)
 UTF-8 ではないため開けません	It is not UTF-8, so it cannot be opened
-作業領域の外には書き込みません	Penetra does not write outside the workspace
+作業領域の外には書き込みません	Hemostat does not write outside the workspace
 保存先を確認できないため、書き込みを中止しました	Not written: the destination could not be checked
 保存できません。編集内容は控えに残しています	Could not save. Your edits are kept in the recovery log
 報告の内容が更新されました	The report was updated

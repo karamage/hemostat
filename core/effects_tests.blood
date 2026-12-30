@@ -1,4 +1,4 @@
-namespace pen.effects
+namespace hemo.effects
 
 test "reads needs and fails across lines, strings and services" {
     let src = "namespace a.b\n// fn no() needs { X }\npub fn f<T>(x: T, g: T -> T from { g }) -> str\n    needs { std.sys.Fs, std.sys.Clock }\n    fails { std.sys.IoError } {\n    let s = \"fn q() needs { Y }\"\n    s\n}\nservice S { fn op(x: u8) -> u8 fails { E } }\nfn plain() {}\n"

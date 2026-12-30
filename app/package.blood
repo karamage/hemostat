@@ -1,9 +1,9 @@
-/// Penetra の画面。
+/// Hemostat の画面。
 Package {
-    name: "penetra"
-    entry: "penetra.main"
+    name: "hemostat"
+    entry: "hemostat.main"
     deps: [
-        Dep { name: "pen", allow_ffi: true }
+        Dep { name: "hemo", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
@@ -11,7 +11,7 @@ Package {
     ]
     // メニューバーの取り付けだけに使う。
     ffi: Ffi {
-        symbols: ["penetra_menu_install"]
+        symbols: ["hemostat_menu_install"]
         macos: Link { c_sources: ["mac/menu_mac.m"], c_flags: ["-fobjc-arc", "-Wall", "-Wextra"], frameworks: ["AppKit"] }
     }
 }

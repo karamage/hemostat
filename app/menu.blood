@@ -1,8 +1,8 @@
 /// macOS のメニューバー。名前とキーは操作一覧から取るので、画面やキー操作と食い違わない。
-namespace penetra.menu
+namespace hemostat.menu
 
 /// 取り付け口は `mac/menu_mac.m`。選ばれると、ウィンドウに `EV_MENU` が届く。
-pub extern service Bar { fn install(host: u64, wire: [u8], english: u64) -> u64 = "penetra_menu_install" }
+pub extern service Bar { fn install(host: u64, wire: [u8], english: u64) -> u64 = "hemostat_menu_install" }
 
 /// "⇧⌘P" のような表記を、メニューのキーに直す。
 pub fn chord(s: str) -> Option<ui.KeyChord> {
@@ -21,8 +21,8 @@ pub fn chord(s: str) -> Option<ui.KeyChord> {
     .None
 }
 
-fn put(mut m: ui.Menu<penetra.app.Do>, a: penetra.app.App, d: penetra.app.Do) {
-    let all = penetra.app.commands()
+fn put(mut m: ui.Menu<hemostat.app.Do>, a: hemostat.app.App, d: hemostat.app.Do) {
+    let all = hemostat.app.commands()
     let .Some(i) = all.find_index({ c => c.act == d }) else { return }
     let on: Option<bool> = match d {
         .ToggleSide => .Some(a.side_open), .ToggleInsp => .Some(a.insp_open), .ToggleBottom => .Some(a.bottom_open), _ => .None
@@ -36,8 +36,8 @@ fn put(mut m: ui.Menu<penetra.app.Do>, a: penetra.app.App, d: penetra.app.Do) {
 }
 
 /// `@` で始まる見出しは、macOS の標準メニューを指す。
-pub fn build(a: penetra.app.App) -> ui.Menu<penetra.app.Do> {
-    let m: ui.Menu<penetra.app.Do> = ui.Menu.new()
+pub fn build(a: hemostat.app.App) -> ui.Menu<hemostat.app.Do> {
+    let m: ui.Menu<hemostat.app.Do> = ui.Menu.new()
     group(mut m, a, "@app", [[.Settings]])
     group(mut m, a, if a.english() { "File" } else { "ファイル" }, [[.OpenFolder, .Demo, .ResetDemo], [.PickFile, .Save, .CloseHere], [.Import, .Export]])
     group(mut m, a, "@edit", [[.Find, .FindNext, .SearchAll]])
@@ -55,7 +55,7 @@ pub fn build(a: penetra.app.App) -> ui.Menu<penetra.app.Do> {
     group(mut m, a, "@help", [[.PickCommand, .Keys]])
     move m
 }
-fn group(mut m: ui.Menu<penetra.app.Do>, a: penetra.app.App, name: str, parts: Vec<Vec<penetra.app.Do>>) {
+fn group(mut m: ui.Menu<hemostat.app.Do>, a: hemostat.app.App, name: str, parts: Vec<Vec<hemostat.app.Do>>) {
     m.menu(a.word(name)) { mut m =>
         let i: u64 = 0
         for p in parts { if i > 0 { m.line() }; i += 1; for d in p { put(mut m, a, d) } }

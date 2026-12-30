@@ -1,16 +1,16 @@
 /// 1 つの作業領域で開いているもの全体。画面と CLI は、すべての変更をここ経由で行う。
-namespace pen.session
+namespace hemo.session
 
 pub const MAX_OPEN: u64 = 8 * 1024 * 1024
 priv const MAX_COPY: u64 = 1024 * 1024
 priv const MAX_COPY_TOTAL: u64 = 256 * 1024 * 1024
-pub const REPORTS: str = "penetra-reports"
+pub const REPORTS: str = "hemostat-reports"
 
 pub struct Failed { pub message: str }
 
 pub struct Buffer {
     pub path: str
-    pub doc: pen.text.Doc
+    pub doc: hemo.text.Doc
     /// 最後に読み書きしたときのディスクの内容
     pub base: str
     /// 未保存の編集があるときに外部で変わった内容
@@ -29,25 +29,25 @@ pub fn Buffer.dirty(b: Buffer) -> bool { b.recovered || b.doc.state() != b.saved
 /// 指摘 1 件に対する作業。元の根拠とは別に持ち、取り込み直しても消えない。
 @derive(std.Json) pub struct Work {
     pub key: str
-    pub status: pen.finding.Status = .Open
-    pub manual: Option<pen.finding.Location> = .None
+    pub status: hemo.finding.Status = .Open
+    pub manual: Option<hemo.finding.Location> = .None
     pub merged: str = ""
-    pub proposals: Vec<pen.propose.Proposal> = []
-    pub before: Option<pen.verify.Result> = .None
-    pub after: Option<pen.verify.Result> = .None
+    pub proposals: Vec<hemo.propose.Proposal> = []
+    pub before: Option<hemo.verify.Result> = .None
+    pub after: Option<hemo.verify.Result> = .None
     pub confirmed_at: str = ""
     pub events: Vec<Event> = []
 }
 
-@derive(std.Json) pub struct SavedMarks { pub path: str, pub hash: str, pub marks: Vec<pen.text.Mark> }
-@derive(std.Json) pub struct Tab { pub path: str, pub sel: pen.text.Sel = pen.text.Sel {} }
+@derive(std.Json) pub struct SavedMarks { pub path: str, pub hash: str, pub marks: Vec<hemo.text.Mark> }
+@derive(std.Json) pub struct Tab { pub path: str, pub sel: hemo.text.Sel = hemo.text.Sel {} }
 
 @derive(std.Json) priv struct State {
     version: u64 = 1
     trusted: bool = false
     next_id: u64 = 1
-    runs: Vec<pen.strix.Run> = []
-    findings: Vec<pen.finding.Finding> = []
+    runs: Vec<hemo.strix.Run> = []
+    findings: Vec<hemo.finding.Finding> = []
     works: Vec<Work> = []
     tabs: Vec<Tab> = []
     active: str = ""
@@ -62,8 +62,8 @@ pub struct Session {
     pub files: Vec<str> = []
     pub open: Vec<Buffer> = []
     pub active: Option<u64> = .None
-    pub runs: Vec<pen.strix.Run> = []
-    pub findings: Vec<pen.finding.Finding> = []
+    pub runs: Vec<hemo.strix.Run> = []
+    pub findings: Vec<hemo.finding.Finding> = []
     pub works: Vec<Work> = []
     pub selected: str = ""
     pub trusted: bool = false
@@ -83,21 +83,21 @@ priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 
 
 pub fn start(home: str, dir: str) -> Session needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     let root = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => fail Failed { message: "フォルダを開けません: ${dir}" } }
-    let area = pen.store.area(home, root)
-    pen.store.prepare(area) catch { pen.store.Failed { message } => fail Failed { message: message.clone() } }
+    let area = hemo.store.area(home, root)
+    hemo.store.prepare(area) catch { hemo.store.Failed { message } => fail Failed { message: message.clone() } }
     let s = Session { root: move root, area: move area }
-    s.files = pen.paths.list(s.root)
+    s.files = hemo.paths.list(s.root)
     s.restore()
     move s
 }
 
 priv fn Session.restore(mut s: Session) needs { std.sys.Fs, std.sys.Clock } {
     let st = State {}
-    if pen.store.read_state(s.area) is .Some(l) {
+    if hemo.store.read_state(s.area) is .Some(l) {
         let got = try std.json.decode<State>(l.json)
         if got is .Ok(x) { st = x.clone() } else { s.notices.push("前回の作業状態を読み取れませんでした。原本のファイルは変更していません") }
         if l.from_backup { s.notices.push("作業状態が途中で壊れていたため、1 つ前の状態から復元しました") }
-    } else if pen.paths.exists(std.path.join(s.area, "state.json")) || pen.paths.exists(std.path.join(s.area, "state.prev.json")) {
+    } else if hemo.paths.exists(std.path.join(s.area, "state.json")) || hemo.paths.exists(std.path.join(s.area, "state.prev.json")) {
         s.notices.push("前回の作業状態が壊れています。原本と未保存の編集は保持しています")
     }
     s.trusted = st.trusted
@@ -108,10 +108,10 @@ priv fn Session.restore(mut s: Session) needs { std.sys.Fs, std.sys.Clock } {
     s.selected = st.selected.clone()
     s.marks = st.marks.clone()
     s.view = st.view.clone()
-    for r in pen.store.recover(s.area) { s.adopt(r) }
+    for r in hemo.store.recover(s.area) { s.adopt(r) }
     for t in st.tabs {
         let i = s.open_file(t.path) catch { Failed { message } => { s.notices.push("${t.path}: ${message}"); continue } }
-        s.open[i].doc.sel = pen.text.Sel { anchor: s.open[i].doc.clamp(t.sel.anchor), caret: s.open[i].doc.clamp(t.sel.caret) }
+        s.open[i].doc.sel = hemo.text.Sel { anchor: s.open[i].doc.clamp(t.sel.anchor), caret: s.open[i].doc.clamp(t.sel.caret) }
     }
     s.active = s.open.find_index { b => b.path == st.active }
     if s.active is .None && s.open.len() > 0 { s.active = .Some(0) }
@@ -119,13 +119,13 @@ priv fn Session.restore(mut s: Session) needs { std.sys.Fs, std.sys.Clock } {
 }
 
 /// 強制終了で残った編集を、保存前の状態として開き直す。
-priv fn Session.adopt(mut s: Session, r: pen.store.Recovered) needs { std.sys.Fs, std.sys.Clock } {
+priv fn Session.adopt(mut s: Session, r: hemo.store.Recovered) needs { std.sys.Fs, std.sys.Clock } {
     let text = r.doc.text()
     let disk = try s.read_disk(r.path)
-    if disk is .Ok(t) && t == text { pen.store.drop_journal(s.area, r.path); return }
+    if disk is .Ok(t) && t == text { hemo.store.drop_journal(s.area, r.path); return }
     let b = Buffer { path: r.path.clone(), doc: r.doc.clone(), base: r.base.clone(), recovered: true, logged: .Some(r.doc.rev), stamp: s.stat(r.path) }
     match disk {
-        .Ok(t) => { if pen.digest(t) != r.base { b.conflict = .Some(t.clone()) } }
+        .Ok(t) => { if hemo.digest(t) != r.base { b.conflict = .Some(t.clone()) } }
         .Err(_) => b.missing = true
     }
     s.notices.push(if r.complete { "${r.path} の未保存の編集を復元しました" } else { "${r.path} の未保存の編集を、書き込みが完了していた時点まで復元しました" })
@@ -133,7 +133,7 @@ priv fn Session.adopt(mut s: Session, r: pen.store.Recovered) needs { std.sys.Fs
 }
 
 priv fn Session.read_disk(s: Session, rel: str) -> str needs { std.sys.Fs } fails { Failed } {
-    let real = pen.paths.inside(s.root, rel) catch { pen.paths.Outside { .. } => fail Failed { message: "作業領域の外にあるため開けません" } }
+    let real = hemo.paths.inside(s.root, rel) catch { hemo.paths.Outside { .. } => fail Failed { message: "作業領域の外にあるため開けません" } }
     let bytes = std.sys.Fs.read_regular_bounded(real, MAX_OPEN) catch {
         std.sys.IoError { kind, .. } => fail Failed { message: if kind is .NotFound { "ファイルがありません" } else { "読み取れません（通常のファイルではないか、8 MB を超えています）" } }
     }
@@ -151,8 +151,8 @@ pub fn Session.open_file(mut s: Session, path: str) -> u64 needs { std.sys.Fs } 
     if s.find(path) is .Some(i) { return i }
     let stamp = s.stat(path)
     let text = s.read_disk(path)?
-    let hash = pen.digest(text)
-    let d = pen.text.Doc.new(text)
+    let hash = hemo.digest(text)
+    let d = hemo.text.Doc.new(text)
     for m in s.marks { if m.path == path && m.hash == hash { d.marks = m.marks.clone() } }
     s.open.push(Buffer { path: path.clone(), doc: move d, base: move hash, stamp })
     s.open.len() - 1
@@ -171,7 +171,7 @@ priv fn Session.keep_marks(mut s: Session, i: u64) {
     let path = s.open[i].path.clone()
     s.marks.retain { m => m.path != path }
     if !s.open[i].doc.marks.is_empty() {
-        s.marks.push(SavedMarks { path, hash: pen.digest(s.open[i].doc.text()), marks: s.open[i].doc.marks.clone() })
+        s.marks.push(SavedMarks { path, hash: hemo.digest(s.open[i].doc.text()), marks: s.open[i].doc.marks.clone() })
     }
 }
 
@@ -189,7 +189,7 @@ pub fn Session.guard(mut s: Session, i: u64) needs { std.sys.Fs } {
     let rev = s.open[i].doc.rev
     if s.open[i].logged == .Some(rev) { return }
     if !s.open[i].dirty() {
-        if s.open[i].logged is .Some(_) { pen.store.drop_journal(s.area, s.open[i].path) }
+        if s.open[i].logged is .Some(_) { hemo.store.drop_journal(s.area, s.open[i].path) }
         s.open[i].logged = .None
         s.open[i].doc.log.clear()
         return
@@ -197,8 +197,8 @@ pub fn Session.guard(mut s: Session, i: u64) needs { std.sys.Fs } {
     let fresh = s.open[i].logged is .None || s.open[i].log_bytes > 4 * 1024 * 1024
     let path = s.open[i].path.clone()
     let base = s.open[i].base.clone()
-    let n = pen.store.journal(s.area, path, base, mut s.open[i].doc, fresh) catch {
-        pen.store.Failed { message } => { if !s.notices.contains(message) { s.notices.push(message.clone()) }; return }
+    let n = hemo.store.journal(s.area, path, base, mut s.open[i].doc, fresh) catch {
+        hemo.store.Failed { message } => { if !s.notices.contains(message) { s.notices.push(message.clone()) }; return }
     }
     s.open[i].log_bytes = if fresh { 0 } else { s.open[i].log_bytes + n }
     s.open[i].logged = .Some(rev)
@@ -211,17 +211,17 @@ pub fn Session.save(mut s: Session, i: u64) -> Saved needs { std.sys.Fs } fails 
     if !s.open[i].dirty() && !s.open[i].missing { return .Unchanged }
     if s.open[i].conflict is .Some(_) { return .Conflict }
     let path = s.open[i].path.clone()
-    let real = pen.paths.inside(s.root, path) catch { pen.paths.Outside { .. } => fail Failed { message: "作業領域の外には書き込みません" } }
+    let real = hemo.paths.inside(s.root, path) catch { hemo.paths.Outside { .. } => fail Failed { message: "作業領域の外には書き込みません" } }
     let text = s.open[i].doc.text()
     match try s.read_disk(path) {
         .Ok(disk) => {
-            let h = pen.digest(disk)
+            let h = hemo.digest(disk)
             if h != s.open[i].base && disk != text { s.open[i].conflict = .Some(disk.clone()); return .Conflict }
         }
-        .Err(_) => { if pen.paths.exists(real) { fail Failed { message: "保存先を確認できないため、書き込みを中止しました" } } }
+        .Err(_) => { if hemo.paths.exists(real) { fail Failed { message: "保存先を確認できないため、書き込みを中止しました" } } }
     }
     std.sys.Fs.write(real, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => fail Failed { message: "保存できません。編集内容は控えに残しています" } }
-    s.mark_saved(i, pen.digest(text))
+    s.mark_saved(i, hemo.digest(text))
     .Done
 }
 
@@ -236,7 +236,7 @@ priv fn Session.mark_saved(mut s: Session, i: u64, move hash: str) needs { std.s
     s.open[i].logged = .None
     s.open[i].doc.log.clear()
     s.open[i].doc.seal()
-    pen.store.drop_journal(s.area, path)
+    hemo.store.drop_journal(s.area, path)
 }
 
 /// 外部の変更を確かめる。未編集なら読み直し、編集中なら競合として両方を残す。
@@ -252,7 +252,7 @@ pub fn Session.poll_disk(mut s: Session) -> bool needs { std.sys.Fs, std.sys.Clo
             .Err(_) => s.open[i].missing = true
             .Ok(disk) => {
                 s.open[i].missing = false
-                let h = pen.digest(disk)
+                let h = hemo.digest(disk)
                 if h == s.open[i].base { s.open[i].conflict = .None; continue }
                 if s.open[i].dirty() && s.open[i].doc.text() != disk { s.open[i].conflict = .Some(disk.clone()) }
                 else { s.take_disk(i, disk) }
@@ -266,18 +266,18 @@ pub fn Session.poll_disk(mut s: Session) -> bool needs { std.sys.Fs, std.sys.Clo
 priv fn Session.take_disk(mut s: Session, i: u64, disk: str) needs { std.sys.Fs, std.sys.Clock } {
     let caret = s.open[i].doc.sel.caret
     let next: u64 = 0
-    let hunks = pen.propose.build(s.open[i].doc, disk, mut next)
-    let edits: Vec<(pen.text.Range, str)> = []
+    let hunks = hemo.propose.build(s.open[i].doc, disk, mut next)
+    let edits: Vec<(hemo.text.Range, str)> = []
     let k = hunks.len()
     while k > 0 {
         k -= 1
-        let at = pen.text.pos(hunks[k].line, 0)
-        edits.push((pen.text.Range { start: at, end: pen.propose.advance(at, hunks[k].old) }, hunks[k].new.clone()))
+        let at = hemo.text.pos(hunks[k].line, 0)
+        edits.push((hemo.text.Range { start: at, end: hemo.propose.advance(at, hunks[k].old) }, hunks[k].new.clone()))
     }
     s.open[i].doc.replace_many(edits, .None, now_ms())
-    s.open[i].doc.crlf = pen.text.Doc.new(disk).crlf
-    s.open[i].doc.sel = pen.text.Sel.at(s.open[i].doc.clamp(caret))
-    s.mark_saved(i, pen.digest(disk))
+    s.open[i].doc.crlf = hemo.text.Doc.new(disk).crlf
+    s.open[i].doc.sel = hemo.text.Sel.at(s.open[i].doc.clamp(caret))
+    s.mark_saved(i, hemo.digest(disk))
 }
 
 @derive(Copy) pub enum Keep { Mine, Disk }
@@ -288,10 +288,10 @@ pub fn Session.resolve_conflict(mut s: Session, i: u64, keep: Keep) needs { std.
     let disk = disk0.clone()
     // 画面に出した後でさらに変わっていれば、最新の内容を取り込む。自分の編集を残す側は、保存時にもう一度確かめる。
     if keep is .Disk { disk = s.read_disk(s.open[i].path)? }
-    let _ = pen.store.put(s.area, disk) catch { pen.store.Failed { message } => fail Failed { message: message.clone() } }
-    let _ = pen.store.put(s.area, s.open[i].doc.text()) catch { pen.store.Failed { message } => fail Failed { message: message.clone() } }
+    let _ = hemo.store.put(s.area, disk) catch { hemo.store.Failed { message } => fail Failed { message: message.clone() } }
+    let _ = hemo.store.put(s.area, s.open[i].doc.text()) catch { hemo.store.Failed { message } => fail Failed { message: message.clone() } }
     match keep {
-        .Mine => { s.open[i].conflict = .None; s.open[i].base = pen.digest(disk); s.open[i].logged = .None; s.guard(i) }
+        .Mine => { s.open[i].conflict = .None; s.open[i].base = hemo.digest(disk); s.open[i].logged = .None; s.guard(i) }
         .Disk => s.take_disk(i, disk)
     }
 }
@@ -304,15 +304,15 @@ pub fn Session.persist(mut s: Session) needs { std.sys.Fs } fails { Failed } {
         active: if s.active is .Some(a) { s.open[a].path.clone() } else { "" }
         selected: s.selected.clone(), marks: s.marks.clone(), view: s.view.clone()
     }
-    pen.store.write_state(s.area, std.json.encode(st)) catch { pen.store.Failed { message } => fail Failed { message: message.clone() } }
+    hemo.store.write_state(s.area, std.json.encode(st)) catch { hemo.store.Failed { message } => fail Failed { message: message.clone() } }
 }
 
 // ---- 取込 ----
 
-pub struct Imported { pub added: u64, pub updated: u64, pub same: u64, pub run: pen.strix.Run }
+pub struct Imported { pub added: u64, pub updated: u64, pub same: u64, pub run: hemo.strix.Run }
 
 /// 取り込み。同じ組の指摘は増やさず、内容が変わっていれば差し替えて作業は残す。
-pub fn Session.merge(mut s: Session, i: pen.strix.Import) -> Imported needs { std.sys.Clock } {
+pub fn Session.merge(mut s: Session, i: hemo.strix.Import) -> Imported needs { std.sys.Clock } {
     let out = Imported { added: 0, updated: 0, same: 0, run: i.run.clone() }
     for f in i.findings {
         if (s.findings.find_index { g => g.key == f.key }) is .Some(at) {
@@ -338,7 +338,7 @@ pub fn Session.work(mut s: Session, key: str) -> u64 {
     s.works.push(Work { key: key.clone() })
     s.works.len() - 1
 }
-pub fn Session.status(s: Session, key: str) -> pen.finding.Status { if s.peek(key) is .Some(i) { s.works[i].status } else { .Open } }
+pub fn Session.status(s: Session, key: str) -> hemo.finding.Status { if s.peek(key) is .Some(i) { s.works[i].status } else { .Open } }
 
 priv fn Session.note(mut s: Session, w: u64, what: str) needs { std.sys.Clock } {
     s.works[w].events.push(Event { at: now(), what: what.clone() })
@@ -346,16 +346,16 @@ priv fn Session.note(mut s: Session, w: u64, what: str) needs { std.sys.Clock } 
 }
 
 /// 指摘の位置。人が紐付けた位置があれば、報告書の位置より優先する。
-pub fn Session.locations(s: Session, key: str) -> Vec<pen.finding.Location> {
+pub fn Session.locations(s: Session, key: str) -> Vec<hemo.finding.Location> {
     if s.peek(key) is .Some(w) { if s.works[w].manual is .Some(l) { return [l.clone()] } }
     if s.finding(key) is .Some(f) { s.findings[f].locations.clone() } else { [] }
 }
 
 pub fn Session.link(mut s: Session, key: str, i: u64) needs { std.sys.Clock } {
     let (a, b) = s.open[i].doc.selected_lines()
-    let l = pen.finding.Location {
+    let l = hemo.finding.Location {
         file: s.open[i].path.clone(), start: a + 1, end: b + 1
-        snippet: s.open[i].doc.slice(pen.text.Range { start: pen.text.pos(a, 0), end: pen.text.pos(b, s.open[i].doc.line_len(b)) })
+        snippet: s.open[i].doc.slice(hemo.text.Range { start: hemo.text.pos(a, 0), end: hemo.text.pos(b, s.open[i].doc.line_len(b)) })
         label: "手動で紐付け"
     }
     let w = s.work(key)
@@ -373,7 +373,7 @@ pub fn Session.merge_into(mut s: Session, key: str, target: str) needs { std.sys
 
 pub fn Session.candidates(s: Session, key: str) -> Vec<str> {
     let .Some(i) = s.finding(key) else { return [] }
-    [f.key.clone() for f in s.findings if pen.finding.similar(s.findings[i], f)]
+    [f.key.clone() for f in s.findings if hemo.finding.similar(s.findings[i], f)]
 }
 
 // ---- 提案 ----
@@ -381,26 +381,26 @@ pub fn Session.candidates(s: Session, key: str) -> Vec<str> {
 pub struct NewFile { pub path: str, pub text: str }
 
 /// 提案を登録し、対象の文書に印を付ける。文書の内容はまだ変えない。
-pub fn Session.propose(mut s: Session, key: str, source: pen.propose.Source, instruction: str, reason: str, assumptions: Vec<str>, files: Vec<NewFile>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+pub fn Session.propose(mut s: Session, key: str, source: hemo.propose.Source, instruction: str, reason: str, assumptions: Vec<str>, files: Vec<NewFile>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     let w = s.work(key)
     let id = s.next_id
     s.next_id += 1
-    let p = pen.propose.Proposal { id, finding: key.clone(), source: source.clone(), instruction: instruction.clone(), reason: reason.clone(), assumptions: assumptions.clone() }
+    let p = hemo.propose.Proposal { id, finding: key.clone(), source: source.clone(), instruction: instruction.clone(), reason: reason.clone(), assumptions: assumptions.clone() }
     let targets: Vec<u64> = []
     for f in files {
         if !s.files.contains(f.path) { fail Failed { message: "提案が存在しないファイルを指しています: ${f.path}" } }
         let i = s.open_file(f.path)?
         if s.open[i].conflict is .Some(_) { fail Failed { message: "${f.path} は外部の変更と競合しています。先に解決してください" } }
-        let base = pen.digest(s.open[i].doc.text())
-        let hunks = pen.propose.build(s.open[i].doc, f.text, mut s.next_id)
+        let base = hemo.digest(s.open[i].doc.text())
+        let hunks = hemo.propose.build(s.open[i].doc, f.text, mut s.next_id)
         if hunks.is_empty() { continue }
-        p.files.push(pen.propose.FileChange { path: f.path.clone(), base: move base, hunks: move hunks })
+        p.files.push(hemo.propose.FileChange { path: f.path.clone(), base: move base, hunks: move hunks })
         targets.push(i)
     }
     if p.files.is_empty() { fail Failed { message: "提案に変更がありません" } }
     s.dismiss(key)
     for k in 0..targets.len() {
-        let _ = pen.propose.attach(mut s.open[targets[k]].doc, p.files[k])
+        let _ = hemo.propose.attach(mut s.open[targets[k]].doc, p.files[k])
         // 復元用の控えに新しい印も入るよう、全文から書き直す。
         s.open[targets[k]].logged = .None
         s.guard(targets[k])
@@ -411,7 +411,7 @@ pub fn Session.propose(mut s: Session, key: str, source: pen.propose.Source, ins
     s.works[w].proposals.len() - 1
 }
 
-pub fn source_name(p: pen.propose.Source) -> str { match p { .Recorded => "収録済みの提案", .Model { name } => "AI の提案: ${name}" } }
+pub fn source_name(p: hemo.propose.Source) -> str { match p { .Recorded => "収録済みの提案", .Model { name } => "AI の提案: ${name}" } }
 
 /// 指摘に対する最新の提案。
 pub fn Session.current(s: Session, key: str) -> Option<(u64, u64)> {
@@ -436,9 +436,9 @@ pub fn Session.act(mut s: Session, key: str, file: u64, hunk: u64, act: Act) -> 
     let i = s.open_file(path)?
     let t = now_ms()
     let ok = match act {
-        .Accept => pen.propose.accept(mut s.open[i].doc, mut s.works[c.0].proposals[c.1].files[file], hunk, t)
-        .Revert => pen.propose.revert(mut s.open[i].doc, mut s.works[c.0].proposals[c.1].files[file], hunk, t)
-        .Reject => { pen.propose.reject(mut s.works[c.0].proposals[c.1].files[file], hunk); true }
+        .Accept => hemo.propose.accept(mut s.open[i].doc, mut s.works[c.0].proposals[c.1].files[file], hunk, t)
+        .Revert => hemo.propose.revert(mut s.open[i].doc, mut s.works[c.0].proposals[c.1].files[file], hunk, t)
+        .Reject => { hemo.propose.reject(mut s.works[c.0].proposals[c.1].files[file], hunk); true }
     }
     let line = s.works[c.0].proposals[c.1].files[file].hunks[hunk].line + 1
     let verb = match act { .Accept => "採用", .Reject => "却下", .Revert => "採用を取り消し" }
@@ -469,7 +469,7 @@ pub fn Session.sync(mut s: Session) {
         if n == 0 { continue }
         for f in 0..s.works[w].proposals[n - 1].files.len() {
             if s.find(s.works[w].proposals[n - 1].files[f].path) is .Some(i) {
-                pen.propose.sync(s.open[i].doc, mut s.works[w].proposals[n - 1].files[f])
+                hemo.propose.sync(s.open[i].doc, mut s.works[w].proposals[n - 1].files[f])
             }
         }
     }
@@ -484,20 +484,20 @@ pub struct Plan {
     pub phase: Phase
     pub dir: str
     pub db: str
-    pub inputs: Vec<pen.verify.Stamp> = []
+    pub inputs: Vec<hemo.verify.Stamp> = []
     pub skipped: Vec<str> = []
 }
 
 priv fn covered(path: str) -> bool { !path.ends_with(".md") && !path.starts_with("${REPORTS}/") }
 
 /// 検証の対象になる全ファイルの現在の姿。開いているタブは未保存の内容を使う。
-pub fn Session.stamps(mut s: Session) -> Vec<pen.verify.Stamp> needs { std.sys.Fs } {
-    let out: Vec<pen.verify.Stamp> = []
+pub fn Session.stamps(mut s: Session) -> Vec<hemo.verify.Stamp> needs { std.sys.Fs } {
+    let out: Vec<hemo.verify.Stamp> = []
     let fresh: Vec<Cached> = Vec.with_capacity(s.files.len())
     let k: u64 = 0
     for path in s.files {
         if !covered(path) { continue }
-        if s.find(path) is .Some(i) { out.push(pen.verify.Stamp { path: path.clone(), hash: pen.digest(s.open[i].doc.text()) }); continue }
+        if s.find(path) is .Some(i) { out.push(hemo.verify.Stamp { path: path.clone(), hash: hemo.digest(s.open[i].doc.text()) }); continue }
         let st = s.stat(path)
         if st.1 > MAX_COPY || st == (0, 0) { continue }
         while k < s.cache.len() && std.text.cmp(s.cache[k].path, path) is .Less { k += 1 }
@@ -507,7 +507,7 @@ pub fn Session.stamps(mut s: Session) -> Vec<pen.verify.Stamp> needs { std.sys.F
             std.enc.hex_32(std.crypto.sha256(bytes.view_of()))
         }
         fresh.push(Cached { path: path.clone(), modified: st.0, len: st.1, hash: hash.clone() })
-        out.push(pen.verify.Stamp { path: path.clone(), hash: move hash })
+        out.push(hemo.verify.Stamp { path: path.clone(), hash: move hash })
     }
     s.cache = move fresh
     move out
@@ -518,7 +518,7 @@ pub fn Session.stamps(mut s: Session) -> Vec<pen.verify.Stamp> needs { std.sys.F
 /// `overlay` は、まだ採用していない提案を写しの中だけで試すときに渡す。
 pub fn Session.prepare(mut s: Session, key: str, phase: Phase, overlay: Vec<NewFile> = []) -> Plan needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     if !s.trusted { fail Failed { message: "このフォルダのコードを実行するには、先に信頼する必要があります" } }
-    s.files = pen.paths.list(s.root)
+    s.files = hemo.paths.list(s.root)
     if !s.files.contains("package.blood") && !s.files.contains("workspace.blood") { fail Failed { message: "package.blood がないため、Blood の検査を実行できません" } }
     let dir = std.path.join(s.area, "run/${std.sys.Clock.now()}")
     let plan = Plan { key: key.clone(), phase, dir: dir.clone(), db: std.path.join(s.area, "db") }
@@ -528,14 +528,14 @@ pub fn Session.prepare(mut s: Session, key: str, phase: Phase, overlay: Vec<NewF
         for path in s.files {
             if !covered(path) { continue }
             let to = std.path.join(dir, path)
-            if pen.rfind(path, "/") is .Some(_) { std.sys.Fs.make_dir_all(std.path.parent(to) ?? dir)? }
+            if hemo.rfind(path, "/") is .Some(_) { std.sys.Fs.make_dir_all(std.path.parent(to) ?? dir)? }
             let text: Option<str> = if s.find(path) is .Some(i) { .Some(s.open[i].doc.text()) } else { .None }
             for o in overlay { if o.path == path { text = .Some(o.text.clone()) } }
             if text is .Some(t) {
                 std.sys.Fs.write_atomic(to, t)?
                 total += t.len()
-                plan.inputs.push(pen.verify.Stamp { path: path.clone(), hash: pen.digest(t) })
-                if pen.verify.is_input(path) { let _ = try pen.store.put(s.area, t) }
+                plan.inputs.push(hemo.verify.Stamp { path: path.clone(), hash: hemo.digest(t) })
+                if hemo.verify.is_input(path) { let _ = try hemo.store.put(s.area, t) }
                 continue
             }
             let len = s.stat(path).1
@@ -543,8 +543,8 @@ pub fn Session.prepare(mut s: Session, key: str, phase: Phase, overlay: Vec<NewF
             total += len
             let bytes = std.sys.Fs.read(std.path.join(s.root, path))?
             std.sys.Fs.write_atomic(to, bytes.view_of())?
-            plan.inputs.push(pen.verify.Stamp { path: path.clone(), hash: std.enc.hex_32(std.crypto.sha256(bytes.view_of())) })
-            if pen.verify.is_input(path) { let _ = try pen.store.put(s.area, std.text.from_utf8_lossy(bytes.view_of())) }
+            plan.inputs.push(hemo.verify.Stamp { path: path.clone(), hash: std.enc.hex_32(std.crypto.sha256(bytes.view_of())) })
+            if hemo.verify.is_input(path) { let _ = try hemo.store.put(s.area, std.text.from_utf8_lossy(bytes.view_of())) }
         }
     } catch { std.sys.IoError { .. } => { drop_dir(dir); fail Failed { message: "検証用の写しを作れません" } } }
     move plan
@@ -553,7 +553,7 @@ pub fn Session.prepare(mut s: Session, key: str, phase: Phase, overlay: Vec<NewF
 pub fn drop_dir(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} } }
 
 /// 検証結果を指摘に結びつける。
-pub fn Session.record(mut s: Session, plan: Plan, move r: pen.verify.Result) needs { std.sys.Fs, std.sys.Clock } {
+pub fn Session.record(mut s: Session, plan: Plan, move r: hemo.verify.Result) needs { std.sys.Fs, std.sys.Clock } {
     let w = s.work(plan.key)
     r.at = now()
     r.inputs = plan.inputs.clone()
@@ -562,9 +562,9 @@ pub fn Session.record(mut s: Session, plan: Plan, move r: pen.verify.Result) nee
         r.note = if r.note.is_empty() { move extra } else { "${r.note}。${extra}" }
     }
     for path in s.files {
-        if !pen.verify.is_test(path) { continue }
+        if !hemo.verify.is_test(path) { continue }
         if !(r.cases.any { c => c.path == path }) { continue }
-        if s.text_of(path) is .Some(t) { pen.verify.refine(mut r, path, t) }
+        if s.text_of(path) is .Some(t) { hemo.verify.refine(mut r, path, t) }
     }
     let label = if plan.phase is .Before { "修正前" } else { "修正後" }
     s.note(w, "${label}の検証: ${r.outcome().label()}")
@@ -578,7 +578,7 @@ pub fn Session.fresh(mut s: Session, key: str) -> bool needs { std.sys.Fs } {
     let .Some(w) = s.peek(key) else { return false }
     let .Some(r) = s.works[w].after else { return false }
     let then = r.inputs.clone()
-    pen.verify.changed(then, s.stamps()).is_empty()
+    hemo.verify.changed(then, s.stamps()).is_empty()
 }
 
 /// 検証後に変わったファイル。確認済みの指摘は「要再確認」に戻す。
@@ -588,7 +588,7 @@ pub fn Session.recheck(mut s: Session) -> bool needs { std.sys.Fs, std.sys.Clock
     let hit = false
     for i in 0..s.works.len() {
         if !(s.works[i].status is .Confirmed) { continue }
-        let diff = if s.works[i].after is .Some(r) { pen.verify.changed(r.inputs, now) } else { missing_result() }
+        let diff = if s.works[i].after is .Some(r) { hemo.verify.changed(r.inputs, now) } else { missing_result() }
         if diff.is_empty() { continue }
         s.works[i].status = .Recheck
         s.note(i, "検証後に ${diff[0]} が変わったため、要再確認に戻しました")
@@ -604,7 +604,7 @@ pub fn Session.changed_tests(s: Session, key: str) -> Vec<str> {
     let .Some(w) = s.peek(key) else { return [] }
     let .Some(a) = s.works[w].before else { return [] }
     let .Some(b) = s.works[w].after else { return [] }
-    [p.clone() for p in pen.verify.changed(a.inputs, b.inputs) if pen.verify.is_test(p)]
+    [p.clone() for p in hemo.verify.changed(a.inputs, b.inputs) if hemo.verify.is_test(p)]
 }
 
 /// 人による確認。修正後の検証が合格し、現在のコードと一致するときだけ受け付ける。
@@ -621,5 +621,5 @@ pub fn Session.confirm(mut s: Session, key: str) needs { std.sys.Fs, std.sys.Clo
 /// 復元用の内容を消す。未保存の編集は対象にしない。
 pub fn Session.purge(mut s: Session) needs { std.sys.Fs } fails { Failed } {
     for d in ["blobs", "run"] { drop_dir(std.path.join(s.area, d)) }
-    pen.store.prepare(s.area) catch { pen.store.Failed { message } => fail Failed { message: message.clone() } }
+    hemo.store.prepare(s.area) catch { hemo.store.Failed { message } => fail Failed { message: message.clone() } }
 }

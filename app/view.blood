@@ -1,16 +1,16 @@
 /// 状態から画面を組み立てる。ここでは状態を変えず、押せる場所には必ず `Do` を付ける。
-namespace penetra.view
+namespace hemostat.view
 
 @derive(Copy, Eq) enum Look { Solid, Mark, Plain, Ghost }
 
-fn raw(s: str) -> str { pen.words.raw(s) }
+fn raw(s: str) -> str { hemo.words.raw(s) }
 /// 直前に置いた「押せる場所」に、読み上げ用の名前を付ける。
-fn named(mut f: penetra.gfx.Frame<penetra.app.Do>, s: str) { let n = f.hits.len(); if n > 0 { f.hits[n - 1].label = f.m.say(s, .Regular) } }
-fn r4(x: f32, y: f32, w: f32, h: f32) -> penetra.gfx.R { penetra.gfx.rect(x, y, w, h) }
+fn named(mut f: hemostat.gfx.Frame<hemostat.app.Do>, s: str) { let n = f.hits.len(); if n > 0 { f.hits[n - 1].label = f.m.say(s, .Regular) } }
+fn r4(x: f32, y: f32, w: f32, h: f32) -> hemostat.gfx.R { hemostat.gfx.rect(x, y, w, h) }
 
-pub fn draw(a: penetra.app.App, move m: penetra.gfx.Metrics) -> penetra.gfx.Frame<penetra.app.Do> {
-    let t = if a.set.dark { penetra.theme.dark() } else { penetra.theme.light() }
-    let f: penetra.gfx.Frame<penetra.app.Do> = penetra.gfx.frame(a.w, a.h, move m)
+pub fn draw(a: hemostat.app.App, move m: hemostat.gfx.Metrics) -> hemostat.gfx.Frame<hemostat.app.Do> {
+    let t = if a.set.dark { hemostat.theme.dark() } else { hemostat.theme.light() }
+    let f: hemostat.gfx.Frame<hemostat.app.Do> = hemostat.gfx.frame(a.w, a.h, move m)
     f.m.en = a.english()
     f.fill(r4(0.0, 0.0, a.w, a.h), t.bg)
     editor(mut f, a, t)
@@ -35,13 +35,13 @@ pub fn draw(a: penetra.app.App, move m: penetra.gfx.Metrics) -> penetra.gfx.Fram
 
 // ---- 部品 ----
 
-fn over(f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App) -> bool { a.hover_at == .Some(f.hits.len()) }
-fn ring(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, key: str, radius: f32) {
-    if !a.at.is_empty() && a.at == key { f.boxed(r.inset(-2.0, -2.0), penetra.gfx.CLEAR, radius + 2.0, t.ring, 2.0) }
+fn over(f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App) -> bool { a.hover_at == .Some(f.hits.len()) }
+fn ring(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R, key: str, radius: f32) {
+    if !a.at.is_empty() && a.at == key { f.boxed(r.inset(-2.0, -2.0), hemostat.gfx.CLEAR, radius + 2.0, t.ring, 2.0) }
 }
 
 /// 文字のボタン。幅を返す。`hint` はキーの表記。
-fn button(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y: f32, h: f32, label: str, hint: str, key: str, act: penetra.app.Do, look: Look) -> f32 {
+fn button(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y: f32, h: f32, label: str, hint: str, key: str, act: hemostat.app.Do, look: Look) -> f32 {
     let w = button_width(f.m, label, hint)
     let r = r4(x, y, w, h)
     let hot = over(f, a)
@@ -57,9 +57,9 @@ fn button(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     f.hit(r, act.clone(), key, label)
     w
 }
-fn button_width(m: penetra.gfx.Metrics, label: str, hint: str) -> f32 { m.width(label, 12.0, .Medium) + 20.0 + if hint.is_empty() { 0.0 } else { m.width(hint, 11.0, .Regular) + 7.0 } }
+fn button_width(m: hemostat.gfx.Metrics, label: str, hint: str) -> f32 { m.width(label, 12.0, .Medium) + 20.0 + if hint.is_empty() { 0.0 } else { m.width(hint, 11.0, .Regular) + 7.0 } }
 
-fn tab(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y: f32, h: f32, label: str, count: u64, on: bool, key: str, act: penetra.app.Do) -> f32 {
+fn tab(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y: f32, h: f32, label: str, count: u64, on: bool, key: str, act: hemostat.app.Do) -> f32 {
     let c: str = if count > 0 { "${count}" } else { "" }
     let w = f.m.width(label, 12.0, .Medium) + 20.0 + if count > 0 { f.m.width(c, 11.0, .Regular) + 6.0 } else { 0.0 }
     let r = r4(x, y, w, h)
@@ -73,21 +73,21 @@ fn tab(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.
 }
 
 /// 折り返した文章。次の y を返す。
-fn prose(mut f: penetra.gfx.Frame<penetra.app.Do>, x: f32, y0: f32, w: f32, s: str, size: f32, face: penetra.gfx.Face, ink: penetra.gfx.Ink) -> f32 {
+fn prose(mut f: hemostat.gfx.Frame<hemostat.app.Do>, x: f32, y0: f32, w: f32, s: str, size: f32, face: hemostat.gfx.Face, ink: hemostat.gfx.Ink) -> f32 {
     let lh = (size * 1.6).round()
     let y = y0
     for l in f.m.wrap(s, size, face, w) { let _ = f.text(x, y, lh, l, size, face, ink); y += lh }
     y
 }
 /// 出典の印。色だけに頼らず、必ず文字でも書く。
-fn origin(mut f: penetra.gfx.Frame<penetra.app.Do>, x: f32, y: f32, s: str, ink: penetra.gfx.Ink) -> f32 {
+fn origin(mut f: hemostat.gfx.Frame<hemostat.app.Do>, x: f32, y: f32, s: str, ink: hemostat.gfx.Ink) -> f32 {
     f.round(r4(x, y + 5.0, 6.0, 6.0), ink, 3.0)
     let _ = f.text(x + 12.0, y, 16.0, s, 11.0, .Medium, ink)
     y + 20.0
 }
 
 /// 1 行の入力欄。
-fn field(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, d: pen.text.Doc, hint: str, key: str, on: bool, ink: penetra.gfx.Ink) {
+fn field(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R, d: hemo.text.Doc, hint: str, key: str, on: bool, ink: hemostat.gfx.Ink) {
     f.boxed(r, t.bg, 5.0, if on { ink } else { t.line }, if on { 1.5 } else { 1.0 })
     let s = d.line(0)
     let c = d.sel.caret.col
@@ -116,27 +116,27 @@ fn field(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetr
         if a.blink { f.fill(k, t.text) }
         f.caret = .Some(k)
     }
-    f.hits.push(penetra.gfx.Hit { r, act: .Text, key: key.clone(), label: hint.clone(), pointer: .IBeam, stop: true, clip: f.clip })
+    f.hits.push(hemostat.gfx.Hit { r, act: .Text, key: key.clone(), label: hint.clone(), pointer: .IBeam, stop: true, clip: f.clip })
 }
 
-fn severity_ink(t: penetra.theme.Theme, s: pen.finding.Severity) -> penetra.gfx.Ink {
+fn severity_ink(t: hemostat.theme.Theme, s: hemo.finding.Severity) -> hemostat.gfx.Ink {
     match s { .Critical => t.bad, .High => t.bad, .Medium => t.report, _ => t.faint }
 }
-fn status_ink(t: penetra.theme.Theme, s: pen.finding.Status) -> penetra.gfx.Ink {
+fn status_ink(t: hemostat.theme.Theme, s: hemo.finding.Status) -> hemostat.gfx.Ink {
     match s { .Open => t.faint, .Working => t.soft, .Recheck => t.report, .Confirmed => t.good }
 }
-fn outcome_ink(t: penetra.theme.Theme, o: pen.verify.Outcome) -> penetra.gfx.Ink {
+fn outcome_ink(t: hemostat.theme.Theme, o: hemo.verify.Outcome) -> hemostat.gfx.Ink {
     match o { .Passed => t.good, .Failed => t.bad, .NotRun => t.faint, _ => t.report }
 }
-fn mark_of(o: pen.verify.Outcome) -> str { match o { .Passed => "✓", .Failed => "✕", .NotRun => "–", .Stopped => "■", .TimedOut => "■" } }
+fn mark_of(o: hemo.verify.Outcome) -> str { match o { .Passed => "✓", .Failed => "✕", .NotRun => "–", .Stopped => "■", .TimedOut => "■" } }
 
 /// 欄の見出しの背景と下線。
-fn head(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, r: penetra.gfx.R) {
+fn head(mut f: hemostat.gfx.Frame<hemostat.app.Do>, t: hemostat.theme.Theme, r: hemostat.gfx.R) {
     f.fill(r, t.panel)
     f.fill(r4(r.x, r.bottom() - 1.0, r.w, 1.0), t.line)
 }
 /// 欄の右端に、いま見えている割合を示す。
-fn bar(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, r: penetra.gfx.R, scroll: f32, total: f32) {
+fn bar(mut f: hemostat.gfx.Frame<hemostat.app.Do>, t: hemostat.theme.Theme, r: hemostat.gfx.R, scroll: f32, total: f32) {
     if total <= r.h + 1.0 { return }
     let h = std.num.max(r.h * r.h / total, 24.0)
     f.round(r4(r.right() - 7.0, r.y + (r.h - h) * std.num.clamp(scroll / (total - r.h), 0.0, 1.0), 4.0, h), t.faint.fade(0.5), 2.0)
@@ -144,11 +144,11 @@ fn bar(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, r: pene
 
 // ---- 上の帯とタブ ----
 
-fn top(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
-    let h = penetra.app.BAR
+fn top(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
+    let h = hemostat.app.BAR
     f.fill(r4(0.0, 0.0, a.w, h), t.panel)
     f.fill(r4(0.0, h - 1.0, a.w, 1.0), t.line)
-    let demo = pen.demo.is_demo(a.s)
+    let demo = hemo.demo.is_demo(a.s)
     let name: str = std.path.file_name(a.s.root) ?? a.s.root
     let x = 88.0 + f.text_in(88.0, 0.0, h, 220.0, name, 13.0, .Bold, t.text) + 10.0
     if demo { x += f.text(x, 0.0, h, "同梱デモ（合成データ）", 11.0, .Regular, t.faint) + 12.0 }
@@ -160,7 +160,7 @@ fn top(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.
     f.hit(r, .PickFile, "top/files", "ファイルを開く")
     // 右: 開閉と操作一覧
     let right = a.w - 10.0
-    let items: Vec<(str, str, bool, penetra.app.Do)> = [
+    let items: Vec<(str, str, bool, hemostat.app.Do)> = [
         ("右", "右の欄を開閉", a.insp_open, .ToggleInsp), ("下", "下の欄を開閉", a.bottom_open, .ToggleBottom), ("左", "左の欄を開閉", a.side_open, .ToggleSide)
     ]
     for i in items {
@@ -177,13 +177,13 @@ fn top(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.
     let _ = button(mut f, a, t, right, 9.0, 26.0, "操作を探す", "", "top/commands", .PickCommand, .Ghost)
 }
 /// 主な操作を、使う順に左から並べる。次にするものは枠で示し、まだ使えないものは薄くする。
-fn tools(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
-    let y = penetra.app.BAR
-    let h = penetra.app.TOOLS
+fn tools(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
+    let y = hemostat.app.BAR
+    let h = hemostat.app.TOOLS
     f.fill(r4(0.0, y, a.w, h), t.panel)
     f.fill(r4(0.0, y + h - 1.0, a.w, 1.0), t.line)
-    let next: penetra.app.Do = if a.step() is .Some(s) { s.act.clone() } else { .Nothing }
-    let items: Vec<(str, str, penetra.app.Do)> = [
+    let next: hemostat.app.Do = if a.step() is .Some(s) { s.act.clone() } else { .Nothing }
+    let items: Vec<(str, str, hemostat.app.Do)> = [
         ("フォルダを開く", "folder", .OpenFolder), ("結果を取り込む", "import", .Import), ("保存", "save", .Save)
         ("修正前を確認", "before", .VerifyBefore), ("提案を作る", "edit", .Edit), ("修正後を検証", "after", .Verify), ("確認済みにする", "confirm", .Confirm), ("記録を書き出す", "export", .Export)
     ]
@@ -204,16 +204,16 @@ fn tools(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetr
         i += 1
     }
 }
-fn pane_icon(mut f: penetra.gfx.Frame<penetra.app.Do>, r: penetra.gfx.R, which: str, ink: penetra.gfx.Ink) {
-    f.boxed(r, penetra.gfx.CLEAR, 2.5, ink, 1.2)
+fn pane_icon(mut f: hemostat.gfx.Frame<hemostat.app.Do>, r: hemostat.gfx.R, which: str, ink: hemostat.gfx.Ink) {
+    f.boxed(r, hemostat.gfx.CLEAR, 2.5, ink, 1.2)
     let q = if which == "左" { r4(r.x, r.y, 6.0, r.h) } else if which == "右" { r4(r.right() - 6.0, r.y, 6.0, r.h) } else { r4(r.x, r.bottom() - 5.0, r.w, 5.0) }
     f.round(q, ink, 2.0)
 }
 
-fn tabs(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn tabs(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let e = a.editor_rect()
-    let y = penetra.app.TOP
-    let h = penetra.app.TABS
+    let y = hemostat.app.TOP
+    let h = hemostat.app.TABS
     f.fill(r4(e.x, y, e.w, h), t.panel)
     let end = e.right()
     // 右の欄を閉じているときは、次の一歩をここに出す。
@@ -249,10 +249,10 @@ fn tabs(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra
     f.fill(r4(e.x, y + h - 1.0, e.w, 1.0), t.line)
 }
 
-fn banner(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn banner(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let .Some(kind) = a.banner() else { return }
     let e = a.editor_rect()
-    let r = r4(e.x, penetra.app.TOP + penetra.app.TABS, e.w, 38.0)
+    let r = r4(e.x, hemostat.app.TOP + hemostat.app.TABS, e.w, 38.0)
     f.fill(r, t.raised)
     f.fill(r4(r.x, r.y, 3.0, r.h), t.bad)
     f.fill(r4(r.x, r.bottom() - 1.0, r.w, 1.0), t.line)
@@ -265,8 +265,8 @@ fn banner(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     let _ = button(mut f, a, t, x + w1 + 8.0, r.y + 7.0, 24.0, "外部の内容にする", "", "top/disk", .KeepDisk, .Plain)
 }
 
-fn status(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
-    let h = penetra.app.STATUS
+fn status(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
+    let h = hemostat.app.STATUS
     let y = a.h - h
     f.fill(r4(0.0, y, a.w, h), t.panel)
     f.fill(r4(0.0, y, a.w, 1.0), t.line)
@@ -296,15 +296,15 @@ fn status(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     }
 }
 
-fn edges(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
-    let y = penetra.app.TOP
-    let h = a.h - y - penetra.app.STATUS
+fn edges(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
+    let y = hemostat.app.TOP
+    let h = a.h - y - hemostat.app.STATUS
     let e = a.editor_rect()
     if a.side_open { f.fill(r4(a.side_w - 1.0, y, 1.0, h), t.line); f.area(r4(a.side_w - 4.0, y, 7.0, h), .Resize, "edge/side", .Across) }
     if a.insp_open { f.fill(r4(e.right(), y, 1.0, h), t.line); f.area(r4(e.right() - 3.0, y, 7.0, h), .Resize, "edge/insp", .Across) }
     if a.bottom_open { f.fill(r4(e.x, e.bottom(), e.w, 1.0), t.line); f.area(r4(e.x, e.bottom() - 3.0, e.w, 7.0), .Resize, "edge/bottom", .Down) }
     // どの欄がキー入力を受けているかを、欄の上端の線で示す。
-    let r: Option<penetra.gfx.R> = match a.focus {
+    let r: Option<hemostat.gfx.R> = match a.focus {
         .Side => .Some(r4(0.0, y, a.side_w - 1.0, 2.0)), .Search => .Some(r4(0.0, y, a.side_w - 1.0, 2.0))
         .Inspector => .Some(r4(e.right() + 1.0, y, a.insp_w - 1.0, 2.0)), .Ask => .Some(r4(e.right() + 1.0, y, a.insp_w - 1.0, 2.0))
         .Bottom => .Some(r4(e.x, e.bottom(), e.w, 2.0)), _ => .None
@@ -314,29 +314,29 @@ fn edges(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetr
 
 // ---- 左の欄 ----
 
-fn side(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
-    let y = penetra.app.TOP
+fn side(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
+    let y = hemostat.app.TOP
     let w = a.side_w - 1.0
-    let r = r4(0.0, y, w, a.h - y - penetra.app.STATUS)
+    let r = r4(0.0, y, w, a.h - y - hemostat.app.STATUS)
     f.layer(1)
     f.fill(r, t.panel)
     f.layer(2)
-    head(mut f, t, r4(0.0, y, w, penetra.app.HEAD))
+    head(mut f, t, r4(0.0, y, w, hemostat.app.HEAD))
     let x = 4.0
-    x += tab(mut f, a, t, x, y, penetra.app.HEAD, "指摘", a.s.findings.len(), a.side is .Findings, "side/t1", .ShowSide { tab: .Findings })
-    x += tab(mut f, a, t, x, y, penetra.app.HEAD, "ファイル", 0, a.side is .Files, "side/t2", .ShowSide { tab: .Files })
-    let _ = tab(mut f, a, t, x, y, penetra.app.HEAD, "検索", 0, a.side is .Search, "side/t3", .ShowSide { tab: .Search })
-    let body = r4(0.0, y + penetra.app.HEAD, w, r.h - penetra.app.HEAD)
+    x += tab(mut f, a, t, x, y, hemostat.app.HEAD, "指摘", a.s.findings.len(), a.side is .Findings, "side/t1", .ShowSide { tab: .Findings })
+    x += tab(mut f, a, t, x, y, hemostat.app.HEAD, "ファイル", 0, a.side is .Files, "side/t2", .ShowSide { tab: .Files })
+    let _ = tab(mut f, a, t, x, y, hemostat.app.HEAD, "検索", 0, a.side is .Search, "side/t3", .ShowSide { tab: .Search })
+    let body = r4(0.0, y + hemostat.app.HEAD, w, r.h - hemostat.app.HEAD)
     match a.side { .Findings => findings(mut f, a, t, body), .Files => files(mut f, a, t, body), .Search => search(mut f, a, t, body) }
 }
 
-fn findings(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) {
+fn findings(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R) {
     // 絞り込み
     f.layer(2)
     let counts: [u64; 4] = [0, 0, 0, 0]
     for w in a.s.works { let k: u64 = match w.status { .Open => 0, .Working => 1, .Recheck => 2, .Confirmed => 3 }; if k > 0 { counts[k] += 1 } }
     counts[0] = a.s.findings.len() - std.num.min(counts[1] + counts[2] + counts[3], a.s.findings.len())
-    let chips: Vec<(str, Option<pen.finding.Status>, u64)> = [("すべて", .None, 0), ("未確認", .Some(.Open), counts[0]), ("対応中", .Some(.Working), counts[1]), ("要再確認", .Some(.Recheck), counts[2]), ("確認済み", .Some(.Confirmed), counts[3])]
+    let chips: Vec<(str, Option<hemo.finding.Status>, u64)> = [("すべて", .None, 0), ("未確認", .Some(.Open), counts[0]), ("対応中", .Some(.Working), counts[1]), ("要再確認", .Some(.Recheck), counts[2]), ("確認済み", .Some(.Confirmed), counts[3])]
     let x = r.x + 10.0
     let y = r.y + 8.0
     let k: u64 = 0
@@ -346,7 +346,7 @@ fn findings(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
         if x + w > r.right() - 8.0 { x = r.x + 10.0; y += 26.0 }
         let on = a.filter == c.1 && !a.recent
         let q = r4(x, y, w, 22.0)
-        f.boxed(q, if on { t.hover } else if over(f, a) { t.raised } else { penetra.gfx.CLEAR }, 11.0, if on { t.soft } else { t.line }, 1.0)
+        f.boxed(q, if on { t.hover } else if over(f, a) { t.raised } else { hemostat.gfx.CLEAR }, 11.0, if on { t.soft } else { t.line }, 1.0)
         let _ = f.text(x + 8.0, y, 22.0, s, 11.0, .Regular, if on { t.text } else { t.soft })
         ring(mut f, a, t, q, "side/f${k}", 11.0)
         f.hit(q, .Filter { status: c.1 }, "side/f${k}", s)
@@ -356,7 +356,7 @@ fn findings(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
     let rw = f.m.width("最近", 11.0, .Regular) + 16.0
     if x + rw > r.right() - 8.0 { x = r.x + 10.0; y += 26.0 }
     let rq = r4(x, y, rw, 22.0)
-    f.boxed(rq, if a.recent { t.hover } else if over(f, a) { t.raised } else { penetra.gfx.CLEAR }, 11.0, if a.recent { t.soft } else { t.line }, 1.0)
+    f.boxed(rq, if a.recent { t.hover } else if over(f, a) { t.raised } else { hemostat.gfx.CLEAR }, 11.0, if a.recent { t.soft } else { t.line }, 1.0)
     let _ = f.text(x + 8.0, y, 22.0, "最近", 11.0, .Regular, if a.recent { t.text } else { t.soft })
     ring(mut f, a, t, rq, "side/f9", 11.0)
     f.hit(rq, .Recent, "side/f9", "最近扱った指摘")
@@ -410,7 +410,7 @@ fn findings(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
     bar(mut f, t, body, a.scroll[1], list.len().to_f32() * 64.0)
 }
 
-fn files(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) {
+fn files(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R) {
     f.layer(1)
     f.clip = .Some(r)
     let y = r.y + 6.0 - a.scroll[1]
@@ -419,7 +419,7 @@ fn files(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetr
     // ルート直下を先に、続けてフォルダごとに並べる。
     for pass in 0u64..2u64 {
         for p in a.s.files {
-            let cut = pen.rfind(p, "/")
+            let cut = hemo.rfind(p, "/")
             if (cut is .None) != (pass == 0) { continue }
             let d: str = if cut is .Some(c) { p[0..c].clone() } else { "" }
             if d != dir {
@@ -448,7 +448,7 @@ fn files(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetr
     f.limits[1] = std.num.max(y + a.scroll[1] - r.y + 20.0 - r.h, 0.0)
 }
 
-fn search(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) {
+fn search(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R) {
     f.layer(2)
     f.fill(r4(r.x, r.y, r.w, 66.0), t.panel)
     field(mut f, a, t, r4(r.x + 10.0, r.y + 9.0, r.w - 20.0, 28.0), a.query, "作業領域を検索", "side/query", a.focus is .Search, t.ring)
@@ -479,7 +479,7 @@ fn search(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
 
 // ---- エディタ ----
 
-fn token_ink(t: penetra.theme.Theme, k: penetra.lexer.Kind) -> penetra.gfx.Ink {
+fn token_ink(t: hemostat.theme.Theme, k: hemostat.lexer.Kind) -> hemostat.gfx.Ink {
     match k {
         .Plain => t.text, .Keyword => t.keyword, .Effect => t.model, .Type => t.kind, .Call => t.call
         .Str => t.string, .Num => t.number, .Comment => t.comment, .Attr => t.soft
@@ -487,11 +487,11 @@ fn token_ink(t: penetra.theme.Theme, k: penetra.lexer.Kind) -> penetra.gfx.Ink {
 }
 
 /// 色分けした 1 行。見えない左右は描かない。
-fn code(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x: f32, y: f32, s: str, block: bool, blood: bool, left: f32, right: f32) {
+fn code(mut f: hemostat.gfx.Frame<hemostat.app.Do>, t: hemostat.theme.Theme, x: f32, y: f32, s: str, block: bool, blood: bool, left: f32, right: f32) {
     let b = block
-    let cell = f.m.mono_w * penetra.app.CODE
-    for k in penetra.lexer.lex(s, mut b, blood) {
-        let x1 = x + pen.text.vcol(s, k.from).to_f32() * cell
+    let cell = f.m.mono_w * hemostat.app.CODE
+    for k in hemostat.lexer.lex(s, mut b, blood) {
+        let x1 = x + hemo.text.vcol(s, k.from).to_f32() * cell
         if x1 > right { break }
         let part: str = s[k.from..k.to].clone()
         if part.trim_view().is_empty() { continue }
@@ -499,11 +499,11 @@ fn code(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x: f32
         // 長い行の 1 語も、画面の幅を大きく超える分は切る。
         if part.len() > 1200 { let c = std.text.floor_char_boundary(part, 1200); part = part[0..c].clone() }
         let shown: str = if part.contains("\t") { part.replace("\t", "    ") } else { move part }
-        let _ = f.text(x1, y, penetra.app.LINE, shown, penetra.app.CODE, .Mono, token_ink(t, k.kind))
+        let _ = f.text(x1, y, hemostat.app.LINE, shown, hemostat.app.CODE, .Mono, token_ink(t, k.kind))
     }
 }
 
-fn editor(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn editor(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let r = a.editor_rect()
     f.layer(0)
     let .Some(b) = a.buf() else {
@@ -519,14 +519,14 @@ fn editor(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     f.area(r, .Text, "editor", .IBeam)
     let v = a.view()
     let gaps = a.gaps()
-    let lh = penetra.app.LINE
-    let cell = f.m.mono_w * penetra.app.CODE
+    let lh = hemostat.app.LINE
+    let cell = f.m.mono_w * hemostat.app.CODE
     let gx = a.gutter()
     let x0 = r.x + gx - v.left
     let path = a.s.open[b].path.clone()
     let blood = path.ends_with(".blood")
     let n = a.s.open[b].doc.lines.len()
-    let total = penetra.app.row_of(gaps, n - 1) + 1
+    let total = hemostat.app.row_of(gaps, n - 1) + 1
     let first = (v.top / lh).to_u64()
     let last = std.num.min(first + (r.h / lh).to_u64() + 2, total)
         let sel = a.s.open[b].doc.sel.range()
@@ -543,7 +543,7 @@ fn editor(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     f.clip = .Some(r)
     for row in first..last {
         let y = r.y + row.to_f32() * lh - v.top
-        match penetra.app.row_at(gaps, row, n - 1) {
+        match hemostat.app.row_at(gaps, row, n - 1) {
             .Gap { index, k } => gap_row(mut f, a, t, r, gaps[index], k, change ?? (0, 0, 0), y, x0, blood)
             .Line { n: l } => {
                 let s = a.s.open[b].doc.line(l)
@@ -560,36 +560,36 @@ fn editor(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
                 if on && caret.line == l && a.s.open[b].doc.sel.is_empty() && tag == 0 && !hit { f.fill(r4(r.x, y, r.w, lh), t.panel) }
                 if !find.is_empty() { matches(mut f, t, s, find, x0, y, cell) }
                 if !a.s.open[b].doc.sel.is_empty() && l >= sel.start.line && l <= sel.end.line {
-                    let p = if l == sel.start.line { pen.text.vcol(s, sel.start.col) } else { 0 }
-                    let q = if l == sel.end.line { pen.text.vcol(s, sel.end.col) } else { pen.text.vcol(s, s.len()) + 1 }
+                    let p = if l == sel.start.line { hemo.text.vcol(s, sel.start.col) } else { 0 }
+                    let q = if l == sel.end.line { hemo.text.vcol(s, sel.end.col) } else { hemo.text.vcol(s, s.len()) + 1 }
                     f.fill(r4(x0 + p.to_f32() * cell, y, (q - p).to_f32() * cell, lh), if on { t.select } else { t.select.fade(0.6) })
                 }
                 for d in diags {
                     if l < d.range.start.line || l > d.range.end.line { continue }
-                    let p = if l == d.range.start.line { pen.text.vcol(s, std.num.min(d.range.start.col, s.len())) } else { 0 }
-                    let q = if l == d.range.end.line { pen.text.vcol(s, std.num.min(d.range.end.col, s.len())) } else { pen.text.vcol(s, s.len()) }
+                    let p = if l == d.range.start.line { hemo.text.vcol(s, std.num.min(d.range.start.col, s.len())) } else { 0 }
+                    let q = if l == d.range.end.line { hemo.text.vcol(s, std.num.min(d.range.end.col, s.len())) } else { hemo.text.vcol(s, s.len()) }
                     wave(mut f, x0 + p.to_f32() * cell, y + lh - 3.0, std.num.max(q, p + 1).to_f32() * cell - p.to_f32() * cell, if d.level is .Error { t.bad } else { t.compiler })
                 }
                 if on && !a.pre.text.is_empty() && caret.line == l {
                     let shown = "${s[0..caret.col]}${a.pre.text}${s[caret.col..s.len()]}"
                     code(mut f, t, x0, y, shown, l < a.inside.2.len() && a.inside.2[l], blood, r.x, r.right())
-                    let p = pen.text.vcol(shown, caret.col).to_f32()
-                    let q = pen.text.vcol(shown, caret.col + a.pre.text.len()).to_f32()
+                    let p = hemo.text.vcol(shown, caret.col).to_f32()
+                    let q = hemo.text.vcol(shown, caret.col + a.pre.text.len()).to_f32()
                     f.fill(r4(x0 + p * cell, y + lh - 2.0, (q - p) * cell, 1.0), t.text)
-                    let k = pen.text.vcol(shown, caret.col + std.num.min(a.pre.to, a.pre.text.len())).to_f32()
+                    let k = hemo.text.vcol(shown, caret.col + std.num.min(a.pre.to, a.pre.text.len())).to_f32()
                     cursor(mut f, a, t, r4(x0 + k * cell, y + 1.0, 2.0, lh - 2.0), true)
                 } else {
                     code(mut f, t, x0, y, s, l < a.inside.2.len() && a.inside.2[l], blood, r.x, r.right())
                     if caret.line == l {
                         let gs = a.ghost_lines()
                         if gs.len() > 0 {
-                            let gw = f.text(x0 + pen.text.vcol(s, caret.col).to_f32() * cell, y, lh, gs[0], penetra.app.CODE, .Mono, t.model.fade(0.75))
-                            let _ = f.text(x0 + pen.text.vcol(s, caret.col).to_f32() * cell + gw + 16.0, y, lh, "Tab で採用（AI の推測）", 11.0, .Regular, t.faint)
+                            let gw = f.text(x0 + hemo.text.vcol(s, caret.col).to_f32() * cell, y, lh, gs[0], hemostat.app.CODE, .Mono, t.model.fade(0.75))
+                            let _ = f.text(x0 + hemo.text.vcol(s, caret.col).to_f32() * cell + gw + 16.0, y, lh, "Tab で採用（AI の推測）", 11.0, .Regular, t.faint)
                         }
                     }
-                    if caret.line == l && !(a.modal is .Prompt) { cursor(mut f, a, t, r4(x0 + pen.text.vcol(s, caret.col).to_f32() * cell, y + 1.0, 2.0, lh - 2.0), on) }
+                    if caret.line == l && !(a.modal is .Prompt) { cursor(mut f, a, t, r4(x0 + hemo.text.vcol(s, caret.col).to_f32() * cell, y + 1.0, 2.0, lh - 2.0), on) }
                 }
-                if tag == 2 { accepted_mark(mut f, a, t, r, change, l, y, x0 + pen.text.vcol(s, s.len()).to_f32() * cell, a.s.open[b].doc) }
+                if tag == 2 { accepted_mark(mut f, a, t, r, change, l, y, x0 + hemo.text.vcol(s, s.len()).to_f32() * cell, a.s.open[b].doc) }
                 f.layer(1)
                 f.clip = .Some(r)
                 if tag == 1 { f.fill(r4(r.x, y, gx - 8.0, lh), wash(t, t.bad)); let _ = f.text(r.x + 6.0, y, lh, "−", 12.0, .Mono, t.bad) }
@@ -611,15 +611,15 @@ fn editor(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
 }
 
 /// 1 行の中で実際に変わる部分を濃くする。
-fn changed(mut f: penetra.gfx.Frame<penetra.app.Do>, s: str, other: str, x: f32, y: f32, ink: penetra.gfx.Ink) {
-    let cell = f.m.mono_w * penetra.app.CODE
-    for k in pen.propose.differs(s, other) {
-        let p = pen.text.vcol(s, k.0)
-        f.fill(r4(x + p.to_f32() * cell, y, (pen.text.vcol(s, k.1) - p).to_f32() * cell, penetra.app.LINE), ink.fade(0.22))
+fn changed(mut f: hemostat.gfx.Frame<hemostat.app.Do>, s: str, other: str, x: f32, y: f32, ink: hemostat.gfx.Ink) {
+    let cell = f.m.mono_w * hemostat.app.CODE
+    for k in hemo.propose.differs(s, other) {
+        let p = hemo.text.vcol(s, k.0)
+        f.fill(r4(x + p.to_f32() * cell, y, (hemo.text.vcol(s, k.1) - p).to_f32() * cell, hemostat.app.LINE), ink.fade(0.22))
     }
 }
 /// 提案で消える行に対応する、新しい行。
-fn partner(a: penetra.app.App, d: pen.text.Doc, c: Option<(u64, u64, u64)>, l: u64) -> Option<str> {
+fn partner(a: hemostat.app.App, d: hemo.text.Doc, c: Option<(u64, u64, u64)>, l: u64) -> Option<str> {
     let .Some(k) = c else { return .None }
     for h in a.s.works[k.0].proposals[k.1].files[k.2].hunks {
         if !(h.state is .Pending) { continue }
@@ -632,44 +632,44 @@ fn partner(a: penetra.app.App, d: pen.text.Doc, c: Option<(u64, u64, u64)>, l: u
 }
 
 /// 差分の地の色。暗い地と明るい地で同じ強さに見えるよう、濃さを変える。
-fn wash(t: penetra.theme.Theme, ink: penetra.gfx.Ink) -> penetra.gfx.Ink { ink.fade(if t.dark { 0.08 } else { 0.15 }) }
+fn wash(t: hemostat.theme.Theme, ink: hemostat.gfx.Ink) -> hemostat.gfx.Ink { ink.fade(if t.dark { 0.08 } else { 0.15 }) }
 
 /// 点を並べた下線。コンパイラの診断だけに使う。
-fn wave(mut f: penetra.gfx.Frame<penetra.app.Do>, x: f32, y: f32, w: f32, ink: penetra.gfx.Ink) {
+fn wave(mut f: hemostat.gfx.Frame<hemostat.app.Do>, x: f32, y: f32, w: f32, ink: hemostat.gfx.Ink) {
     let i: f32 = 0.0
     let up = false
     while i < std.num.min(w, 1600.0) { f.fill(r4(x + i, if up { y } else { y + 1.0 }, 2.0, 1.5), ink); i += 2.0; up = !up }
 }
-fn cursor(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, on: bool) {
+fn cursor(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R, on: bool) {
     if !on { return }
     if a.blink { f.fill(r, t.text) }
     f.caret = .Some(r)
 }
-fn matches(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, s: str, q: str, x: f32, y: f32, cell: f32) {
+fn matches(mut f: hemostat.gfx.Frame<hemostat.app.Do>, t: hemostat.theme.Theme, s: str, q: str, x: f32, y: f32, cell: f32) {
     let p: u64 = 0
     loop {
         let h: Option<u64> = try std.text.find_fold_from(s, q, p)
         let .Some(c) = h else { break }
         let end = std.num.min(c + q.len(), s.len())
-        let from = pen.text.vcol(s, c)
-        f.boxed(r4(x + from.to_f32() * cell, y + 1.0, (pen.text.vcol(s, end) - from).to_f32() * cell, 18.0), t.report.fade(0.25), 2.0, t.report.fade(0.6), 1.0)
+        let from = hemo.text.vcol(s, c)
+        f.boxed(r4(x + from.to_f32() * cell, y + 1.0, (hemo.text.vcol(s, end) - from).to_f32() * cell, 18.0), t.report.fade(0.25), 2.0, t.report.fade(0.6), 1.0)
         p = std.num.max(end, c + 1)
         if p >= s.len() { break }
     }
 }
 
 /// 選択中の指摘が指す行（現在の位置に読み替えたもの）。
-fn reported(a: penetra.app.App, d: pen.text.Doc, path: str) -> Vec<(u64, u64)> {
+fn reported(a: hemostat.app.App, d: hemo.text.Doc, path: str) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     for l in a.s.locations(a.s.selected) {
         if l.file != path { continue }
-        match pen.finding.place(d, l) { .Exact { line, end } => out.push((line, end)), .Moved { line, end } => out.push((line, end)), .Changed { line, end } => out.push((line, end)), _ => {} }
+        match hemo.finding.place(d, l) { .Exact { line, end } => out.push((line, end)), .Moved { line, end } => out.push((line, end)), .Changed { line, end } => out.push((line, end)), _ => {} }
     }
     move out
 }
 
 /// 0 変更なし、1 提案で消える行、2 採用した行
-fn line_state(a: penetra.app.App, d: pen.text.Doc, c: Option<(u64, u64, u64)>, l: u64) -> u64 {
+fn line_state(a: hemostat.app.App, d: hemo.text.Doc, c: Option<(u64, u64, u64)>, l: u64) -> u64 {
     let .Some(k) = c else { return 0 }
     for h in a.s.works[k.0].proposals[k.1].files[k.2].hunks {
         if h.state is .Rejected || h.state is .Stale { continue }
@@ -681,7 +681,7 @@ fn line_state(a: penetra.app.App, d: pen.text.Doc, c: Option<(u64, u64, u64)>, l
     0
 }
 
-fn accepted_mark(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, c: Option<(u64, u64, u64)>, l: u64, y: f32, end: f32, d: pen.text.Doc) {
+fn accepted_mark(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R, c: Option<(u64, u64, u64)>, l: u64, y: f32, end: f32, d: hemo.text.Doc) {
     let .Some(k) = c else { return }
     let i: u64 = 0
     for h in a.s.works[k.0].proposals[k.1].files[k.2].hunks {
@@ -691,7 +691,7 @@ fn accepted_mark(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t
                     let w = f.m.width("戻す", 11.0, .Medium) + 16.0
                     let x = r.right() - w - 12.0
                     // コードに重なる行では、マウスを載せたときだけ出す。右の欄からはいつでも戻せる。
-                    if end > x - 4.0 && !r4(r.x, y, r.w, penetra.app.LINE).has(a.px, a.py) { i += 1; continue }
+                    if end > x - 4.0 && !r4(r.x, y, r.w, hemostat.app.LINE).has(a.px, a.py) { i += 1; continue }
                     f.layer(1)
                     f.clip = .Some(r)
                     f.boxed(r4(x, y + 1.0, w, 18.0), if over(f, a) { t.hover } else { t.raised }, 4.0, t.line, 1.0)
@@ -707,11 +707,11 @@ fn accepted_mark(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t
     }
 }
 
-fn gap_row(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, g: penetra.app.Gap, k: u64, c: (u64, u64, u64), y: f32, x0: f32, blood: bool) {
-    let lh = penetra.app.LINE
+fn gap_row(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R, g: hemostat.app.Gap, k: u64, c: (u64, u64, u64), y: f32, x0: f32, blood: bool) {
+    let lh = hemostat.app.LINE
     if g.hunk == std.u64.MAX {
         let ls = a.ghost_lines()
-        if k + 1 < ls.len() { let _ = f.text(x0, y, lh, ls[k + 1], penetra.app.CODE, .Mono, t.model.fade(0.75)) }
+        if k + 1 < ls.len() { let _ = f.text(x0, y, lh, ls[k + 1], hemostat.app.CODE, .Mono, t.model.fade(0.75)) }
         return
     }
     if !g.bar {
@@ -740,7 +740,7 @@ fn gap_row(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pene
     let x = r.x + 14.0
     let who = if a.s.works[c.0].proposals[c.1].source is .Recorded { "収録済みの提案" } else { "AI の提案" }
     x += f.text(x, y, lh, "${who} ${(at ?? 0) + 1} / ${all.len()}", 11.0, .Medium, t.model) + 14.0
-    let bs: Vec<(str, penetra.app.Do)> = [("採用", .Accept { file: c.2, hunk: g.hunk }), ("却下", .Reject { file: c.2, hunk: g.hunk })]
+    let bs: Vec<(str, hemostat.app.Do)> = [("採用", .Accept { file: c.2, hunk: g.hunk }), ("却下", .Reject { file: c.2, hunk: g.hunk })]
     for b in bs {
         let w = f.m.width(b.0, 11.0, .Medium) + 20.0
         f.boxed(r4(x, y + 1.0, w, 18.0), if over(f, a) { t.hover } else { t.bg }, 4.0, t.line, 1.0)
@@ -755,22 +755,22 @@ fn gap_row(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pene
 
 // ---- 右の欄 ----
 
-fn inspector(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
-    let y = penetra.app.TOP
+fn inspector(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
+    let y = hemostat.app.TOP
     let x = a.w - a.insp_w + 1.0
     let w = a.insp_w - 1.0
-    let r = r4(x, y, w, a.h - y - penetra.app.STATUS)
+    let r = r4(x, y, w, a.h - y - hemostat.app.STATUS)
     f.layer(1)
     f.fill(r, t.panel)
     f.layer(2)
-    head(mut f, t, r4(x, y, w, penetra.app.HEAD))
+    head(mut f, t, r4(x, y, w, hemostat.app.HEAD))
     let tx = x + 4.0
     let pending = if a.s.current(a.s.selected) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Pending) } else { 0 }
-    tx += tab(mut f, a, t, tx, y, penetra.app.HEAD, "元の指摘", 0, a.insp is .Finding, "insp/t1", .ShowInsp { tab: .Finding })
-    tx += tab(mut f, a, t, tx, y, penetra.app.HEAD, "提案", pending, a.insp is .Proposal, "insp/t2", .ShowInsp { tab: .Proposal })
-    let _ = tab(mut f, a, t, tx, y, penetra.app.HEAD, "質問", 0, a.insp is .Ask, "insp/t3", .ShowInsp { tab: .Ask })
+    tx += tab(mut f, a, t, tx, y, hemostat.app.HEAD, "元の指摘", 0, a.insp is .Finding, "insp/t1", .ShowInsp { tab: .Finding })
+    tx += tab(mut f, a, t, tx, y, hemostat.app.HEAD, "提案", pending, a.insp is .Proposal, "insp/t2", .ShowInsp { tab: .Proposal })
+    let _ = tab(mut f, a, t, tx, y, hemostat.app.HEAD, "質問", 0, a.insp is .Ask, "insp/t3", .ShowInsp { tab: .Ask })
     let foot = if a.insp is .Ask { ask_box(mut f, a, t, r) } else { next_card(mut f, a, t, r) }
-    let body = r4(x, y + penetra.app.HEAD, w, foot - y - penetra.app.HEAD)
+    let body = r4(x, y + hemostat.app.HEAD, w, foot - y - hemostat.app.HEAD)
     f.layer(1)
     f.clip = .Some(body)
     let top = body.y + 14.0 - if a.insp is .Ask { std.num.min(a.scroll[2], a.limit[2]) } else { a.scroll[2] }
@@ -781,7 +781,7 @@ fn inspector(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pe
 }
 
 /// 次にすることをひとつだけ示す。上端の y を返す。
-fn next_card(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) -> f32 {
+fn next_card(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R) -> f32 {
     let .Some(s) = a.step() else { return r.bottom() }
     let ls = f.m.wrap(s.why, 12.0, .Regular, r.w - 32.0)
     let h = ls.len().to_f32() * 19.0 + 62.0
@@ -799,7 +799,7 @@ fn next_card(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pe
     y
 }
 
-fn finding(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+fn finding(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
     let y = y0
     let .Some(i) = a.s.finding(a.s.selected) else { return prose(mut f, x, y, w, "左の一覧から指摘を選ぶと、元の報告、該当行、期待値をここで確かめられます。", 12.0, .Regular, t.soft) }
     let key = a.s.selected.clone()
@@ -828,7 +828,7 @@ fn finding(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pene
         if over(f, a) { f.round(q, t.hover, 5.0) }
         let missing = !a.s.files.contains(ls[n].file)
         let (note, ink) = if missing { ("この作業領域にないファイルです", t.bad) } else if ls[n].start == 0 { ("行番号がありません。位置未確認", t.bad) } else if a.s.find(ls[n].file) is .Some(b) {
-            match pen.finding.place(a.s.open[b].doc, ls[n]) {
+            match hemo.finding.place(a.s.open[b].doc, ls[n]) {
                 .None => ("位置未確認", t.bad), .Exact { .. } => (if manual { "手動で紐付けた位置" } else { "報告された内容と一致" }, t.good), .Moved { .. } => ("報告時から行が移動。現在の行を示しています", t.report)
                 .Changed { .. } => ("報告時と内容が違います", t.report), .OutOfRange => ("報告された行はファイルの範囲外。位置未確認", t.bad)
             }
@@ -872,9 +872,9 @@ fn finding(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pene
     for s in a.s.findings[i].notes { y = prose(mut f, x, y + 4.0, w, s, 11.0, .Regular, t.report) }
     y
 }
-fn label(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x: f32, y: f32, s: str) -> f32 { let _ = f.text(x, y, 16.0, s, 11.0, .Bold, t.soft); y + 20.0 }
+fn label(mut f: hemostat.gfx.Frame<hemostat.app.Do>, t: hemostat.theme.Theme, x: f32, y: f32, s: str) -> f32 { let _ = f.text(x, y, 16.0, s, 11.0, .Bold, t.soft); y + 20.0 }
 
-fn proposal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+fn proposal(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
     let y = y0
     let .Some(c) = a.s.current(a.s.selected) else {
         y = prose(mut f, x, y, w, "提案はまだありません。直したい行を選び、下のボタンから変え方を伝えてください。提案は、採用するまでコードを変えません。", 12.0, .Regular, t.soft) + 10.0
@@ -882,7 +882,7 @@ fn proposal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
         return y + 36.0
     }
     let recorded = a.s.works[c.0].proposals[c.1].source is .Recorded
-    y = origin(mut f, x, y, pen.session.source_name(a.s.works[c.0].proposals[c.1].source), t.model)
+    y = origin(mut f, x, y, hemo.session.source_name(a.s.works[c.0].proposals[c.1].source), t.model)
     if recorded { y = prose(mut f, x, y, w, "デモ用に収録した文面です。AI の応答ではありません。", 11.0, .Regular, t.faint) + 4.0 }
     y = prose(mut f, x, y, w, raw(if a.english() { "“${a.s.works[c.0].proposals[c.1].instruction}”" } else { "「${a.s.works[c.0].proposals[c.1].instruction}」" }), 13.0, .Medium, t.text) + 10.0
     // 変更箇所
@@ -898,7 +898,7 @@ fn proposal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
             let on = a.hunk.0 == fi && a.hunk.1 == hi
             let q = r4(x - 8.0, y, w + 16.0, 46.0)
             if on { f.round(q, t.raised, 5.0) } else if over(f, a) { f.round(q, t.hover, 5.0) }
-            f.hit(q, .Hunk { file: fi, hunk: hi }, "insp/h${fi}-${hi}", "${g.path} ${h.shown_line() + 1} 行の変更 ${pen.report.state(h.state)}")
+            f.hit(q, .Hunk { file: fi, hunk: hi }, "insp/h${fi}-${hi}", "${g.path} ${h.shown_line() + 1} 行の変更 ${hemo.report.state(h.state)}")
             ring(mut f, a, t, q, "insp/h${fi}-${hi}", 5.0)
             let line = if a.s.find(g.path) is .Some(b) { if a.s.open[b].doc.mark(h.id) is .Some(m) { m.start.line + if h.lead { 1 } else { 0 } } else { h.shown_line() } } else { h.shown_line() }
             let tx = x + f.text(x, y + 3.0, 20.0, "${line + 1} 行", 12.0, .Medium, t.text) + 8.0
@@ -974,10 +974,10 @@ fn proposal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
 }
 
 /// 手編集と重なった箇所は、書き換えずに 3 つの内容を並べる。
-fn conflict(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32, path: str, h: pen.propose.Hunk) -> f32 {
+fn conflict(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32, path: str, h: hemo.propose.Hunk) -> f32 {
     let y = prose(mut f, x, y0, w, "後からの手編集を残すため、自動では戻しません。必要な行を見比べて直してください。", 11.0, .Regular, t.soft) + 4.0
-    let now: str = if a.s.find(path) is .Some(b) { if a.s.open[b].doc.mark(h.id) is .Some(m) { a.s.open[b].doc.slice(pen.text.Range { start: m.start, end: m.end }) } else { "" } } else { "" }
-    let parts: Vec<(str, str, penetra.gfx.Ink)> = [("提案前", h.old.clone(), t.bad), ("提案", h.new.clone(), t.model), ("いまの内容", move now, t.text)]
+    let now: str = if a.s.find(path) is .Some(b) { if a.s.open[b].doc.mark(h.id) is .Some(m) { a.s.open[b].doc.slice(hemo.text.Range { start: m.start, end: m.end }) } else { "" } } else { "" }
+    let parts: Vec<(str, str, hemostat.gfx.Ink)> = [("提案前", h.old.clone(), t.bad), ("提案", h.new.clone(), t.model), ("いまの内容", move now, t.text)]
     for p in parts {
         let _ = f.text(x, y, 16.0, p.0, 11.0, .Medium, p.2)
         y += 17.0
@@ -988,7 +988,7 @@ fn conflict(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
     y + 6.0
 }
 
-fn talk(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+fn talk(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
     let y = y0
     if a.turns.is_empty() {
         y = prose(mut f, x, y, w, "選択しているコードについて質問できます。答えには出典の行番号が付き、実在しない出典は区別して表示します。", 12.0, .Regular, t.soft) + 10.0
@@ -1021,7 +1021,7 @@ fn talk(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra
     if a.talk is .Some(k) { if k.purpose is .Ask { y = prose(mut f, x, y, w, raw(k.ask.instruction), 13.0, .Medium, t.text) + 4.0; y = prose(mut f, x, y, w, "応答を待っています…", 12.0, .Regular, t.model) } }
     y
 }
-fn ask_box(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) -> f32 {
+fn ask_box(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R) -> f32 {
     let where: str = if a.buf() is .Some(i) { let s = a.s.open[i].doc.selected_lines(); "渡す範囲: ${a.s.open[i].path} 全体（${s.0 + 1}–${s.1 + 1} 行を強調）と選択中の指摘" } else { "ファイルが開かれていません" }
     // 外へ渡す範囲は、省略せずにすべて見せる。
     let tall = f.m.wrap(where, 11.0, .Regular, r.w - 32.0).len().to_f32() * 18.0
@@ -1035,19 +1035,19 @@ fn ask_box(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pene
 
 // ---- 下の欄 ----
 
-fn bottom(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn bottom(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let e = a.editor_rect()
     let r = r4(e.x, e.bottom(), e.w, a.bottom_h)
     f.layer(1)
     f.fill(r, t.panel)
     f.layer(2)
-    head(mut f, t, r4(r.x, r.y, r.w, penetra.app.HEAD))
+    head(mut f, t, r4(r.x, r.y, r.w, hemostat.app.HEAD))
     let x = r.x + 4.0
     let n: u64 = 0
     for d in a.lsp.diags { n += d.items.len() }
-    x += tab(mut f, a, t, x, r.y, penetra.app.HEAD, "検証", 0, a.bottom is .Verify, "bot/t1", .ShowBottom { tab: .Verify })
-    x += tab(mut f, a, t, x, r.y, penetra.app.HEAD, "コンパイラの診断", n, a.bottom is .Problems, "bot/t2", .ShowBottom { tab: .Problems })
-    x += tab(mut f, a, t, x, r.y, penetra.app.HEAD, "記録", 0, a.bottom is .History, "bot/t3", .ShowBottom { tab: .History })
+    x += tab(mut f, a, t, x, r.y, hemostat.app.HEAD, "検証", 0, a.bottom is .Verify, "bot/t1", .ShowBottom { tab: .Verify })
+    x += tab(mut f, a, t, x, r.y, hemostat.app.HEAD, "コンパイラの診断", n, a.bottom is .Problems, "bot/t2", .ShowBottom { tab: .Problems })
+    x += tab(mut f, a, t, x, r.y, hemostat.app.HEAD, "記録", 0, a.bottom is .History, "bot/t3", .ShowBottom { tab: .History })
     let bx = r.right() - 10.0
     if a.job is .Some(_) { let w = button_width(f.m, "停止", ""); bx -= w; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "停止", "", "bot/stop", .Stop, .Plain) } }
     else if !a.s.selected.is_empty() && a.bottom is .Verify {
@@ -1057,7 +1057,7 @@ fn bottom(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
         if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, s, "", "bot/run", .Verify, .Plain) }
         if had { bx -= button_width(f.m, "修正前を測り直す", "") + 6.0; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "修正前を測り直す", "", "bot/before", .VerifyBefore, .Ghost) } }
     }
-    let body = r4(r.x, r.y + penetra.app.HEAD, r.w, r.h - penetra.app.HEAD)
+    let body = r4(r.x, r.y + hemostat.app.HEAD, r.w, r.h - hemostat.app.HEAD)
     f.layer(1)
     f.clip = .Some(body)
     let top = body.y + 12.0 - a.scroll[3]
@@ -1067,7 +1067,7 @@ fn bottom(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     bar(mut f, t, body, a.scroll[3], tall)
 }
 
-fn summary(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y: f32, w: f32, name: str, r: Option<pen.verify.Result>, running: bool, stale: bool) {
+fn summary(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y: f32, w: f32, name: str, r: Option<hemo.verify.Result>, running: bool, stale: bool) {
     let nx = x + f.text(x, y, 22.0, name, 12.0, .Medium, t.soft) + 10.0
     if running {
         let s = if a.job is .Some(j) { if j.testing { "型検査 合格、テストを実行中…" } else { "型検査を実行中…" } } else { "" }
@@ -1082,14 +1082,14 @@ fn summary(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pene
     let _ = f.text_in(x, y + 21.0, 18.0, w, "${when(v.at)}　${v.ms / 1000}.${v.ms % 1000 / 100} 秒　${v.toolchain}", 11.0, .Regular, t.faint)
 }
 
-fn checks(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+fn checks(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
     let y = y0
     let key = a.s.selected.clone()
     if key.is_empty() { return prose(mut f, x, y, w, "指摘を選ぶと、修正前後の検証結果をここで見比べられます。", 12.0, .Regular, t.soft) }
     let k = a.s.peek(key)
-    let before: Option<pen.verify.Result> = if k is .Some(i) { a.s.works[i].before.clone() } else { .None }
-    let after: Option<pen.verify.Result> = if k is .Some(i) { a.s.works[i].after.clone() } else { .None }
-    let running: Option<pen.session.Phase> = if a.job is .Some(j) { .Some(j.plan.phase) } else { .None }
+    let before: Option<hemo.verify.Result> = if k is .Some(i) { a.s.works[i].before.clone() } else { .None }
+    let after: Option<hemo.verify.Result> = if k is .Some(i) { a.s.works[i].after.clone() } else { .None }
+    let running: Option<hemo.session.Phase> = if a.job is .Some(j) { .Some(j.plan.phase) } else { .None }
     if before is .None && after is .None && running is .None { return prose(mut f, x, y, w, "まだ検証していません。「修正前を確認」を押すと、いまのコードの型検査とテストを写しの中で実行します。元のフォルダには何も書き込みません。", 12.0, .Regular, t.soft) }
     let fresh = if a.fresh is .Some(z) { z.0 == key && z.1 } else { true }
     let half = w / 2.0
@@ -1122,8 +1122,8 @@ fn checks(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
         let q = r4(x - 8.0, y, w + 16.0, 26.0)
         if over(f, a) { f.fill(q, t.hover) }
         let ox = x + 2.0
-        let bo: pen.verify.Outcome = if b is .Some(z) { z.outcome } else { .NotRun }
-        let co: pen.verify.Outcome = if c is .Some(z) { z.outcome } else { .NotRun }
+        let bo: hemo.verify.Outcome = if b is .Some(z) { z.outcome } else { .NotRun }
+        let co: hemo.verify.Outcome = if c is .Some(z) { z.outcome } else { .NotRun }
         let _ = f.text(ox, y, 26.0, mark_of(bo), 12.0, .Bold, outcome_ink(t, bo))
         let _ = f.text(ox + 18.0, y, 26.0, "→", 11.0, .Regular, t.faint)
         let _ = f.text(ox + 36.0, y, 26.0, mark_of(co), 12.0, .Bold, outcome_ink(t, co))
@@ -1168,16 +1168,16 @@ fn checks(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
 }
 /// 記録は世界時で持つので、表示にもそう書く。
 fn when(s: str) -> str { if s.len() < 19 { s.clone() } else { "${s[0..10]} ${s[11..19]} UTC" } }
-fn pick(r: Option<pen.verify.Result>, name: str) -> Option<pen.verify.Case> {
+fn pick(r: Option<hemo.verify.Result>, name: str) -> Option<hemo.verify.Case> {
     if r is .Some(v) { for c in v.cases { if c.name == name { return .Some(c.clone()) } } }
     .None
 }
 
 /// 期待値と違う部分だけに色を付けて、値を 1 つ並べる。
-fn value(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x: f32, vx: f32, y0: f32, w: f32, name: str, s: str, want: str, ink: penetra.gfx.Ink) -> f32 {
+fn value(mut f: hemostat.gfx.Frame<hemostat.app.Do>, t: hemostat.theme.Theme, x: f32, vx: f32, y0: f32, w: f32, name: str, s: str, want: str, ink: hemostat.gfx.Ink) -> f32 {
     let _ = f.text(x, y0, 19.0, name, 11.0, .Regular, t.faint)
     let y = y0
-    let marks = pen.propose.differs(s, want)
+    let marks = hemo.propose.differs(s, want)
     let at: u64 = 0
     for l in f.m.wrap(s, 12.0, .Mono, w) {
         // 折り返しで落ちた空白を数えながら、元の位置を保つ。
@@ -1195,7 +1195,7 @@ fn value(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x: f3
     y + 1.0
 }
 
-fn problems(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+fn problems(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
     let y = y0
     let n: u64 = 0
     for d in a.lsp.diags {
@@ -1215,7 +1215,7 @@ fn problems(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
     y
 }
 
-fn history(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+fn history(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
     let y = y0
     let .Some(k) = a.s.peek(a.s.selected) else { return prose(mut f, x, y, w, "この指摘の作業記録はまだありません。", 12.0, .Regular, t.soft) }
     let i = a.s.works[k].events.len()
@@ -1232,28 +1232,28 @@ fn history(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pene
 // ---- 浮く部品と重ねる画面 ----
 
 /// 影の代わりに、地と区別できる縁を付けた面。
-fn sheet(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, r: penetra.gfx.R) {
-    f.round(r4(r.x - 1.0, r.y + 2.0, r.w + 2.0, r.h + 4.0), penetra.gfx.Ink { rgb: 0u32, a: if t.dark { 0.45 } else { 0.16 } }, 9.0)
+fn sheet(mut f: hemostat.gfx.Frame<hemostat.app.Do>, t: hemostat.theme.Theme, r: hemostat.gfx.R) {
+    f.round(r4(r.x - 1.0, r.y + 2.0, r.w + 2.0, r.h + 4.0), hemostat.gfx.Ink { rgb: 0u32, a: if t.dark { 0.45 } else { 0.16 } }, 9.0)
     f.boxed(r, t.raised, 8.0, t.line, 1.0)
     f.area(r, .Nothing, "modal/", .Arrow)
 }
 
 /// 本文の位置を画面上の座標に直す。
-fn spot(f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, p: pen.text.Pos) -> (f32, f32) {
+fn spot(f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, p: hemo.text.Pos) -> (f32, f32) {
     let r = a.editor_rect()
     let v = a.view()
     let s: str = ""
     if a.buf() is .Some(i) { s = a.s.open[i].doc.line(p.line).to_owned() }
-    let x = r.x + a.gutter() - v.left + pen.text.vcol(s, std.num.min(p.col, s.len())).to_f32() * f.m.mono_w * penetra.app.CODE
-    (x, r.y + penetra.app.row_of(a.gaps(), p.line).to_f32() * penetra.app.LINE - v.top)
+    let x = r.x + a.gutter() - v.left + hemo.text.vcol(s, std.num.min(p.col, s.len())).to_f32() * f.m.mono_w * hemostat.app.CODE
+    (x, r.y + hemostat.app.row_of(a.gaps(), p.line).to_f32() * hemostat.app.LINE - v.top)
 }
 
-fn floating(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn floating(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let .Some(b) = a.buf() else { return }
     let e = a.editor_rect()
     if !a.words.is_empty() && a.focus is .Editor {
         let c = a.s.open[b].doc.sel.caret
-        let w0 = penetra.input.word_at(a.s.open[b].doc, c)
+        let w0 = hemostat.input.word_at(a.s.open[b].doc, c)
         let (x, y) = spot(f, a, w0.start)
         let w: f32 = 180.0
         for s in a.words { w = std.num.max(w, f.m.width(s, 12.0, .Mono) + 60.0) }
@@ -1290,7 +1290,7 @@ fn floating(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
     }
 }
 
-fn modal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn modal(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     match a.modal {
         .None => {}
         .Pick { list } => picker(mut f, a, t, list)
@@ -1302,9 +1302,9 @@ fn modal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetr
         .Keys => keys(mut f, a, t)
     }
 }
-fn center(a: penetra.app.App, w0: f32, h: f32) -> penetra.gfx.R { let w = std.num.min(w0, a.w - 40.0); r4((a.w - w) / 2.0, std.num.max((a.h - h) * 0.36, 20.0), w, h) }
+fn center(a: hemostat.app.App, w0: f32, h: f32) -> hemostat.gfx.R { let w = std.num.min(w0, a.w - 40.0); r4((a.w - w) / 2.0, std.num.max((a.h - h) * 0.36, 20.0), w, h) }
 
-fn picker(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, list: penetra.app.List) {
+fn picker(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, list: hemostat.app.List) {
     let shown = std.num.min(a.choices.len(), 12)
     let w = std.num.min(620.0, a.w - 40.0)
     let r = r4((a.w - w) / 2.0, 70.0, w, 58.0 + std.num.max(shown, 1).to_f32() * 34.0)
@@ -1328,7 +1328,7 @@ fn picker(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     }
 }
 /// 一致した文字を太くする。
-fn marked(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x0: f32, y: f32, max: f32, s: str, at: Vec<u64>) {
+fn marked(mut f: hemostat.gfx.Frame<hemostat.app.Do>, t: hemostat.theme.Theme, x0: f32, y: f32, max: f32, s: str, at: Vec<u64>) {
     if at.is_empty() || f.m.advance(s, 13.0, .Bold) > max { let _ = f.text_in(x0, y, 34.0, max, raw(s), 13.0, .Regular, t.text); return }
     let x = x0
     let i: u64 = 0
@@ -1342,19 +1342,19 @@ fn marked(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x0: 
     }
 }
 
-fn prompt(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn prompt(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let .Some(b) = a.buf() else { return }
     let e = a.editor_rect()
     let (p, q) = a.s.open[b].doc.selected_lines()
     let w = std.num.min(640.0, e.w - 24.0)
     let h: f32 = 106.0
-    let (_, y1) = spot(f, a, pen.text.pos(q, 0))
-    let (_, y0) = spot(f, a, pen.text.pos(p, 0))
+    let (_, y1) = spot(f, a, hemo.text.pos(q, 0))
+    let (_, y0) = spot(f, a, hemo.text.pos(p, 0))
     let y = if y1 + 26.0 + h < e.bottom() { y1 + 26.0 } else if y0 - h - 6.0 > e.y { y0 - h - 6.0 } else { e.y + 12.0 }
     let r = r4(std.num.max(std.num.min(e.x + a.gutter() - 8.0, e.right() - w - 12.0), e.x + 8.0), std.num.max(y, e.y + 4.0), w, h)
     sheet(mut f, t, r)
     field(mut f, a, t, r4(r.x + 8.0, r.y + 8.0, r.w - 16.0, 34.0), a.field, "${a.s.open[b].path} の ${p + 1}${if q > p { "–${q + 1}" } else { "" }} 行をどう変えますか", "modal/field", true, t.model)
-    let demo = a.set.engine is .Off && pen.demo.is_demo(a.s)
+    let demo = a.set.engine is .Off && hemo.demo.is_demo(a.s)
     let z = r.y + 48.0
     if demo { let _ = f.text_in(r.x + 14.0, z, 20.0, r.w - 28.0, "収録済みの提案を使います。AI は呼び出しません", 11.0, .Medium, t.model) }
     else {
@@ -1367,7 +1367,7 @@ fn prompt(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     let _ = f.text_in(r.x + 14.0, r.bottom() - 32.0, 24.0, r.w - bw - 40.0, if demo { "採用するまで、コードは変わりません" } else { a.engine_name() }, 11.0, .Regular, t.faint)
 }
 
-fn find(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn find(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let e = a.editor_rect()
     let w = std.num.min(340.0, e.w - 24.0)
     let r = r4(e.right() - w - 14.0, e.y + 8.0, w, 46.0)
@@ -1380,7 +1380,7 @@ fn find(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra
     let _ = f.text_right(r.right() - 12.0, r.y, r.h, s, 11.0, .Regular, if n == 0 { t.bad } else { t.soft })
 }
 
-fn trust(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn trust(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let r = center(a, 500.0, 262.0)
     sheet(mut f, t, r)
     let x = r.x + 24.0
@@ -1394,7 +1394,7 @@ fn trust(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetr
     let _ = button(mut f, a, t, x + w1 + 8.0, b, 30.0, "やめる", "Esc", "modal/no", .Cancel, .Plain)
 }
 
-fn choice(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R, on: bool, square: bool, name: str, note: str, key: str, act: penetra.app.Do) {
+fn choice(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R, on: bool, square: bool, name: str, note: str, key: str, act: hemostat.app.Do) {
     if over(f, a) { f.round(r, t.hover, 6.0) }
     let c = r4(r.x + 10.0, r.y + 11.0, 16.0, 16.0)
     f.boxed(c, if on { t.compiler } else { t.bg }, if square { 4.0 } else { 8.0 }, if on { t.compiler } else { t.faint }, 1.0)
@@ -1405,7 +1405,7 @@ fn choice(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     f.hit(r, act.clone(), key, "${name}。${note}")
 }
 
-fn settings(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn settings(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let extra: f32 = match a.set.engine { .Off => 0.0, .Local => 62.0, .Command => 116.0 }
     let r = center(a, 560.0, 330.0 + extra)
     sheet(mut f, t, r)
@@ -1444,7 +1444,7 @@ fn settings(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
     let _ = button(mut f, a, t, r.right() - dw - 16.0, r.y + 12.0, 28.0, "閉じる", "Esc", "modal/close", .Cancel, .Ghost)
 }
 
-fn similar(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn similar(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let cs = a.s.candidates(a.s.selected)
     let n = std.num.min(cs.len(), 8)
     let r = center(a, 580.0, 134.0 + std.num.max(n, 1).to_f32() * 54.0)
@@ -1465,8 +1465,8 @@ fn similar(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pene
     let _ = button(mut f, a, t, x, r.bottom() - 42.0, 28.0, "閉じる", "Esc", "modal/close", .Cancel, .Plain)
 }
 
-fn keys(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
-    let ks = penetra.app.key_list()
+fn keys(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
+    let ks = hemostat.app.key_list()
     let half = (ks.len() + 1) / 2
     let r = center(a, 760.0, 66.0 + half.to_f32() * 25.0)
     sheet(mut f, t, r)
@@ -1483,7 +1483,7 @@ fn keys(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra
     }
 }
 
-fn toast(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+fn toast(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
     let .Some(s) = a.toast else { return }
     let e = a.editor_rect()
     let max = std.num.min(560.0, a.w - 60.0)

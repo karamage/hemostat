@@ -1,14 +1,14 @@
 #!/bin/sh
-# dist/Penetra.app を作る。Blood は同梱しない。検証とコードの解析には、scripts/setup.sh などで入れた v0.0.27 を使う。
+# dist/Hemostat.app を作る。Blood は同梱しない。検証とコードの解析には、scripts/setup.sh などで入れた v0.0.27 を使う。
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd -P); cd "$root"
 tc=.toolchain/blood-0.0.27
-app=dist/Penetra.app
-[ "${1:-}" = "--no-build" ] || scripts/blood.sh build app --release -o .build/penetra
-version=$(.build/penetra --version | awk '{print $2}')
+app=dist/Hemostat.app
+[ "${1:-}" = "--no-build" ] || scripts/blood.sh build app --release -o .build/hemostat
+version=$(.build/hemostat --version | awk '{print $2}')
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/blood"
-cp .build/penetra "$app/Contents/MacOS/Penetra"
+cp .build/hemostat "$app/Contents/MacOS/Hemostat"
 cp assets/AppIcon.icns "$app/Contents/Resources/"
 cp THIRD-PARTY-NOTICES.md "$app/Contents/Resources/"
 # 実行ファイルには Blood の標準ライブラリと ui などが組み込まれているので、ライセンスの全文を添える。
@@ -17,10 +17,10 @@ cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Penetra</string>
-<key>CFBundleDisplayName</key><string>Penetra</string>
-<key>CFBundleIdentifier</key><string>local.penetra.app</string>
-<key>CFBundleExecutable</key><string>Penetra</string>
+<key>CFBundleName</key><string>Hemostat</string>
+<key>CFBundleDisplayName</key><string>Hemostat</string>
+<key>CFBundleIdentifier</key><string>local.hemostat.app</string>
+<key>CFBundleExecutable</key><string>Hemostat</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>

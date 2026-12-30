@@ -1,4 +1,4 @@
-namespace pen.verify
+namespace hemo.verify
 
 const FAILED: str = "{\"choices\":[{\"name\":\"contacts.log.連絡先を伏せる\",\"path\":\"src/log_tests.blood\",\"engine\":\"vm\",\"cached\":false,\"observation\":{\"stop\":\"Failed\",\"ran\":true,\"detail\":\"assertion_failed: \\\"a=1 b=x@example.test\\\" != \\\"a=1 b=***\\\"\"}},{\"name\":\"contacts.log.先頭は同じ\",\"path\":\"src/log_tests.blood\",\"cached\":true,\"observation\":{\"stop\":\"Complete\"}}],\"refusals\":[],\"picked\":2,\"executed\":1,\"passed\":1,\"failed\":1,\"refused\":0,\"ok\":false,\"exit_code\":1}"
 

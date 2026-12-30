@@ -1,34 +1,34 @@
 /// 色。文字色のほかは「誰が言ったことか」で使い分ける。
 /// 琥珀 = 取り込んだ報告、青 = コンパイラとテスト、藤 = AI の推測、緑 = 確かめた結果。
-namespace penetra.theme
+namespace hemostat.theme
 
 @derive(Copy) pub struct Theme {
     pub dark: bool
-    pub bg: penetra.gfx.Ink
-    pub panel: penetra.gfx.Ink
-    pub raised: penetra.gfx.Ink
-    pub hover: penetra.gfx.Ink
-    pub line: penetra.gfx.Ink
-    pub text: penetra.gfx.Ink
-    pub soft: penetra.gfx.Ink
-    pub faint: penetra.gfx.Ink
-    pub report: penetra.gfx.Ink
-    pub compiler: penetra.gfx.Ink
-    pub model: penetra.gfx.Ink
-    pub good: penetra.gfx.Ink
-    pub bad: penetra.gfx.Ink
-    pub select: penetra.gfx.Ink
-    pub ring: penetra.gfx.Ink
-    pub on_solid: penetra.gfx.Ink
-    pub keyword: penetra.gfx.Ink
-    pub kind: penetra.gfx.Ink
-    pub call: penetra.gfx.Ink
-    pub string: penetra.gfx.Ink
-    pub number: penetra.gfx.Ink
-    pub comment: penetra.gfx.Ink
+    pub bg: hemostat.gfx.Ink
+    pub panel: hemostat.gfx.Ink
+    pub raised: hemostat.gfx.Ink
+    pub hover: hemostat.gfx.Ink
+    pub line: hemostat.gfx.Ink
+    pub text: hemostat.gfx.Ink
+    pub soft: hemostat.gfx.Ink
+    pub faint: hemostat.gfx.Ink
+    pub report: hemostat.gfx.Ink
+    pub compiler: hemostat.gfx.Ink
+    pub model: hemostat.gfx.Ink
+    pub good: hemostat.gfx.Ink
+    pub bad: hemostat.gfx.Ink
+    pub select: hemostat.gfx.Ink
+    pub ring: hemostat.gfx.Ink
+    pub on_solid: hemostat.gfx.Ink
+    pub keyword: hemostat.gfx.Ink
+    pub kind: hemostat.gfx.Ink
+    pub call: hemostat.gfx.Ink
+    pub string: hemostat.gfx.Ink
+    pub number: hemostat.gfx.Ink
+    pub comment: hemostat.gfx.Ink
 }
 
-fn c(rgb: u32) -> penetra.gfx.Ink { penetra.gfx.Ink { rgb } }
+fn c(rgb: u32) -> hemostat.gfx.Ink { hemostat.gfx.Ink { rgb } }
 
 pub fn dark() -> Theme {
     Theme {
@@ -53,7 +53,7 @@ pub fn light() -> Theme {
 }
 
 /// 読みやすさの確認に使う、WCAG のコントラスト比。
-pub fn contrast(a: penetra.gfx.Ink, b: penetra.gfx.Ink) -> f64 {
+pub fn contrast(a: hemostat.gfx.Ink, b: hemostat.gfx.Ink) -> f64 {
     let x = luma(a.rgb)
     let y = luma(b.rgb)
     let (hi, lo) = if x > y { (x, y) } else { (y, x) }

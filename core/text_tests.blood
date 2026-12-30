@@ -1,4 +1,4 @@
-namespace pen.text
+namespace hemo.text
 
 test "roundtrip keeps LF, CRLF, mixed endings and a missing final newline" {
     for t in ["", "a", "a\n", "a\r\nb\r\n", "a\r\nb\nc", "\n\n", "日本語\n🍐"] {

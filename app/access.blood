@@ -1,8 +1,8 @@
 /// 読み上げソフトに渡す部品の一覧。描いた内容と押せる場所から作るので、画面と食い違わない。
-namespace penetra.access
+namespace hemostat.access
 
 @derive(Copy, Eq, Show) pub enum Role { Text, Button, Field }
-@derive(Eq, Show) pub struct Item { pub id: u64, pub role: Role, pub r: penetra.gfx.R, pub label: str, pub value: str, pub on: bool }
+@derive(Eq, Show) pub struct Item { pub id: u64, pub role: Role, pub r: hemostat.gfx.R, pub label: str, pub value: str, pub on: bool }
 
 /// 同じ部品には、描き直しても同じ番号を付ける。最上位ビットで `ui` 自身の番号と分ける。
 pub fn id_of(key: str) -> u64 {
@@ -11,16 +11,16 @@ pub fn id_of(key: str) -> u64 {
     h | (1u64 << 63)
 }
 
-priv fn shown(r: penetra.gfx.R, clip: Option<penetra.gfx.R>) -> Option<penetra.gfx.R> {
+priv fn shown(r: hemostat.gfx.R, clip: Option<hemostat.gfx.R>) -> Option<hemostat.gfx.R> {
     let .Some(c) = clip else { return .Some(r) }
     let x = std.num.max(r.x, c.x)
     let y = std.num.max(r.y, c.y)
     let w = std.num.min(r.right(), c.right()) - x
     let h = std.num.min(r.bottom(), c.bottom()) - y
-    if w < 2.0 || h < 2.0 { .None } else { .Some(penetra.gfx.rect(x, y, w, h)) }
+    if w < 2.0 || h < 2.0 { .None } else { .Some(hemostat.gfx.rect(x, y, w, h)) }
 }
 
-pub fn items(a: penetra.app.App, f: penetra.gfx.Frame<penetra.app.Do>) -> Vec<Item> {
+pub fn items(a: hemostat.app.App, f: hemostat.gfx.Frame<hemostat.app.Do>) -> Vec<Item> {
     let out: Vec<Item> = []
     let modal = !(a.modal is .None)
     for h in f.hits {
@@ -43,7 +43,7 @@ pub fn items(a: penetra.app.App, f: penetra.gfx.Frame<penetra.app.Do>) -> Vec<It
         for c in f.layers[n] {
             if c is .Text { r, text, size } {
                 if text.len() < 2 || n < 4 && code.has(r.x + 1.0, r.y + r.h / 2.0) { continue }
-                let q = penetra.gfx.rect(r.x, r.y, std.num.max(r.w - size, 1.0), r.h)
+                let q = hemostat.gfx.rect(r.x, r.y, std.num.max(r.w - size, 1.0), r.h)
                 if out.any({ o => o.role is .Button && o.label.contains(text) && o.r.has(q.x + 1.0, q.y + q.h / 2.0) }) { continue }
                 out.push(Item { id: id_of("t${n}/${text}/${out.len()}"), role: .Text, r: q, label: text.clone(), value: "", on: false })
             }
@@ -53,12 +53,12 @@ pub fn items(a: penetra.app.App, f: penetra.gfx.Frame<penetra.app.Do>) -> Vec<It
 }
 
 /// 見えている行だけを渡す。
-priv fn visible(a: penetra.app.App, i: u64) -> str {
+priv fn visible(a: hemostat.app.App, i: u64) -> str {
     let gaps = a.gaps()
-    let rows = (a.editor_rect().h / penetra.app.LINE).to_u64() + 1
-    let top = (a.view().top / penetra.app.LINE).to_u64()
+    let rows = (a.editor_rect().h / hemostat.app.LINE).to_u64() + 1
+    let top = (a.view().top / hemostat.app.LINE).to_u64()
     let n = a.s.open[i].doc.lines.len()
-    let first = penetra.app.row_at(gaps, top, n)
+    let first = hemostat.app.row_at(gaps, top, n)
     let line: u64 = match first { .Line { n: l } => l, .Gap { index, .. } => gaps[index].at }
     let out = ""
     for k in line..std.num.min(line + rows, n) { out.push(a.s.open[i].doc.line(k)); out.push("\n") }

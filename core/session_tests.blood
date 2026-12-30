@@ -1,14 +1,14 @@
-namespace pen.session
+namespace hemo.session
 
 const HOME: str = "/state"
 
-fn demo() -> Session needs { std.sys.Fs, std.sys.Clock } fails { Failed, pen.demo.Failed } {
-    let dir = pen.demo.install(HOME)?
+fn demo() -> Session needs { std.sys.Fs, std.sys.Clock } fails { Failed, hemo.demo.Failed } {
+    let dir = hemo.demo.install(HOME)?
     let s = start(HOME, dir)?
-    pen.demo.setup(mut s)?
+    hemo.demo.setup(mut s)?
     move s
 }
-fn result(ok: bool) -> pen.verify.Result { pen.verify.Result { check: .Passed, tests: if ok { .Passed } else { .Failed } } }
+fn result(ok: bool) -> hemo.verify.Result { hemo.verify.Result { check: .Passed, tests: if ok { .Passed } else { .Failed } } }
 
 test "the demo runs from the finding to a confirmed record" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
@@ -16,12 +16,12 @@ test "the demo runs from the finding to a confirmed record" {
         let key = s.selected.clone()
         assert s.status(key) is .Open
         let l = s.locations(key)
-        assert pen.finding.place(s.open[0].doc, l[0]) == .Exact { line: 7, end: 8 }
+        assert hemo.finding.place(s.open[0].doc, l[0]) == .Exact { line: 7, end: 8 }
         let p = s.prepare(key, .Before)?
         assert std.sys.Fs.read_text("${p.dir}/src/log.blood")? == s.open[0].doc.text()
         s.record(p, result(false))
         assert (try s.confirm(key)) is .Err(_)
-        pen.demo.propose(mut s, key)?
+        hemo.demo.propose(mut s, key)?
         let c = s.current(key) ?? (9, 9)
         assert s.works[c.0].proposals[c.1].files[0].hunks.len() == 3
         assert s.act(key, 0, 0, .Accept)?
@@ -34,15 +34,15 @@ test "the demo runs from the finding to a confirmed record" {
         s.record(q, result(true))
         s.confirm(key)?
         assert s.status(key) is .Confirmed
-        let .Some(r) = pen.report.build(mut s, key) else { assert false; return }
-        let md = pen.report.markdown(r)
+        let .Some(r) = hemo.report.build(mut s, key) else { assert false; return }
+        let md = hemo.report.markdown(r)
         assert md.contains("mask_email") && md.contains("収録済みの提案") && md.contains("却下")
         assert !md.contains("hanako@example.test") && !md.contains("090-0000-0199")
-        assert !pen.report.json(r).contains("hanako@example.test")
-        let out = pen.report.export(s, false, r)?
-        assert out.len() == 2 && pen.paths.within(s.root, out[0])
+        assert !hemo.report.json(r).contains("hanako@example.test")
+        let out = hemo.report.export(s, false, r)?
+        assert out.len() == 2 && hemo.paths.within(s.root, out[0])
         // 確認後の編集は、確認済みのまま残さない。
-        let _ = s.open[0].doc.replace(pen.text.Range { start: pen.text.pos(0, 0), end: pen.text.pos(0, 0) }, "// x\n", .Other, 0)
+        let _ = s.open[0].doc.replace(hemo.text.Range { start: hemo.text.pos(0, 0), end: hemo.text.pos(0, 0) }, "// x\n", .Other, 0)
         assert s.recheck()
         assert s.status(key) is .Recheck
         assert s.revert_all(key)? == (2, 0)
@@ -55,7 +55,7 @@ test "state survives a restart, a damaged state file and repeated imports" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let s = demo()?
         let key = s.selected.clone()
-        pen.demo.propose(mut s, key)?
+        hemo.demo.propose(mut s, key)?
         assert s.act(key, 0, 0, .Accept)?
         s.persist()?
         let text = s.open[0].doc.text()
@@ -66,7 +66,7 @@ test "state survives a restart, a damaged state file and repeated imports" {
         assert t.works[0].proposals[0].files[0].hunks[0].state is .Accepted
         assert t.act(key, 0, 0, .Revert)?
         assert t.act(key, 0, 1, .Accept)?
-        let i = pen.strix.load("${root}/strix_runs/demo-contacts-log")?
+        let i = hemo.strix.load("${root}/strix_runs/demo-contacts-log")?
         assert t.merge(i).same == 1
         assert t.findings.len() == 1
         t.persist()?
@@ -110,15 +110,15 @@ test "no manual edit is lost, overwritten or written outside the workspace" (see
         let file = "${s.root}/src/log.blood"
         let disk = std.sys.Fs.read_text(file)?
         let external = false
-        pen.demo.propose(mut s, key)?
+        hemo.demo.propose(mut s, key)?
         for step in 0..30u64 {
             std.sys.Clock.Test.advance(std.time.millis(250))
             let before = s.open[0].doc.text()
             let typed = tokens(before)
             match t.pick(12) {
                 0 => {
-                    let p = s.open[0].doc.clamp(pen.text.pos(t.pick(40), t.pick(30)))
-                    let _ = s.open[0].doc.replace(pen.text.Range { start: p, end: p }, "«${step}»", .Typing, step * 250)
+                    let p = s.open[0].doc.clamp(hemo.text.pos(t.pick(40), t.pick(30)))
+                    let _ = s.open[0].doc.replace(hemo.text.Range { start: p, end: p }, "«${step}»", .Typing, step * 250)
                     s.sync()
                     assert tokens(s.open[0].doc.text()) == typed + 1
                 }
@@ -182,21 +182,21 @@ test "no manual edit is lost, overwritten or written outside the workspace" (see
 
 test "after a crash the marks are the ones on screen, through edits, undo, redo and accepts" (seed: u64, mut t: std.Tape) {
     provide { std.sys.MemFs } {
-        let d = pen.text.Doc.new("one\ntwo\nthree\nfour\nfive\nsix\n")
-        pen.store.prepare("/a")?
-        for i in 0u64..3u64 { d.marks.push(pen.text.Mark { id: i + 1, start: pen.text.pos(i * 2, 0), end: pen.text.pos(i * 2, 3) }) }
-        let _ = pen.store.journal("/a", "x.blood", "b", mut d, true)?
+        let d = hemo.text.Doc.new("one\ntwo\nthree\nfour\nfive\nsix\n")
+        hemo.store.prepare("/a")?
+        for i in 0u64..3u64 { d.marks.push(hemo.text.Mark { id: i + 1, start: hemo.text.pos(i * 2, 0), end: hemo.text.pos(i * 2, 3) }) }
+        let _ = hemo.store.journal("/a", "x.blood", "b", mut d, true)?
         for _ in 0u64..12u64 {
             for _ in 0u64..(1 + t.pick(3)) {
                 match t.pick(5) {
                     0 => { let _ = d.undo() }
                     1 => { let _ = d.redo() }
-                    2 => { let id = 1 + t.pick(3); if d.mark(id) is .Some(m) { d.replace_marked(pen.text.Range { start: m.start, end: m.end }, "new${id}\nline", id, 0) } }
-                    _ => { let at = d.clamp(pen.text.pos(t.pick(7), t.pick(5))); let _ = d.replace(pen.text.Range { start: at, end: at }, "z", .Typing, 0) }
+                    2 => { let id = 1 + t.pick(3); if d.mark(id) is .Some(m) { d.replace_marked(hemo.text.Range { start: m.start, end: m.end }, "new${id}\nline", id, 0) } }
+                    _ => { let at = d.clamp(hemo.text.pos(t.pick(7), t.pick(5))); let _ = d.replace(hemo.text.Range { start: at, end: at }, "z", .Typing, 0) }
                 }
             }
-            let _ = pen.store.journal("/a", "x.blood", "b", mut d, false)?
-            let r = pen.store.recover("/a")
+            let _ = hemo.store.journal("/a", "x.blood", "b", mut d, false)?
+            let r = hemo.store.recover("/a")
             assert r.len() == 1
             assert r[0].complete
             assert r[0].doc.text() == d.text()
@@ -206,22 +206,22 @@ test "after a crash the marks are the ones on screen, through edits, undo, redo 
 }
 
 test "a journal cut at any byte restores the edits written before the cut" {
-    let d = pen.text.Doc.new("one\ntwo\n")
+    let d = hemo.text.Doc.new("one\ntwo\n")
     provide { std.sys.MemFs } {
-        pen.store.prepare("/a")?
-        let _ = pen.store.journal("/a", "x.blood", "b", mut d, true)?
+        hemo.store.prepare("/a")?
+        let _ = hemo.store.journal("/a", "x.blood", "b", mut d, true)?
         let states: Vec<str> = [d.text()]
         for w in ["あ", "\n", "z"] {
             let _ = d.replace(d.sel.range(), w, .Typing, 0)
             states.push(d.text())
-            let _ = pen.store.journal("/a", "x.blood", "b", mut d, false)?
+            let _ = hemo.store.journal("/a", "x.blood", "b", mut d, false)?
         }
         let name = std.sys.Fs.list("/a/journal")?[0].name.clone()
         let all = std.sys.Fs.read_text("/a/journal/${name}")?
-        let first = pen.find(all, "\n") ?? 0
+        let first = hemo.find(all, "\n") ?? 0
         for cut in first..(all.len() + 1) {
             if !all.is_char_boundary(cut) { continue }
-            let .Some(r) = pen.store.replay(all[0..cut]) else { assert false; continue }
+            let .Some(r) = hemo.store.replay(all[0..cut]) else { assert false; continue }
             let whole = if cut == first { 0 } else { std.text.count(all[0..cut], "\n") - 1 }
             assert r.doc.text() == states[whole]
         }

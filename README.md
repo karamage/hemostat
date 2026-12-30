@@ -1,4 +1,4 @@
-# Penetra
+# Hemostat
 
 診断結果を選び、その場所のコードと根拠を読み、Blood の修正をレビューして、どのテストで何を確かめたかまで残す macOS 用の IDE です。
 Blood v0.0.27 で書かれていて、Apple Silicon で動きます。
@@ -11,8 +11,8 @@ Blood v0.0.27 で書かれていて、Apple Silicon で動きます。
 
 ```sh
 scripts/setup.sh      # 固定版の Blood を .toolchain/ に入れる（PATH は変えない）
-scripts/package.sh    # dist/Penetra.app を作る
-open dist/Penetra.app
+scripts/package.sh    # dist/Hemostat.app を作る
+open dist/Hemostat.app
 ```
 
 初回はサンプルの Blood コードと指摘 1 件が開きます。
@@ -21,15 +21,15 @@ open dist/Penetra.app
 アプリに Blood は入っていません。
 検証、定義への移動、型の表示には v0.0.27 が要ります。次の順に探し、最初に見つかったものを使います。
 
-1. 環境変数 `PENETRA_BLOOD` で指定した実行ファイル
+1. 環境変数 `HEMOSTAT_BLOOD` で指定した実行ファイル
 2. アプリの場所から上へたどったフォルダの `.toolchain/`（`scripts/setup.sh` の導入先）
 3. `~/.blood/toolchains/v0.0.27/`（Blood 公式の導入先）
 4. `PATH`
 
-`dist/Penetra.app` をこのフォルダの外へ移す場合は、3 に v0.0.27 を入れてください。
+`dist/Hemostat.app` をこのフォルダの外へ移す場合は、3 に v0.0.27 を入れてください。
 見つからなくても、コードと指摘を読むことはできます。
 
-`dist/Penetra.app` の署名は ad-hoc です。
+`dist/Hemostat.app` の署名は ad-hoc です。
 公証はしていないので、他の Mac へ配る用途には使えません。
 
 ## 最初の 90 秒
@@ -73,22 +73,22 @@ AI の返答はすべて提案として表示し、自動では適用しませ�
 ## 画面なしで使う
 
 ```sh
-scripts/blood.sh build cli --release -o .build/pentool
-export PENETRA_BLOOD="$PWD/.toolchain/blood-0.0.27/blood"
-.build/pentool findings <フォルダ> [--json]
-.build/pentool verify <フォルダ> --trust [--json]
+scripts/blood.sh build cli --release -o .build/hemotool
+export HEMOSTAT_BLOOD="$PWD/.toolchain/blood-0.0.27/blood"
+.build/hemotool findings <フォルダ> [--json]
+.build/hemotool verify <フォルダ> --trust [--json]
 ```
 
 終了コードは 0 が合格、1 が不合格か未実行、2 が使い方や入力の誤りです。
 
 ## データの置き場所
 
-作業状態は `~/Library/Application Support/Penetra` に、本人だけが読める権限で保存します。
-場所は環境変数 `PENETRA_HOME` で変えられます。
+作業状態は `~/Library/Application Support/Hemostat` に、本人だけが読める権限で保存します。
+場所は環境変数 `HEMOSTAT_HOME` で変えられます。
 
 ここには未保存の編集と復元用の原本が含まれ、伏せ字にはしていません。
 **設定** の「復元用の内容を削除」で消せます。
-書き出す記録、モデルへ渡す指摘、`pentool` の出力では、鍵、トークン、連絡先を伏せます。
+書き出す記録、モデルへ渡す指摘、`hemotool` の出力では、鍵、トークン、連絡先を伏せます。
 伏せ字は書式と名前からの推定なので、共有する前に中身を確認してください。
 
 ## 構成
@@ -97,7 +97,7 @@ export PENETRA_BLOOD="$PWD/.toolchain/blood-0.0.27/blood"
 |---|---|
 | `core/` | 取り込み、編集、提案、検証、復元、記録。画面に依存しない |
 | `app/` | 画面と操作。`app/mac/` はメニューバーを macOS に取り付ける部分 |
-| `cli/` | `pentool` |
+| `cli/` | `hemotool` |
 | `assets/words.tsv` | 日本語と英語の文言。変更したら `python3 scripts/words.py` を実行する |
 | `quality/` | 受け入れ基準の測定方法と結果 |
 

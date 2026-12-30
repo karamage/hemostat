@@ -1,8 +1,8 @@
-namespace pen.propose
+namespace hemo.propose
 
-fn change(d: pen.text.Doc, new: str) -> FileChange {
+fn change(d: hemo.text.Doc, new: str) -> FileChange {
     let id: u64 = 100
-    FileChange { path: "a", base: pen.digest(d.text()), hunks: build(d, new, mut id) }
+    FileChange { path: "a", base: hemo.digest(d.text()), hunks: build(d, new, mut id) }
 }
 
 test "accepting every hunk yields the proposed text for awkward endings" {
@@ -11,7 +11,7 @@ test "accepting every hunk yields the proposed text for awkward endings" {
         ("a\nb\nc", "a\nb"), ("a", ""), ("", "a\n"), ("a\nb\nc\n", "c\n"), ("x\n", "x\ny\n"), ("a\n\n\nb", "a\nb"), ("x\n", "x\ny\n\nz"), ("a\n\nb", "q\na\n"), ("a\n\n", "")
     ]
     for c in cases {
-        let d = pen.text.Doc.new(c.0)
+        let d = hemo.text.Doc.new(c.0)
         let f = change(d, c.1)
         assert attach(mut d, f)
         assert preview(d, f) == c.1
@@ -27,32 +27,32 @@ test "accepting every hunk yields the proposed text for awkward endings" {
 }
 
 test "partial accept, manual edits elsewhere, then revert only the accepted hunk" {
-    let d = pen.text.Doc.new("one\ntwo\nthree\nfour\nfive\n")
+    let d = hemo.text.Doc.new("one\ntwo\nthree\nfour\nfive\n")
     let f = change(d, "ONE\ntwo\nTHREE\nfour\nFIVE\n")
     assert f.hunks.len() == 3
     assert attach(mut d, f)
     assert accept(mut d, mut f, 1, 0)
     reject(mut f, 2)
-    let _ = d.replace(pen.text.Range { start: pen.text.pos(3, 4), end: pen.text.pos(3, 4) }, " by hand", .Typing, 0)
-    let _ = d.replace(pen.text.Range { start: pen.text.pos(0, 0), end: pen.text.pos(0, 0) }, "top\n", .Other, 0)
+    let _ = d.replace(hemo.text.Range { start: hemo.text.pos(3, 4), end: hemo.text.pos(3, 4) }, " by hand", .Typing, 0)
+    let _ = d.replace(hemo.text.Range { start: hemo.text.pos(0, 0), end: hemo.text.pos(0, 0) }, "top\n", .Other, 0)
     assert revert(mut d, mut f, 1, 0)
     assert d.text() == "top\none\ntwo\nthree\nfour by hand\nfive\n"
     assert f.hunks[2].state is .Rejected
 }
 
 test "a hunk edited by hand is never overwritten" {
-    let d = pen.text.Doc.new("one\ntwo\n")
+    let d = hemo.text.Doc.new("one\ntwo\n")
     let f = change(d, "ONE\ntwo\n")
     assert attach(mut d, f)
     assert accept(mut d, mut f, 0, 0)
-    let _ = d.replace(pen.text.Range { start: pen.text.pos(0, 1), end: pen.text.pos(0, 1) }, "!", .Typing, 0)
+    let _ = d.replace(hemo.text.Range { start: hemo.text.pos(0, 1), end: hemo.text.pos(0, 1) }, "!", .Typing, 0)
     assert !revert(mut d, mut f, 0, 0)
     assert f.hunks[0].state is .Stale
     assert d.text() == "O!NE\ntwo\n"
 }
 
 test "undo and redo keep hunk states in step with the document" {
-    let d = pen.text.Doc.new("one\ntwo\n")
+    let d = hemo.text.Doc.new("one\ntwo\n")
     let f = change(d, "ONE\ntwo\n")
     assert attach(mut d, f)
     assert accept(mut d, mut f, 0, 0)
@@ -65,12 +65,12 @@ test "undo and redo keep hunk states in step with the document" {
 }
 
 test "a rejected hunk stays rejected while its lines are edited and undone" {
-    let d = pen.text.Doc.new("one\ntwo\nthree\n")
+    let d = hemo.text.Doc.new("one\ntwo\nthree\n")
     let f = change(d, "ONE\ntwo\nTHREE\n")
     assert attach(mut d, f)
     assert accept(mut d, mut f, 0, 0)
     reject(mut f, 1)
-    let _ = d.replace(pen.text.Range { start: pen.text.pos(2, 1), end: pen.text.pos(2, 1) }, "!", .Typing, 0)
+    let _ = d.replace(hemo.text.Range { start: hemo.text.pos(2, 1), end: hemo.text.pos(2, 1) }, "!", .Typing, 0)
     sync(d, mut f)
     assert f.hunks[1].state is .Rejected
     assert d.undo()
@@ -80,9 +80,9 @@ test "a rejected hunk stays rejected while its lines are edited and undone" {
 }
 
 test "a proposal for another version is not attached" {
-    let d = pen.text.Doc.new("one\n")
+    let d = hemo.text.Doc.new("one\n")
     let f = change(d, "two\n")
-    let _ = d.replace(pen.text.Range { start: pen.text.pos(0, 0), end: pen.text.pos(0, 0) }, "x", .Typing, 0)
+    let _ = d.replace(hemo.text.Range { start: hemo.text.pos(0, 0), end: hemo.text.pos(0, 0) }, "x", .Typing, 0)
     assert !attach(mut d, f)
     assert d.marks.is_empty()
 }
@@ -90,7 +90,7 @@ test "a proposal for another version is not attached" {
 test "random texts: any subset of hunks can be accepted and reverted in any order" (seed: u64, mut t: std.Tape) {
     let a = sample(mut t)
     let b = sample(mut t)
-    let d = pen.text.Doc.new(a)
+    let d = hemo.text.Doc.new(a)
     let f = change(d, b)
     assert attach(mut d, f)
     assert preview(d, f) == b
@@ -114,7 +114,7 @@ fn sample(mut t: std.Tape) -> str {
 }
 
 test "関数の追加は、空行から始まるひとかたまりとして見せる" {
-    let d = pen.text.Doc.new("fn a() {\n    out\n}\n")
+    let d = hemo.text.Doc.new("fn a() {\n    out\n}\n")
     let id: u64 = 1
     let hs = build(d, "fn a() {\n    out\n}\n\nfn b() {\n    out\n}\n", mut id)
     assert hs.len() == 1

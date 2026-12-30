@@ -1,4 +1,4 @@
-namespace pen.lsp
+namespace hemo.lsp
 
 test "分割された受信をつなげ、続きの 2 件目も読む" {
     let r = Reader {}
@@ -26,7 +26,7 @@ test "診断の版が今の版と違えば使わない" {
     let b = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"${uri("/w", "a.blood")}\",\"version\":3,\"diagnostics\":[{\"range\":{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":1,\"character\":5}},\"severity\":1,\"code\":\"x\",\"message\":\"m\"}]}}"
     let .Some(.Diagnostics { path, version, items }) = read("/w", b) else { assert false; return }
     assert path == "a.blood"
-    assert items.len() == 1 && items[0].range.start == pen.text.pos(1, 2)
+    assert items.len() == 1 && items[0].range.start == hemo.text.pos(1, 2)
     assert current(version, 3)
     assert !current(version, 4)
     assert !current(.None, 1)

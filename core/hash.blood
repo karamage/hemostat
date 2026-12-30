@@ -1,4 +1,4 @@
-namespace pen
+namespace hemo
 
 /// 内容の同一性を確かめるための SHA-256（16 進）。
 pub fn digest(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text)) }

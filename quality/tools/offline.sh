@@ -1,7 +1,7 @@
 #!/bin/sh
 # 外部通信を試みた時点で強制終了される環境で、デモを最後まで動かす。 使い方: offline.sh [アプリ]
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
-app=${1:-$root/.build/penetra}
+app=${1:-$root/.build/hemostat}
 home=$(mktemp -d)
 cat > "$home/demo.txt" <<'T'
 lang ja
@@ -25,10 +25,10 @@ rule='(version 1)(allow default)(deny network* (remote ip) (with send-signal SIG
 # 遮断そのものが働いていることを先に確かめる。
 if sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2>/dev/null; then echo "遮断が働いていません"; exit 2; fi
 sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2>/dev/null; [ $? -gt 128 ] || { echo "遮断を確認できません"; exit 2; }
-PENETRA_HOME="$home/state" sandbox-exec -p "$rule" "$app" --script "$home/demo.txt"; code=$?
+HEMOSTAT_HOME="$home/state" sandbox-exec -p "$rule" "$app" --script "$home/demo.txt"; code=$?
 # デモの合成データにある連絡先が、書き出した記録に残っていないこと。
-if grep -rlE 'hanako@example\.test|090-0000-0199' "$home/state/demo/contacts/penetra-reports" 2>/dev/null; then echo "記録に連絡先が残っています"; code=1; fi
-ls "$home/state/demo/contacts/penetra-reports" | wc -l | tr -d ' ' | sed 's/$/ 件の記録/'
+if grep -rlE 'hanako@example\.test|090-0000-0199' "$home/state/demo/contacts/hemostat-reports" 2>/dev/null; then echo "記録に連絡先が残っています"; code=1; fi
+ls "$home/state/demo/contacts/hemostat-reports" | wc -l | tr -d ' ' | sed 's/$/ 件の記録/'
 rm -rf "$home"
 [ $code = 0 ] && echo "ok: 外部通信なしで完走"
 exit $code

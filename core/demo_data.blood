@@ -1,9 +1,9 @@
 /// scripts/embed-demo.py が demo/ から生成する。直接編集しない。
-namespace pen.demo
+namespace hemo.demo
 
 pub const FILES: [(str, str); 7] = [
     ("package.blood", "/// 同梱デモ: 連絡先の操作を記録する架空のサービス。人物、メール、電話番号はすべて合成データ。\nPackage {\n    name: \"contacts\"\n    entry: \"contacts.main\"\n    src: \"src\"\n}\n"),
-    ("README.md", "# contacts（Penetra の同梱デモ）\n\n操作ログに利用者の連絡先がそのまま残る、架空の Blood プロジェクトです。\n人物、メールアドレス、電話番号はすべて合成データで、`example.test` は実在しないドメインです。\n"),
+    ("README.md", "# contacts（Hemostat の同梱デモ）\n\n操作ログに利用者の連絡先がそのまま残る、架空の Blood プロジェクトです。\n人物、メールアドレス、電話番号はすべて合成データで、`example.test` は実在しないドメインです。\n"),
     ("src/log.blood", "/// 操作ログの 1 行を作る。\nnamespace contacts.log\n\npub struct Entry { action: str, user: str, email: str, phone: str }\n\n/// 監視の仕組みが `key=value` の並びを読むため、項目の順序と名前は変えない。\npub fn line(e: Entry) -> str {\n    \"action=$${e.action} user=$${e.user} email=$${e.email} phone=$${e.phone}\"\n}\n\n/// 1 日分の記録をまとめる。\npub fn report(entries: Vec<Entry>) -> str {\n    let out = \"\"\n    for e in entries {\n        out.push(line(e))\n        out.push(\"\\n\")\n    }\n    out\n}\n"),
     ("src/log_tests.blood", "namespace contacts.log\n\nfn sample() -> Entry {\n    Entry { action: \"login\", user: \"u-1042\", email: \"hanako@example.test\", phone: \"090-0000-0199\" }\n}\n\ntest \"連絡先を伏せて記録する\" {\n    assert line(sample()) == \"action=login user=u-1042 email=h***@example.test phone=***-****-0199\"\n}\n\ntest \"項目の順序と利用者 ID は変えない\" {\n    assert line(sample()).starts_with(\"action=login user=u-1042 email=\")\n}\n\ntest \"1 件ごとに改行する\" {\n    assert std.text.count(report([sample(), sample()]), \"\\n\") == 2\n}\n"),
     ("src/main.blood", "namespace contacts\n\npub fn main() needs { std.sys.Stdio } {\n    let e = contacts.log.Entry { action: \"login\", user: \"u-1042\", email: \"hanako@example.test\", phone: \"090-0000-0199\" }\n    std.sys.Stdio.eprintln(contacts.log.line(e))\n}\n"),

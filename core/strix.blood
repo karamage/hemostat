@@ -1,6 +1,6 @@
 /// Strix v1.8.1 の実行結果（`run.json` と `vulnerabilities.json`）を読み取り専用で読む。
 /// 報告書の中身は信頼しない。書かれたコマンドやリンクは文字として扱うだけで、実行も取得もしない。
-namespace pen.strix
+namespace hemo.strix
 
 pub struct Unreadable { pub message: str }
 
@@ -15,7 +15,7 @@ pub struct Unreadable { pub message: str }
     pub skipped: u64 = 0
     pub warnings: Vec<str> = []
 }
-pub struct Import { pub run: Run, pub findings: Vec<pen.finding.Finding> = [] }
+pub struct Import { pub run: Run, pub findings: Vec<hemo.finding.Finding> = [] }
 
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024
 priv const MAX_FINDINGS: u64 = 20000
@@ -24,7 +24,7 @@ priv const MAX_FINDINGS: u64 = 20000
 pub fn discover(dir: str) -> Vec<str> needs { std.sys.Fs } {
     if is_run(dir) { return [dir.clone()] }
     let base = std.path.join(dir, "strix_runs")
-    let at: str = if pen.paths.exists(base) { move base } else { dir.clone() }
+    let at: str = if hemo.paths.exists(base) { move base } else { dir.clone() }
     let out: Vec<str> = []
     for e in std.sys.Fs.list(at) catch { std.sys.IoError { .. } => [] } {
         let p = std.path.join(at, e.name)
@@ -35,7 +35,7 @@ pub fn discover(dir: str) -> Vec<str> needs { std.sys.Fs } {
 }
 
 priv fn is_run(dir: str) -> bool needs { std.sys.Fs } {
-    pen.paths.exists(std.path.join(dir, "vulnerabilities.json")) || pen.paths.exists(std.path.join(dir, "run.json"))
+    hemo.paths.exists(std.path.join(dir, "vulnerabilities.json")) || hemo.paths.exists(std.path.join(dir, "run.json"))
 }
 
 pub fn load(dir: str) -> Import needs { std.sys.Fs } fails { Unreadable } {
@@ -47,7 +47,7 @@ pub fn load(dir: str) -> Import needs { std.sys.Fs } fails { Unreadable } {
 }
 
 priv fn read(path: str) -> Option<str> needs { std.sys.Fs } fails { Unreadable } {
-    if !pen.paths.exists(path) { return .None }
+    if !hemo.paths.exists(path) { return .None }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_BYTES) catch {
         std.sys.IoError { .. } => fail Unreadable { message: "読み取れません（通常のファイルではないか、64 MB を超えています）: ${path}" }
     }
@@ -154,11 +154,11 @@ priv fn add(n: std.json.DocNode, index: u64, mut out: Import) {
     let title = field(n, "title").trim()
     let notes: Vec<str> = []
     if id.is_empty() {
-        id = "no-id-${pen.digest(raw)[0..8]}"
+        id = "no-id-${hemo.digest(raw)[0..8]}"
         notes.push("ID がないため、内容から仮の ID を付けました")
     }
     if title.is_empty() { title = "（題名なし）"; notes.push("題名がありません") }
-    let digest = pen.digest(raw)
+    let digest = hemo.digest(raw)
     let base = id.clone()
     let copy: u64 = 1
     while (out.findings.find_index { f => f.id == id }) is .Some(at) {
@@ -167,18 +167,18 @@ priv fn add(n: std.json.DocNode, index: u64, mut out: Import) {
         id = "${base}#${copy}"
     }
     if copy > 1 { out.run.warnings.push("${base} が異なる内容で重複しています。${id} として残しました") }
-    let f = pen.finding.Finding {
-        key: pen.finding.key(out.run.source, out.run.name, id), source: out.run.source.clone(), run: out.run.name.clone()
-        id: move id, title: move title, severity: pen.finding.severity(field(n, "severity")), notes: move notes, digest: move digest
+    let f = hemo.finding.Finding {
+        key: hemo.finding.key(out.run.source, out.run.name, id), source: out.run.source.clone(), run: out.run.name.clone()
+        id: move id, title: move title, severity: hemo.finding.severity(field(n, "severity")), notes: move notes, digest: move digest
     }
     if f.severity is .Unknown { f.notes.push("深刻度を読み取れません") }
     for s in SECTIONS {
         let body = prose(n, s.0)
-        if !body.is_empty() { f.sections.push(pen.finding.Section { name: s.1.clone(), body: move body }) }
+        if !body.is_empty() { f.sections.push(hemo.finding.Section { name: s.1.clone(), body: move body }) }
     }
     for s in FACTS {
         let body = field(n, s.0)
-        if !body.is_empty() { f.facts.push(pen.finding.Section { name: s.1.clone(), body: move body }) }
+        if !body.is_empty() { f.facts.push(hemo.finding.Section { name: s.1.clone(), body: move body }) }
     }
     if n.get("code_locations") is .Some(ls) && !ls.is_null() {
         if ls.is_array() { let it = ls.elems(); while it.next(ls) is .Some(l) { location(l, mut f) } }
@@ -206,16 +206,16 @@ priv fn number(n: std.json.DocNode, key: str) -> Option<u64> {
     (try std.text.parse_u64(s.trim())).ok()
 }
 
-priv fn location(n: std.json.DocNode, mut f: pen.finding.Finding) {
+priv fn location(n: std.json.DocNode, mut f: hemo.finding.Finding) {
     if !n.is_object() { f.notes.push("位置の 1 件を読み取れません"); return }
     let file = field(n, "file").trim()
     if file.starts_with("./") { file = file[2..file.len()].clone() }
-    if !pen.paths.is_safe(file) { f.notes.push("作業領域の外を指す位置を除きました"); return }
+    if !hemo.paths.is_safe(file) { f.notes.push("作業領域の外を指す位置を除きました"); return }
     let start = number(n, "start_line") ?? 0
     let end = number(n, "end_line") ?? start
     if start == 0 { f.notes.push("${file} の行番号がありません") }
     if end < start { f.notes.push("${file} の終了行が開始行より前です"); end = start }
-    f.locations.push(pen.finding.Location {
+    f.locations.push(hemo.finding.Location {
         file: move file, start, end, snippet: field(n, "snippet"), label: field(n, "label")
         fix_before: field(n, "fix_before"), fix_after: field(n, "fix_after")
     })

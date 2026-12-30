@@ -1,5 +1,5 @@
 /// 作業領域の外を読み書きしないための検査。
-namespace pen.paths
+namespace hemo.paths
 
 pub struct Outside { pub path: str }
 

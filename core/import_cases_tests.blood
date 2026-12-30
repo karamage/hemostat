@@ -1,5 +1,5 @@
 /// 取り込みの 50 件。期待値は、読み取り結果を見る前に Strix v1.8.1 の書式と計画書の条件から決めた。
-namespace pen.strix
+namespace hemo.strix
 
 struct Case { name: str, run: Option<str>, vulns: Option<str>, restored: u64, skipped: u64, warnings: u64, want: str }
 fn k(name: str, run: Option<str>, vulns: Option<str>, restored: u64, skipped: u64, warnings: u64, want: str) -> Case {
@@ -69,8 +69,8 @@ test "取り込み: 正常・欠損・破損・重複・位置の 38 件" {
     assert std.text.join(bad, "\n") == ""
 }
 
-struct Spot { name: str, code: str, start: u64, end: u64, snippet: str, want: pen.finding.Place }
-fn p(name: str, code: str, start: u64, end: u64, snippet: str, want: pen.finding.Place) -> Spot { Spot { name: name.clone(), code: code.clone(), start, end, snippet: snippet.clone(), want } }
+struct Spot { name: str, code: str, start: u64, end: u64, snippet: str, want: hemo.finding.Place }
+fn p(name: str, code: str, start: u64, end: u64, snippet: str, want: hemo.finding.Place) -> Spot { Spot { name: name.clone(), code: code.clone(), start, end, snippet: snippet.clone(), want } }
 
 test "取り込み: 位置ずれの 12 件" {
     let cases: Vec<Spot> = [
@@ -90,7 +90,7 @@ test "取り込み: 位置ずれの 12 件" {
     assert cases.len() == 12
     let bad: Vec<str> = []
     for c in cases {
-        let got = pen.finding.place(pen.text.Doc.new(c.code), pen.finding.Location { file: "f", start: c.start, end: c.end, snippet: c.snippet.clone() })
+        let got = hemo.finding.place(hemo.text.Doc.new(c.code), hemo.finding.Location { file: "f", start: c.start, end: c.end, snippet: c.snippet.clone() })
         if got != c.want { bad.push("${c.name}: ${got}") }
     }
     assert std.text.join(bad, "\n") == ""

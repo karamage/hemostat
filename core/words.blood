@@ -1,5 +1,5 @@
 /// 画面と記録の英語表示。日本語の文言を鍵にして引く。取り込んだ文章やコードには `raw` で印を付け、訳さない。
-namespace pen.words
+namespace hemo.words
 
 const MARK: str = "\u{E000}"
 

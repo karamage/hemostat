@@ -1,17 +1,17 @@
 /// 作業状態の保存と復旧。利用者のプロジェクトとは別の場所に置き、原本には触れない。
-namespace pen.store
+namespace hemo.store
 
 pub struct Failed { pub message: str }
 
 /// 状態フォルダの中で、1 つの作業領域が使う場所。
-pub fn area(home: str, root: str) -> str { std.path.join(home, "workspaces/${pen.digest(root)[0..16]}") }
+pub fn area(home: str, root: str) -> str { std.path.join(home, "workspaces/${hemo.digest(root)[0..16]}") }
 
 /// 控えには原本の内容がそのまま入る。同じ Mac の他の利用者から読めないよう、本人だけの権限で作る。
 pub fn prepare(area: str) needs { std.sys.Fs } fails { Failed } {
     let all: str = std.path.parent(area) ?? "/"
     let home: str = std.path.parent(all) ?? "/"
     std.sys.Fs.make_dir_all(std.path.parent(home) ?? "/") catch { std.sys.IoError { .. } => {} }
-    for d in [home.clone(), all.clone(), area.clone()] { if !pen.paths.exists(d) { std.sys.Fs.create_dir_mode(d, 448u32) catch { std.sys.IoError { .. } => {} } } }
+    for d in [home.clone(), all.clone(), area.clone()] { if !hemo.paths.exists(d) { std.sys.Fs.create_dir_mode(d, 448u32) catch { std.sys.IoError { .. } => {} } } }
     for d in ["journal", "blobs", "run"] {
         std.sys.Fs.make_dir_all(std.path.join(area, d)) catch { std.sys.IoError { .. } => fail Failed { message: "作業状態の保存先を作れません: ${area}" } }
     }
@@ -20,9 +20,9 @@ pub fn prepare(area: str) needs { std.sys.Fs } fails { Failed } {
 // ---- 内容で引ける保管庫 ----
 
 pub fn put(area: str, text: str) -> str needs { std.sys.Fs } fails { Failed } {
-    let h = pen.digest(text)
+    let h = hemo.digest(text)
     let p = std.path.join(area, "blobs/${h}")
-    if !pen.paths.exists(p) {
+    if !hemo.paths.exists(p) {
         std.sys.Fs.write_atomic(p, text) catch { std.sys.IoError { .. } => fail Failed { message: "復元用の内容を保存できません" } }
     }
     move h
@@ -30,9 +30,9 @@ pub fn put(area: str, text: str) -> str needs { std.sys.Fs } fails { Failed } {
 
 /// 保管した内容を読む。壊れていれば返さない。
 pub fn get(area: str, hash: str) -> Option<str> needs { std.sys.Fs } {
-    if hash.len() != 64 || !pen.paths.is_safe(hash) { return .None }
+    if hash.len() != 64 || !hemo.paths.is_safe(hash) { return .None }
     let t = std.sys.Fs.read_text(std.path.join(area, "blobs/${hash}")) catch { _ => { return .None } }
-    if pen.digest(t) == hash { .Some(move t) } else { .None }
+    if hemo.digest(t) == hash { .Some(move t) } else { .None }
 }
 
 // ---- 作業状態 ----
@@ -40,9 +40,9 @@ pub fn get(area: str, hash: str) -> Option<str> needs { std.sys.Fs } {
 /// 前の世代を残してから置き換える。途中で落ちても、どちらかは必ず読める。
 pub fn write_state(area: str, json: str) needs { std.sys.Fs } fails { Failed } {
     let p = std.path.join(area, "state.json")
-    let sealed = "${pen.digest(json)}\n${json}"
+    let sealed = "${hemo.digest(json)}\n${json}"
     try {
-        if pen.paths.exists(p) { std.sys.Fs.rename(p, std.path.join(area, "state.prev.json"))? }
+        if hemo.paths.exists(p) { std.sys.Fs.rename(p, std.path.join(area, "state.prev.json"))? }
         std.sys.Fs.write_atomic(p, sealed)?
     } catch { std.sys.IoError { .. } => fail Failed { message: "作業状態を保存できません" } }
 }
@@ -54,19 +54,19 @@ pub fn read_state(area: str) -> Option<Loaded> needs { std.sys.Fs } {
         let t = std.sys.Fs.read_text(std.path.join(area, name)) catch { _ => continue }
         if t.len() < 65 || t.byte(64) != '\n' { continue }
         let json: str = t[65..t.len()].clone()
-        if pen.digest(json) == t[0..64] { return .Some(Loaded { json: move json, from_backup: name != "state.json" }) }
+        if hemo.digest(json) == t[0..64] { return .Some(Loaded { json: move json, from_backup: name != "state.json" }) }
     }
     .None
 }
 
 // ---- 未保存の編集 ----
 
-@derive(std.Json) pub struct Head { pub path: str, pub base: str, pub text: str, pub marks: Vec<pen.text.Mark> = [] }
+@derive(std.Json) pub struct Head { pub path: str, pub base: str, pub text: str, pub marks: Vec<hemo.text.Mark> = [] }
 
-priv fn journal_path(area: str, path: str) -> str { std.path.join(area, "journal/${pen.digest(path)[0..32]}.jsonl") }
+priv fn journal_path(area: str, path: str) -> str { std.path.join(area, "journal/${hemo.digest(path)[0..32]}.jsonl") }
 
 /// 編集を追記する。`fresh` のときは現在の全文から書き直す。
-pub fn journal(area: str, path: str, base: str, mut d: pen.text.Doc, fresh: bool) -> u64 needs { std.sys.Fs } fails { Failed } {
+pub fn journal(area: str, path: str, base: str, mut d: hemo.text.Doc, fresh: bool) -> u64 needs { std.sys.Fs } fails { Failed } {
     let p = journal_path(area, path)
     let out: str = ""
     if fresh {
@@ -90,10 +90,10 @@ priv fn append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoErro
 
 pub fn drop_journal(area: str, path: str) needs { std.sys.Fs } {
     let p = journal_path(area, path)
-    if pen.paths.exists(p) { std.sys.Fs.remove(p) catch { std.sys.IoError { .. } => {} } }
+    if hemo.paths.exists(p) { std.sys.Fs.remove(p) catch { std.sys.IoError { .. } => {} } }
 }
 
-pub struct Recovered { pub path: str, pub base: str, pub doc: pen.text.Doc, pub complete: bool }
+pub struct Recovered { pub path: str, pub base: str, pub doc: hemo.text.Doc, pub complete: bool }
 
 /// 残っている編集をすべて読む。末尾が書きかけなら、そこまでを復元する。
 pub fn recover(area: str) -> Vec<Recovered> needs { std.sys.Fs } {
@@ -108,17 +108,17 @@ pub fn recover(area: str) -> Vec<Recovered> needs { std.sys.Fs } {
 }
 
 pub fn replay(text: str) -> Option<Recovered> {
-    let cut = pen.find(text, "\n") ?? text.len()
+    let cut = hemo.find(text, "\n") ?? text.len()
     let head: Head = std.json.decode(text[0..cut]) catch { std.json.Bad { .. } => { return .None } }
-    if !pen.paths.is_safe(head.path) { return .None }
-    let d = pen.text.Doc.new(head.text)
+    if !hemo.paths.is_safe(head.path) { return .None }
+    let d = hemo.text.Doc.new(head.text)
     d.marks = head.marks.clone()
     let complete = true
     let at = std.num.min(cut + 1, text.len())
     while at < text.len() {
         let end = std.text.find_byte_in(text, at, text.len(), '\n')
         if end >= text.len() { complete = false; break }
-        let op: pen.text.Op = std.json.decode(text[at..end]) catch { std.json.Bad { .. } => { complete = false; break } }
+        let op: hemo.text.Op = std.json.decode(text[at..end]) catch { std.json.Bad { .. } => { complete = false; break } }
         if !d.replay(op) { complete = false; break }
         at = end + 1
     }

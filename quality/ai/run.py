@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AI の修正課題 30 件を、Penetra 本体の台本実行で解く。
+"""AI の修正課題 30 件を、Hemostat 本体の台本実行で解く。
 
   run.py validate              課題自体の確認（元のコードは失敗し、参照解は合格すること）
   run.py eval OUT.json CMD...  CMD をモデルとして実行し、初回提案と修復後の合否を記録する
@@ -10,7 +10,7 @@ import concurrent.futures, json, os, pathlib, re, shutil, subprocess, sys, tempf
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-APP = os.environ.get("PENETRA_APP", str(ROOT / ".build/penetra"))
+APP = os.environ.get("HEMOSTAT_APP", str(ROOT / ".build/hemostat"))
 
 
 def tasks():
@@ -80,7 +80,7 @@ def solve(t, command, base):
     script = base / (t["name"] + ".txt")
     script.write_text(f"trust\nimport {p}\nkey esc\nkey cmd+enter\nwait\nkey cmd+k\ntext {t['ask']}\nkey enter\nwait\nreport\nkey cmd+shift+y\nkey cmd+enter\nwait\nreport\n")
     began = time.time()
-    r = subprocess.run([APP, "--script", str(script), str(p)], env={**os.environ, "PENETRA_HOME": str(home)}, capture_output=True, text=True, timeout=600)
+    r = subprocess.run([APP, "--script", str(script), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=600)
     lines = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
     out = dict(name=t["name"], seconds=round(time.time() - began, 1), exit=r.returncode)
     if len(lines) == 2:
@@ -99,7 +99,7 @@ def evaluate(path, command):
     only = os.environ.get("ONLY")
     if only:
         ts = [t for t in ts if t["name"] in only.split(",")]
-    base = pathlib.Path(tempfile.mkdtemp(prefix="penetra-ai-"))
+    base = pathlib.Path(tempfile.mkdtemp(prefix="hemostat-ai-"))
     try:
         with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as ex:
             rows = list(ex.map(lambda t: solve(t, command, base), ts))

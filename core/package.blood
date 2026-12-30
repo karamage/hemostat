@@ -1,6 +1,6 @@
-/// Penetra の共通ライブラリ。画面に依存せず、UI と CLI の両方が使う。
+/// Hemostat の共通ライブラリ。画面に依存せず、UI と CLI の両方が使う。
 Package {
-    name: "pen"
+    name: "hemo"
     deps: [
         Dep { name: "syntax", source: .Blood }
         Dep { name: "fuzzy", source: .Blood }

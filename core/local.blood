@@ -1,6 +1,6 @@
 /// このパソコンで動くモデルとの通信。接続先はループバックに固定し、外部へ送る経路を持たない。
 /// OpenAI 互換の `/v1/chat/completions` を使う（LM Studio、llama.cpp、Ollama など）。
-namespace pen.local
+namespace hemo.local
 
 pub struct Failed { pub message: str }
 
@@ -68,7 +68,7 @@ pub fn Wire.feed(mut w: Wire, bytes: [u8]) -> Vec<str> fails { Failed } {
     w.buf.push_bytes(bytes)
     if w.head {
         let s = std.text.from_utf8_lossy(w.buf.view_of())
-        let .Some(end) = pen.find(s, "\r\n\r\n") else { return [] }
+        let .Some(end) = hemo.find(s, "\r\n\r\n") else { return [] }
         let start: str = s[0..end].clone()
         let head = std.text.ascii_lower_str(start)
         if !head.starts_with("http/1.") || !(head.contains(" 200 ") || head.contains(" 200\r")) {

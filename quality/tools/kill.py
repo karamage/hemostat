@@ -6,8 +6,8 @@
 import concurrent.futures, json, os, pathlib, random, shutil, signal, subprocess, sys, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-APP = os.environ.get("PENETRA_APP", str(ROOT / ".build/penetra"))
-KNOWN = {"package.blood", "README.md", "src", "strix_runs", "penetra-reports"}
+APP = os.environ.get("HEMOSTAT_APP", str(ROOT / ".build/hemostat"))
+KNOWN = {"package.blood", "README.md", "src", "strix_runs", "hemostat-reports"}
 
 
 def script(seed):
@@ -27,7 +27,7 @@ def script(seed):
 def run(home, text, stop_after=None):
     path = home.with_suffix(".txt")
     path.write_text(text)
-    p = subprocess.Popen([APP, "--script", str(path)], env={**os.environ, "PENETRA_HOME": str(home)}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    p = subprocess.Popen([APP, "--script", str(path)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     if stop_after is not None:
         seen = b""
         count, extra = stop_after
@@ -85,7 +85,7 @@ def one(seed, base):
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 100
     first = int(sys.argv[2]) if len(sys.argv) > 2 else 1
-    base = pathlib.Path(tempfile.mkdtemp(prefix="penetra-kill-")).resolve()
+    base = pathlib.Path(tempfile.mkdtemp(prefix="hemostat-kill-")).resolve()
     began = time.time()
     try:
         with concurrent.futures.ThreadPoolExecutor(7) as ex:

@@ -1,4 +1,4 @@
-namespace pen.words
+namespace hemo.words
 
 test "決まった文言と、差し込みのある文言を英語にする" {
     assert en("修正前を確認") == "Check before the fix"

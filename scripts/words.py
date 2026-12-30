@@ -75,7 +75,7 @@ def main():
     exact = [(a, b) for a, b in table.items() if "{}" not in a]
     # 固定の文字が多い型から順に当てはめる。
     forms = sorted([(a, b) for a, b in table.items() if "{}" in a], key=lambda x: -len(x[0].replace("{}", "")))
-    out = "/// scripts/words.py が assets/words.tsv から作る。直接は編集しない。\nnamespace pen.words\n\n"
+    out = "/// scripts/words.py が assets/words.tsv から作る。直接は編集しない。\nnamespace hemo.words\n\n"
     for name, rows in (("EXACT", exact), ("FORMS", forms)):
         out += f"const {name}: [(str, str); {len(rows)}] = [\n" + "".join(f'    ("{q(a)}", "{q(b)}"),\n' for a, b in rows)[:-2] + "\n]\n"
     (root / "core/words_data.blood").write_text(out)

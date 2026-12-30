@@ -1,4 +1,4 @@
-namespace pen.local
+namespace hemo.local
 
 test "a chunked event stream is read across arbitrary splits" (seed: u64, mut t: std.Tape) {
     let ev = "data: {\"choices\":[{\"delta\":{\"content\":\"こん\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"にちは\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"

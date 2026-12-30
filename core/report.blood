@@ -1,28 +1,28 @@
 /// 指摘 1 件の作業記録。元の根拠、変更、検証結果、人の確認をひとつにまとめて書き出す。
-namespace pen.report
+namespace hemo.report
 
 @derive(std.Json) pub struct FileDiff { pub path: str, pub before: str, pub after: str, pub is_test: bool, pub diff: str }
 @derive(std.Json) pub struct Decision { pub path: str, pub line: u64, pub state: str }
 
 @derive(std.Json) pub struct Record {
-    pub format: str = "penetra-record-1"
-    pub finding: pen.finding.Finding
-    pub locations: Vec<pen.finding.Location> = []
+    pub format: str = "hemostat-record-1"
+    pub finding: hemo.finding.Finding
+    pub locations: Vec<hemo.finding.Location> = []
     pub status: str
     pub source: str = ""
     pub instruction: str = ""
     pub reason: str = ""
     pub assumptions: Vec<str> = []
     pub decisions: Vec<Decision> = []
-    pub before: Option<pen.verify.Result> = .None
-    pub after: Option<pen.verify.Result> = .None
+    pub before: Option<hemo.verify.Result> = .None
+    pub after: Option<hemo.verify.Result> = .None
     pub current: bool = false
     pub confirmed_at: str = ""
     pub files: Vec<FileDiff> = []
-    pub events: Vec<pen.session.Event> = []
+    pub events: Vec<hemo.session.Event> = []
 }
 
-pub fn build(mut s: pen.session.Session, key: str) -> Option<Record> needs { std.sys.Fs } {
+pub fn build(mut s: hemo.session.Session, key: str) -> Option<Record> needs { std.sys.Fs } {
     let .Some(f) = s.finding(key) else { return .None }
     let current = s.fresh(key)
     let r = Record { finding: s.findings[f].clone(), locations: s.locations(key), status: s.status(key).label(), current }
@@ -33,7 +33,7 @@ pub fn build(mut s: pen.session.Session, key: str) -> Option<Record> needs { std
     r.events = s.works[w].events.clone()
     if s.current(key) is .Some(c) {
         let p = s.works[c.0].proposals[c.1].clone()
-        r.source = pen.session.source_name(p.source)
+        r.source = hemo.session.source_name(p.source)
         r.instruction = p.instruction.clone()
         r.reason = p.reason.clone()
         r.assumptions = p.assumptions.clone()
@@ -43,31 +43,31 @@ pub fn build(mut s: pen.session.Session, key: str) -> Option<Record> needs { std
     .Some(move r)
 }
 
-pub fn state(h: pen.propose.HunkState) -> str {
+pub fn state(h: hemo.propose.HunkState) -> str {
     match h { .Pending => "未判断", .Accepted => "採用済み", .Rejected => "却下済み", .Stale => "手編集と競合" }
 }
 
 /// 修正前と修正後の検証で使った内容の差。検証していなければ空。
-pub fn changes(s: pen.session.Session, w: u64) -> Vec<FileDiff> needs { std.sys.Fs } {
+pub fn changes(s: hemo.session.Session, w: u64) -> Vec<FileDiff> needs { std.sys.Fs } {
     let out: Vec<FileDiff> = []
     let .Some(a) = s.works[w].before else { return move out }
     let .Some(b) = s.works[w].after else { return move out }
-    for path in pen.verify.changed(a.inputs, b.inputs) {
+    for path in hemo.verify.changed(a.inputs, b.inputs) {
         let h0 = hash_of(a.inputs, path)
         let h1 = hash_of(b.inputs, path)
-        let t0 = pen.store.get(s.area, h0)
-        let t1 = pen.store.get(s.area, h1)
+        let t0 = hemo.store.get(s.area, h0)
+        let t1 = hemo.store.get(s.area, h1)
         let known = (t0 is .Some(_) || h0.is_empty()) && (t1 is .Some(_) || h1.is_empty())
         let diff: str = if known {
             let x = t0 ?? ""
             let y = t1 ?? ""
             std.text.from_utf8_lossy(diff.format_unified(x, y, "a/${path}", "b/${path}", 3).view_of())
         } else { "（復元用の内容が残っていないため、差分を表示できません）" }
-        out.push(FileDiff { path: path.clone(), before: move h0, after: move h1, is_test: pen.verify.is_test(path), diff: move diff })
+        out.push(FileDiff { path: path.clone(), before: move h0, after: move h1, is_test: hemo.verify.is_test(path), diff: move diff })
     }
     move out
 }
-priv fn hash_of(v: Vec<pen.verify.Stamp>, path: str) -> str { for s in v { if s.path == path { return s.hash.clone() } }; "" }
+priv fn hash_of(v: Vec<hemo.verify.Stamp>, path: str) -> str { for s in v { if s.path == path { return s.hash.clone() } }; "" }
 
 /// 報告書の引用が Markdown の構造を壊さないよう、中身より長い囲みを使う。
 priv fn fenced(body: str, lang: str) -> str {
@@ -129,18 +129,18 @@ pub fn markdown(r: Record, english: bool = false) -> str {
     o.push("## ${w(e, "確かめていないこと")}\n\n")
     for a in r.assumptions { o.push("- ${inline(a)}\n") }
     o.push("- ${w(e, "テストの成功は、この指摘が他の経路で起きないことを示すものではありません")}\n")
-    pen.redact.clean(o)
+    hemo.redact.clean(o)
 }
-priv fn w(e: bool, s: str) -> str { pen.words.say(s, e) }
+priv fn w(e: bool, s: str) -> str { hemo.words.say(s, e) }
 
-priv fn cell(r: Option<pen.verify.Result>, get: pen.verify.Result -> pen.verify.Outcome) -> str { if r is .Some(x) { get(x).label() } else { "未実行" } }
+priv fn cell(r: Option<hemo.verify.Result>, get: hemo.verify.Result -> hemo.verify.Outcome) -> str { if r is .Some(x) { get(x).label() } else { "未実行" } }
 priv fn case_names(r: Record) -> Vec<str> {
     let out: Vec<str> = []
     if r.before is .Some(x) { for c in x.cases { if !out.contains(c.name) { out.push(c.name.clone()) } } }
     if r.after is .Some(x) { for c in x.cases { if !out.contains(c.name) { out.push(c.name.clone()) } } }
     move out
 }
-priv fn case_cell(r: Option<pen.verify.Result>, name: str) -> str {
+priv fn case_cell(r: Option<hemo.verify.Result>, name: str) -> str {
     if r is .Some(x) { for c in x.cases { if c.name == name { return c.outcome.label() } } }
     "なし"
 }
@@ -148,46 +148,46 @@ priv fn case_cell(r: Option<pen.verify.Result>, name: str) -> str {
 /// JSON の文字列ひとつひとつを伏せ字にしてから書く。
 pub fn json(r: Record) -> str {
     let c = r.clone()
-    c.finding.title = pen.redact.clean(c.finding.title)
-    for s in mut c.finding.sections { s.body = pen.redact.clean(s.body) }
-    for s in mut c.finding.facts { s.body = pen.redact.clean(s.body) }
+    c.finding.title = hemo.redact.clean(c.finding.title)
+    for s in mut c.finding.sections { s.body = hemo.redact.clean(s.body) }
+    for s in mut c.finding.facts { s.body = hemo.redact.clean(s.body) }
     for l in mut c.finding.locations { scrub(mut l) }
     for l in mut c.locations { scrub(mut l) }
-    c.instruction = pen.redact.clean(c.instruction)
-    c.reason = pen.redact.clean(c.reason)
-    for a in mut c.assumptions { a = pen.redact.clean(a) }
-    for f in mut c.files { f.diff = pen.redact.clean(f.diff) }
+    c.instruction = hemo.redact.clean(c.instruction)
+    c.reason = hemo.redact.clean(c.reason)
+    for a in mut c.assumptions { a = hemo.redact.clean(a) }
+    for f in mut c.files { f.diff = hemo.redact.clean(f.diff) }
     c.before = scrubbed(r.before)
     c.after = scrubbed(r.after)
     std.json.encode(c)
 }
-priv fn scrub(mut l: pen.finding.Location) {
-    l.snippet = pen.redact.clean(l.snippet)
-    l.fix_before = pen.redact.clean(l.fix_before)
-    l.fix_after = pen.redact.clean(l.fix_after)
+priv fn scrub(mut l: hemo.finding.Location) {
+    l.snippet = hemo.redact.clean(l.snippet)
+    l.fix_before = hemo.redact.clean(l.fix_before)
+    l.fix_after = hemo.redact.clean(l.fix_after)
 }
-priv fn scrubbed(r: Option<pen.verify.Result>) -> Option<pen.verify.Result> {
+priv fn scrubbed(r: Option<hemo.verify.Result>) -> Option<hemo.verify.Result> {
     let .Some(x) = r else { return .None }
     let v = x.clone()
     scrub_result(mut v)
     .Some(move v)
 }
-priv fn scrub_result(mut v: pen.verify.Result) {
-    v.note = pen.redact.clean(v.note)
-    for p in mut v.problems { p.message = pen.redact.clean(p.message) }
+priv fn scrub_result(mut v: hemo.verify.Result) {
+    v.note = hemo.redact.clean(v.note)
+    for p in mut v.problems { p.message = hemo.redact.clean(p.message) }
     for c in mut v.cases {
-        c.expected = pen.redact.clean(c.expected)
-        c.actual = pen.redact.clean(c.actual)
-        c.detail = pen.redact.clean(c.detail)
+        c.expected = hemo.redact.clean(c.expected)
+        c.actual = hemo.redact.clean(c.actual)
+        c.detail = hemo.redact.clean(c.detail)
     }
 }
 
-/// 作業領域の `penetra-reports/` に書き出す。既にある別の内容は上書きしない。
-pub fn export(s: pen.session.Session, english: bool, r: Record) -> Vec<str> needs { std.sys.Fs } fails { pen.session.Failed } {
-    let dir = std.path.join(s.root, pen.session.REPORTS)
-    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail pen.session.Failed { message: "書き出し先を作れません" } }
-    let real = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => fail pen.session.Failed { message: "書き出し先を確認できません" } }
-    if !pen.paths.within(s.root, real) { fail pen.session.Failed { message: "書き出し先が作業領域の外を指しています" } }
+/// 作業領域の `hemostat-reports/` に書き出す。既にある別の内容は上書きしない。
+pub fn export(s: hemo.session.Session, english: bool, r: Record) -> Vec<str> needs { std.sys.Fs } fails { hemo.session.Failed } {
+    let dir = std.path.join(s.root, hemo.session.REPORTS)
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail hemo.session.Failed { message: "書き出し先を作れません" } }
+    let real = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => fail hemo.session.Failed { message: "書き出し先を確認できません" } }
+    if !hemo.paths.within(s.root, real) { fail hemo.session.Failed { message: "書き出し先が作業領域の外を指しています" } }
     let stem = ""
     for i in 0..r.finding.id.len() {
         let b = r.finding.id.byte(i)
@@ -201,13 +201,13 @@ pub fn export(s: pen.session.Session, english: bool, r: Record) -> Vec<str> need
         loop {
             let name = if n == 1 { "${stem}.${kind}" } else { "${stem}-${n}.${kind}" }
             let p = std.path.join(real, name)
-            if pen.paths.exists(p) {
+            if hemo.paths.exists(p) {
                 let old: Option<str> = try std.sys.Fs.read_text(p)
                 if old is .Some(t) && t == body { out.push(move p); break }
                 n += 1
                 continue
             }
-            std.sys.Fs.write_atomic(p, body) catch { std.sys.IoError { .. } => fail pen.session.Failed { message: "記録を書き出せません" } }
+            std.sys.Fs.write_atomic(p, body) catch { std.sys.IoError { .. } => fail hemo.session.Failed { message: "記録を書き出せません" } }
             out.push(move p)
             break
         }

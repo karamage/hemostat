@@ -1,5 +1,5 @@
 /// 診断の指摘と、その指摘に対して行った作業の記録。
-namespace pen.finding
+namespace hemo.finding
 
 /// 1 始まりの行範囲。報告書に書かれた値をそのまま持つ。
 @derive(Eq, Show, std.Json) pub struct Location {
@@ -38,7 +38,7 @@ pub fn severity(s: str) -> Severity {
 }
 @derive(Eq, Show, std.Json) pub struct Section { pub name: str, pub body: str }
 
-pub fn key(source: str, run: str, id: str) -> str { pen.digest("${source.len()}:${source}${run.len()}:${run}${id}")[0..20].clone() }
+pub fn key(source: str, run: str, id: str) -> str { hemo.digest("${source.len()}:${source}${run.len()}:${run}${id}")[0..20].clone() }
 
 pub fn Finding.section(f: Finding, name: str) -> view str {
     for s in f.sections { if s.name == name { return s.body } }
@@ -65,7 +65,7 @@ pub fn Status.label(s: Status) -> str { match s { .Open => "未確認", .Working
 priv fn squash(s: str) -> str { std.text.join(s.split_whitespace(), " ") }
 
 /// 0 始まりの半開行範囲で返す。
-pub fn place(d: pen.text.Doc, l: Location) -> Place {
+pub fn place(d: hemo.text.Doc, l: Location) -> Place {
     if l.start == 0 { return .None }
     let n = d.lines.len()
     let from = l.start - 1

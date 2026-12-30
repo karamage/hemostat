@@ -1,5 +1,5 @@
 /// ログと書き出しから機密らしい値を取り除く。迷う場合は伏せる側に倒す。
-namespace pen.redact
+namespace hemo.redact
 
 priv fn word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '-' }
 priv fn local(b: u8) -> bool { word(b) || b == '.' || b == '+' || b == '%' }

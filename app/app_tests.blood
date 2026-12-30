@@ -1,25 +1,25 @@
 /// ウィンドウを使わない操作試験。キーと文字だけで動かし、子プロセスの応答は固定値で返す。
-namespace penetra.app
+namespace hemostat.app
 
 const CHECK_OK: str = "{\"ok\":true,\"diagnostics\":[]}"
 const BAD_CODE: str = "{\"ok\":false,\"diagnostics\":[\"[load] rejected unbound_name: `x` is not bound at src/log.blood:8:5\\n --> z\"]}"
 
-struct Rig { a: App, f: penetra.gfx.Frame<Do> }
+struct Rig { a: App, f: hemostat.gfx.Frame<Do> }
 
-fn rig(w: f32, h: f32) -> Rig needs { std.sys.Fs, std.sys.Clock } fails { pen.session.Failed } {
+fn rig(w: f32, h: f32) -> Rig needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed } {
     let a = open("/state", .None, "/tool/blood", "/me", w, h)?
-    let r = Rig { a: move a, f: penetra.gfx.frame(w, h, penetra.gfx.Metrics {}) }
+    let r = Rig { a: move a, f: hemostat.gfx.frame(w, h, hemostat.gfx.Metrics {}) }
     r.draw()
     move r
 }
 fn Rig.draw(mut r: Rig) needs { std.sys.Fs } {
     r.a.prepare()
-    r.f = penetra.view.draw(r.a, penetra.gfx.Metrics {})
+    r.f = hemostat.view.draw(r.a, hemostat.gfx.Metrics {})
     r.a.limit = r.f.limits
 }
 fn Rig.press(mut r: Rig, keys: str) needs { std.sys.Fs, std.sys.Clock } {
     for k in keys.split(" ") {
-        if penetra.input.chord(k) is .Some(c) { r.a.key(c, r.f) } else { assert k == "既知のキー" }
+        if hemostat.input.chord(k) is .Some(c) { r.a.key(c, r.f) } else { assert k == "既知のキー" }
         r.draw()
     }
 }
@@ -93,7 +93,7 @@ test "指摘から書き出しまで、キーだけで進む" {
         r.press("cmd+shift+enter")
         assert r.a.s.status(key) is .Confirmed
         r.press("cmd+e")
-        assert std.sys.Fs.list("${r.a.s.root}/penetra-reports")?.len() == 2
+        assert std.sys.Fs.list("${r.a.s.root}/hemostat-reports")?.len() == 2
         // 別の画面から戻っても対応が崩れない。
         r.press("cmd+2 cmd+6 cmd+1 cmd+5 cmd+0")
         assert r.a.s.selected == key && r.sees("テスト 2 / 2 件合格")
@@ -256,7 +256,7 @@ test "依頼の途中で開いた画面から、返答が焦点を奪わない" 
 
 /// メニューバーの項目を名前で選ぶ。選べなければ false。
 fn Rig.menu(mut r: Rig, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    let m = penetra.menu.build(r.a)
+    let m = hemostat.menu.build(r.a)
     let id: u32 = 0u32
     for x in m.nodes() { if x is .Item { id: i, label, enabled, .. } { if label == name && enabled { id = i } } }
     if m.take(id) is .Some(d) { r.a.invoke(d); r.draw(); return true }
@@ -322,7 +322,7 @@ test "指摘から書き出しまで、メニューバーだけで進む" {
 test "操作一覧の操作は、すべてメニューバーにもあり、キーの表記どおりに動く" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let r = rig(1440.0, 900.0)?
-        let m = penetra.menu.build(r.a)
+        let m = hemostat.menu.build(r.a)
         let labels: Vec<str> = []
         let keys: Vec<str> = []
         for x in m.nodes() {
@@ -341,8 +341,8 @@ test "操作一覧の操作は、すべてメニューバーにもあり、キ�
         }
         assert std.text.join(missing, " ") == ""
         assert keys.len() == keyed
-        assert penetra.menu.chord("⇧⌘P") == .Some(ui.keys(.Char { ch: 112u32 }, ui.Mods { cmd: true, shift: true }))
-        assert penetra.menu.chord("") is .None
+        assert hemostat.menu.chord("⇧⌘P") == .Some(ui.keys(.Char { ch: 112u32 }, ui.Mods { cmd: true, shift: true }))
+        assert hemostat.menu.chord("") is .None
     }
 }
 
@@ -369,7 +369,7 @@ test "英語表示では、どの画面にも日本語の文言が残らず、�
             a.set.engine = .Command
             a.set.command = "model"
             a.set.consent = true
-            let r = Rig { a: move a, f: penetra.gfx.frame(w, 700.0, penetra.gfx.Metrics {}) }
+            let r = Rig { a: move a, f: hemostat.gfx.frame(w, 700.0, hemostat.gfx.Metrics {}) }
             r.draw()
             let steps: Vec<str> = ["cmd+1", "cmd+enter", "SERVE", "cmd+5", "cmd+6", "cmd+0", "cmd+k", "fix it", "enter", "SERVE", "cmd+4", "cmd+y", "alt+cmd+z", "cmd+e", "cmd+l", "why", "enter", "SERVE", "cmd+3", "cmd+2", "shift+cmd+f", "zz", "shift+cmd+p", "esc", "cmd+p", "esc", "cmd+f", "esc", "cmd+,", "esc", "shift+cmd+/", "esc", "shift+cmd+o", "esc", "cmd+shift+enter", "cmd+s", "cmd+1", "cmd+enter", "SERVE", "f8", "cmd+w"]
             let bad: Vec<str> = []
@@ -381,7 +381,7 @@ test "英語表示では、どの画面にも日本語の文言が残らず、�
                 for c in r.f.cuts { bad.push("${w} ${k} 幅: ${c}") }
             }
             let seen: Vec<str> = []
-            for b in bad { let t: str = b[(pen.find(b, ": ") ?? 0)..b.len()].clone(); if !seen.contains(t) { seen.push(t) } }
+            for b in bad { let t: str = b[(hemo.find(b, ": ") ?? 0)..b.len()].clone(); if !seen.contains(t) { seen.push(t) } }
             // 失敗の表示は長いと省かれるので、先頭の 3 つだけを比べる。
             seen.truncate(3)
             assert std.text.join(seen, "") == ""
@@ -394,12 +394,12 @@ test "読み上げソフトに、押せる場所の名前と本文を渡し、�
         let r = rig(1440.0, 900.0)?
         for keys in ["cmd+1", "cmd+k", "enter", "cmd+4", "cmd+5", "cmd+l", "shift+cmd+f", "cmd+2", "shift+cmd+p", "esc", "cmd+,", "esc", "shift+cmd+/"] {
             r.press(keys)
-            let items = penetra.access.items(r.a, r.f)
+            let items = hemostat.access.items(r.a, r.f)
             for i in items { assert !(i.role is .Button) || !i.label.is_empty() }
             for h in r.f.hits { let name = if h.label.is_empty() && !(h.act is .Text) && h.key != "editor" && !(h.act is .Nothing) && !h.key.starts_with("edge/") { h.key.clone() } else { "" }; assert name == "" }
         }
         r.press("esc cmd+3")
-        let items = penetra.access.items(r.a, r.f)
+        let items = hemostat.access.items(r.a, r.f)
         assert items.any({ i => i.role is .Field && i.value.contains("pub fn line") && i.label.contains("src/log.blood") })
         assert items.any({ i => i.role is .Text && i.label.contains("テストが求める結果") })
     }
@@ -415,7 +415,7 @@ fn said(a: App, method: str) -> Option<u64> {
     for e in a.out { if e is .Write { text, .. } { if text.contains("textDocument/${method}") { return .Some(a.lsp.next - 1) } } }
     .None
 }
-fn answer(mut r: Rig, body: str) needs { std.sys.Fs, std.sys.Clock } { r.a.output(r.a.lsp.id, pen.lsp.message(body), false); r.draw() }
+fn answer(mut r: Rig, body: str) needs { std.sys.Fs, std.sys.Clock } { r.a.output(r.a.lsp.id, hemo.lsp.message(body), false); r.draw() }
 
 test "語の上で止まると型と説明が出て、離れるか入力すると消える" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
@@ -443,7 +443,7 @@ test "語の上で止まると型と説明が出て、離れるか入力する�
         assert !r.sees("pub fn contacts.log.line")
         // キーでも出せる。答えがなければ、そう伝える。
         r.a.focus = .Editor
-        r.a.s.open[r.a.buf() ?? 0].doc.sel = pen.text.Sel.at(pen.text.pos(14, 18))
+        r.a.s.open[r.a.buf() ?? 0].doc.sel = hemo.text.Sel.at(hemo.text.pos(14, 18))
         r.a.out.clear()
         r.press("shift+cmd+b")
         let .Some(k) = said(r.a, "hover") else { assert false; return }
@@ -464,10 +464,10 @@ test "狭い画面では左右を交互に開き、コードの幅を保つ" {
 }
 
 test "配色は、文字と地の明るさの比が 4.5 以上" {
-    for t in [penetra.theme.dark(), penetra.theme.light()] {
+    for t in [hemostat.theme.dark(), hemostat.theme.light()] {
         for ink in [t.text, t.soft, t.faint, t.report, t.compiler, t.model, t.good, t.bad] {
-            assert penetra.theme.contrast(ink, t.bg) >= 4.5
-            assert penetra.theme.contrast(ink, t.panel) >= 4.5
+            assert hemostat.theme.contrast(ink, t.bg) >= 4.5
+            assert hemostat.theme.contrast(ink, t.panel) >= 4.5
         }
     }
 }

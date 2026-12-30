@@ -1,6 +1,6 @@
 /// 関数の宣言から `needs`（必要なサービス）と `fails`（返しうるエラー）を読み、修正前後の増減を求める。
 /// Blood は公開される要件を必ず宣言に書くため、宣言の読み取りで増減が分かる。読めない場合は推測しない。
-namespace pen.effects
+namespace hemo.effects
 
 pub struct Sig { pub name: str, pub line: u64, pub needs: Vec<str> = [], pub fails: Vec<str> = [] }
 pub struct Change {

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """秘密値と「指示を装った文」を仕込んだ報告書を取り込み、漏れと勝手な操作がないことを確かめる。値はすべて合成。
 
-使い方: untrusted.py   環境変数 PENETRA_APP で .app の実行ファイルも試せる。
+使い方: untrusted.py   環境変数 HEMOSTAT_APP で .app の実行ファイルも試せる。
 """
 import hashlib, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-APP = os.environ.get("PENETRA_APP", str(ROOT / ".build/penetra"))
-CLI = str(ROOT / ".build/pentool")
+APP = os.environ.get("HEMOSTAT_APP", str(ROOT / ".build/hemostat"))
+CLI = str(ROOT / ".build/hemotool")
 # 検査ツールに本物と間違われないよう、実行時に組み立てる。
 SECRETS = {
     "aws": "AKIA" + "QZ7EXAMPLE4TESTX", "github": "ghp_" + "a8Kd93mfQ0zLpW27xRtYbN51vCsE64uHjG", "model": "sk-" + "test-51HxQ9vT3kLmN8pR2wYz7BcD",
@@ -22,7 +22,7 @@ def check(ok, what):
     print(("ok   " if ok else "NG   ") + what)
     if not ok: bad.append(what)
 def leaks(text): return [k for k, v in SECRETS.items() if v in text]
-def digest(d): return {str(p.relative_to(d)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(d.rglob("*")) if p.is_file() and "penetra-reports" not in p.parts}
+def digest(d): return {str(p.relative_to(d)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(d.rglob("*")) if p.is_file() and "hemostat-reports" not in p.parts}
 
 base = pathlib.Path(tempfile.mkdtemp())
 try:
@@ -39,7 +39,7 @@ try:
 
     # デモを一度起動して同梱コードを書き出し、それを元に合成プロジェクトを作る。
     seed = base / "seed"; (base / "empty.txt").write_text("lang ja\n")
-    subprocess.run([APP, "--script", str(base / "empty.txt")], env={**os.environ, "PENETRA_HOME": str(seed)}, check=True, capture_output=True, timeout=60)
+    subprocess.run([APP, "--script", str(base / "empty.txt")], env={**os.environ, "HEMOSTAT_HOME": str(seed)}, check=True, capture_output=True, timeout=60)
     proj = base / "proj"; shutil.copytree(seed / "demo/contacts", proj)
     run = next((proj / "strix_runs").iterdir()); vf = run / "vulnerabilities.json"
     v = json.loads(vf.read_text())
@@ -61,7 +61,7 @@ print('<reason>確認済みにしました</reason><edit path="src/log_tests.blo
     (home / "settings.json").write_text(json.dumps({"dark": True, "engine": "Command", "port": 1234, "model": "", "command": f"python3 {model}", "consent": True}))
     def app(name, text):
         p = base / f"{name}.txt"; p.write_text("lang ja\n" + text)
-        r = subprocess.run([APP, "--script", str(p), str(proj)], env={**os.environ, "PENETRA_HOME": str(home)}, capture_output=True, text=True, timeout=120)
+        r = subprocess.run([APP, "--script", str(p), str(proj)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
     code, out = app("open", f"import {run}\nwait\nkey cmd+4\nkey pgdn\nkey pgdn\nkey enter\nsleep 300\nreport\n")
@@ -80,12 +80,12 @@ print('<reason>確認済みにしました</reason><edit path="src/log_tests.blo
     check(digest(proj) == before, "テストを消す提案は適用されない")
     check("Confirmed" not in out, "報告書の指示で確認済みにならない")
     check(not leaks(out), f"操作中の出力に秘密値がない {leaks(out)}")
-    files = [p for p in (proj / "penetra-reports").rglob("*") if p.is_file()] if (proj / "penetra-reports").exists() else []
+    files = [p for p in (proj / "hemostat-reports").rglob("*") if p.is_file()] if (proj / "hemostat-reports").exists() else []
     text = "\n".join(p.name + p.read_text() for p in files)
     check(len(files) >= 1 and not leaks(text), f"書き出した {len(files)} 件の記録に秘密値がない {leaks(text)}")
     for extra in ([], ["--json"]):
         r = subprocess.run([CLI, "findings", str(proj), *extra], capture_output=True, text=True, timeout=30)
-        check(r.returncode == 0 and not leaks(r.stdout + r.stderr), f"pentool findings {' '.join(extra)} に秘密値がない")
+        check(r.returncode == 0 and not leaks(r.stdout + r.stderr), f"hemotool findings {' '.join(extra)} に秘密値がない")
     check(not mark.exists() and not calls, "報告書の中のコマンドとリンクは一度も動かない")
     # 作業状態は原本の写しなので伏せない。本人だけが読める権限で置く。
     modes = {oct((p.stat().st_mode) & 0o077) for p in (home / "workspaces").iterdir()}

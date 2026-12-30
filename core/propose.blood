@@ -1,5 +1,5 @@
 /// 変更の提案。文書を直接書き換えず、変更箇所ごとに採用・却下・取り消しできる形で持つ。
-namespace pen.propose
+namespace hemo.propose
 
 @derive(Copy, Eq, Show, std.Json) pub enum HunkState { Pending, Accepted, Rejected, Stale }
 
@@ -43,9 +43,9 @@ priv fn body_lines(h: Hunk, s: str) -> Vec<str> {
 }
 
 /// 文書の現在の内容と、提案された全文から変更箇所を作る。`next_id` は呼び出し側で一意に進める。
-pub fn build(d: pen.text.Doc, new_text: str, mut next_id: u64) -> Vec<Hunk> {
+pub fn build(d: hemo.text.Doc, new_text: str, mut next_id: u64) -> Vec<Hunk> {
     // 両方の末尾に改行を足すと、差分の行と文書の行（末尾の空行を含む）が一対一に対応する。
-    let a = "${pen.text.join_lines(d.lines.view_of(), "\n")}\n"
+    let a = "${hemo.text.join_lines(d.lines.view_of(), "\n")}\n"
     let body = new_text.replace("\r\n", "\n")
     let b = "${body}\n"
     let out: Vec<Hunk> = []
@@ -168,54 +168,54 @@ priv fn cut(s: str) -> Vec<u64> {
 }
 
 priv fn block(lines: [str], tail: bool) -> str {
-    let s = pen.text.join_lines(lines, "\n")
+    let s = hemo.text.join_lines(lines, "\n")
     if !tail && lines.len() > 0 { s.push("\n") }
     move s
 }
 
 /// 文書へ変更箇所のマークを置く。文書が提案の基準と違えば何もせず false を返す。
-pub fn attach(mut d: pen.text.Doc, f: FileChange) -> bool {
-    if pen.digest(d.text()) != f.base { return false }
+pub fn attach(mut d: hemo.text.Doc, f: FileChange) -> bool {
+    if hemo.digest(d.text()) != f.base { return false }
     for h in f.hunks {
-        let start = pen.text.pos(h.line, 0)
-        d.marks.push(pen.text.Mark { id: h.id, start, end: advance(start, h.old) })
+        let start = hemo.text.pos(h.line, 0)
+        d.marks.push(hemo.text.Mark { id: h.id, start, end: advance(start, h.old) })
     }
     true
 }
 
-pub fn detach(mut d: pen.text.Doc, f: FileChange) { for h in f.hunks { d.drop_mark(h.id) } }
+pub fn detach(mut d: hemo.text.Doc, f: FileChange) { for h in f.hunks { d.drop_mark(h.id) } }
 
-pub fn advance(at: pen.text.Pos, body: str) -> pen.text.Pos {
+pub fn advance(at: hemo.text.Pos, body: str) -> hemo.text.Pos {
     let nl = std.text.count(body, "\n")
-    if nl == 0 { return pen.text.pos(at.line, at.col + body.len()) }
+    if nl == 0 { return hemo.text.pos(at.line, at.col + body.len()) }
     let last = std.text.rfind(body, "\n") ?? 0
-    pen.text.pos(at.line + nl, body.len() - last - 1)
+    hemo.text.pos(at.line + nl, body.len() - last - 1)
 }
 
 /// 文書の実際の内容から各変更箇所の状態を決め直す。取り消しや手編集の後に呼ぶ。
-pub fn sync(d: pen.text.Doc, mut f: FileChange) {
+pub fn sync(d: hemo.text.Doc, mut f: FileChange) {
     for h in mut f.hunks {
         // 却下は人の判断なので、その行を手で直しても消さない。取り消しのやり直しで適用された場合だけ採用に戻す。
         let no = h.state is .Rejected
         let .Some(m) = d.mark(h.id) else { if !no { h.state = .Stale }; continue }
         if m.dirty { if !no { h.state = .Stale }; continue }
-        let now = d.slice(pen.text.Range { start: m.start, end: m.end })
+        let now = d.slice(hemo.text.Range { start: m.start, end: m.end })
         if now == h.new { h.state = .Accepted }
         else if !no { h.state = if now == h.old { .Pending } else { .Stale } }
     }
 }
 
-priv fn swap(mut d: pen.text.Doc, id: u64, want: str, put: str, now_ms: u64) -> bool {
+priv fn swap(mut d: hemo.text.Doc, id: u64, want: str, put: str, now_ms: u64) -> bool {
     let .Some(m) = d.mark(id) else { return false }
     if m.dirty { return false }
-    let r = pen.text.Range { start: m.start, end: m.end }
+    let r = hemo.text.Range { start: m.start, end: m.end }
     if d.slice(r) != want { return false }
     d.replace_marked(r, put, id, now_ms)
     true
 }
 
 /// 採用。対象の行が提案時から変わっていれば適用しない。
-pub fn accept(mut d: pen.text.Doc, mut f: FileChange, i: u64, now_ms: u64) -> bool {
+pub fn accept(mut d: hemo.text.Doc, mut f: FileChange, i: u64, now_ms: u64) -> bool {
     if i >= f.hunks.len() || f.hunks[i].state is .Accepted { return false }
     let ok = swap(mut d, f.hunks[i].id, f.hunks[i].old, f.hunks[i].new, now_ms)
     f.hunks[i].state = if ok { .Accepted } else { .Stale }
@@ -223,7 +223,7 @@ pub fn accept(mut d: pen.text.Doc, mut f: FileChange, i: u64, now_ms: u64) -> bo
 }
 
 /// 採用した変更だけを元に戻す。後から手で直した箇所と重なる場合は戻さず、手編集を残す。
-pub fn revert(mut d: pen.text.Doc, mut f: FileChange, i: u64, now_ms: u64) -> bool {
+pub fn revert(mut d: hemo.text.Doc, mut f: FileChange, i: u64, now_ms: u64) -> bool {
     if i >= f.hunks.len() { return false }
     let ok = swap(mut d, f.hunks[i].id, f.hunks[i].new, f.hunks[i].old, now_ms)
     f.hunks[i].state = if ok { .Pending } else { .Stale }
@@ -240,10 +240,10 @@ pub fn Proposal.count(p: Proposal, s: HunkState) -> u64 {
 }
 
 /// 提案をすべて採用したときの全文。要件の変化を先に見せるために使う。
-pub fn preview(d: pen.text.Doc, f: FileChange) -> str {
+pub fn preview(d: hemo.text.Doc, f: FileChange) -> str {
     let c = d.scratch()
     for h in f.hunks {
         if h.state is .Pending { let _ = swap(mut c, h.id, h.old, h.new, 0) }
     }
-    pen.text.join_lines(c.lines.view_of(), "\n")
+    hemo.text.join_lines(c.lines.view_of(), "\n")
 }

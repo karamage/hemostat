@@ -1,5 +1,5 @@
 /// 型検査と回帰テストの結果。成功と言えるのは、すべて実行されて、すべて通ったときだけ。
-namespace pen.verify
+namespace hemo.verify
 
 @derive(Copy, Eq, Show, std.Json) pub enum Outcome { Passed, Failed, NotRun, Stopped, TimedOut }
 pub fn Outcome.label(o: Outcome) -> str {
@@ -146,8 +146,8 @@ priv fn case_of(c: std.json.DocNode) -> Case {
 priv fn compare(mut c: Case) {
     let d = c.detail.clone()
     let mid = d.find("\" != \"") catch { std.NotFound {} => { return } }
-    let open = if pen.find(d, "\n\"") is .Some(i) && i < mid { i + 2 }
-        else if pen.find(d, ": \"") is .Some(i) && i < mid { i + 3 }
+    let open = if hemo.find(d, "\n\"") is .Some(i) && i < mid { i + 2 }
+        else if hemo.find(d, ": \"") is .Some(i) && i < mid { i + 3 }
         else { (d.find("\"") ?? mid) + 1 }
     if open > mid { return }
     let from = mid + 6
@@ -155,7 +155,7 @@ priv fn compare(mut c: Case) {
     if end < from { return }
     c.actual = d[open..mid].clone()
     c.expected = d[from..end].clone()
-    if pen.find(d, "_tests.blood:") is .Some(i) {
+    if hemo.find(d, "_tests.blood:") is .Some(i) {
         let k = i + 13
         let e = k
         while e < d.len() && std.text.is_ascii_digit(d.byte(e)) { e += 1 }
@@ -194,9 +194,9 @@ priv fn escape(s: str) -> str { s.replace("\\", "\\\\").replace("\"", "\\\"").re
 
 /// `[access] rejected x: … at src/a.blood:5:16\n --> …` を読む。
 pub fn problem(s: str) -> Problem {
-    let head: str = if pen.find(s, "\n") is .Some(i) { s[0..i].clone() } else { s.clone() }
+    let head: str = if hemo.find(s, "\n") is .Some(i) { s[0..i].clone() } else { s.clone() }
     let out = Problem { message: head.clone() }
-    if pen.rfind(head, " at ") is .Some(i) {
+    if hemo.rfind(head, " at ") is .Some(i) {
         let rest: str = head[i + 4..head.len()].clone()
         let parts = rest.split(":")
         if parts.len() >= 3 && parts[0].ends_with(".blood") {
@@ -223,7 +223,7 @@ pub fn expectations(path: str, source: str) -> Vec<Expectation> {
         }
         let t = l.trim()
         if !t.starts_with("assert ") { continue }
-        if pen.find(t, "== \"") is .Some(k) && t.ends_with("\"") && k + 4 < t.len() {
+        if hemo.find(t, "== \"") is .Some(k) && t.ends_with("\"") && k + 4 < t.len() {
             out.push(Expectation { name: name.clone(), path: path.clone(), line: i, value: unescape(t[k + 4..t.len() - 1].clone()) })
         }
     }

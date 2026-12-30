@@ -1,5 +1,5 @@
 /// 表示用の字句解析。1 行ずつ、`"""` の中かどうかだけを引き継いで読む。
-namespace penetra.lexer
+namespace hemostat.lexer
 
 @derive(Copy, Eq, Show) pub enum Kind { Plain, Keyword, Effect, Type, Call, Str, Num, Comment, Attr }
 @derive(Copy) pub struct Tok { pub from: u64, pub to: u64, pub kind: Kind }
@@ -23,7 +23,7 @@ pub fn lex(s: str, mut block: bool, code: bool) -> Vec<Tok> {
     if !code { out.push(Tok { from: 0, to: n, kind: .Plain }); return move out }
     let i: u64 = 0
     if block {
-        let end = pen.find(s, "\"\"\"")
+        let end = hemo.find(s, "\"\"\"")
         let to = if end is .Some(e) { block = false; e + 3 } else { n }
         out.push(Tok { from: 0, to, kind: .Str })
         i = to

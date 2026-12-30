@@ -7,7 +7,7 @@ files = ["package.blood", "README.md", "src/log.blood", "src/log_tests.blood", "
 def lit(s):
     out = s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
     return '"' + out.replace("${", "$${") + '"'
-lines = ["/// scripts/embed-demo.py が demo/ から生成する。直接編集しない。", "namespace pen.demo", ""]
+lines = ["/// scripts/embed-demo.py が demo/ から生成する。直接編集しない。", "namespace hemo.demo", ""]
 lines.append(f"pub const FILES: [(str, str); {len(files)}] = [")
 for f in files:
     lines.append(f"    ({lit(f)}, {lit((root / 'demo' / f).read_text())}),")

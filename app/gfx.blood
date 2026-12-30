@@ -1,5 +1,5 @@
 /// 描画命令の一覧。画面の内容をデータとして組み立てるため、ウィンドウなしでも試験できる。
-namespace penetra.gfx
+namespace hemostat.gfx
 
 @derive(Copy, Eq, Show) pub struct R { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 pub fn rect(x: f32, y: f32, w: f32, h: f32) -> R { R { x, y, w, h } }
@@ -32,7 +32,7 @@ pub struct Table { pub face: Face, pub size: f32, pub adv: Vec<f32>, pub wide: f
 const MARKS: str = "⌘⇧⌥↩↓↑→✓✕–−…・■"
 
 /// 画面の文言として描くときの文字列。等幅で描くコードは訳さない。
-pub fn Metrics.say(m: Metrics, s: str, face: Face) -> str { if face is .Mono || face is .MonoBold { s.clone() } else { pen.words.say(s, m.en) } }
+pub fn Metrics.say(m: Metrics, s: str, face: Face) -> str { if face is .Mono || face is .MonoBold { s.clone() } else { hemo.words.say(s, m.en) } }
 pub fn Metrics.width(m: Metrics, s: str, size: f32, face: Face) -> f32 { m.advance(m.say(s, face), size, face) }
 /// 訳さずに測る。
 pub fn Metrics.advance(m: Metrics, s: str, size: f32, face: Face) -> f32 {
@@ -59,7 +59,7 @@ pub fn Metrics.advance(m: Metrics, s: str, size: f32, face: Face) -> f32 {
 
 /// 幅に収まらなければ末尾を「…」にする。
 pub fn Metrics.fit(m: Metrics, s0: str, size: f32, face: Face, max: f32) -> str {
-    let own = pen.words.is_raw(s0)
+    let own = hemo.words.is_raw(s0)
     let s = m.say(s0, face)
     if m.advance(s, size, face) <= max { return if own { s0.clone() } else { move s } }
     let w: f32 = size
@@ -72,12 +72,12 @@ pub fn Metrics.fit(m: Metrics, s0: str, size: f32, face: Face, max: f32) -> str 
         i = next
     }
     let cut = "${s[0..i]}…"
-    if own { pen.words.raw(cut) } else { move cut }
+    if own { hemo.words.raw(cut) } else { move cut }
 }
 
 /// 折り返し。英単語の途中では切らず、日本語は禁則（行頭に句読点を置かない）を守る。
 pub fn Metrics.wrap(m: Metrics, s0: str, size: f32, face: Face, max: f32) -> Vec<str> {
-    let own = pen.words.is_raw(s0)
+    let own = hemo.words.is_raw(s0)
     let s = m.say(s0, face)
     let out: Vec<str> = []
     for para in s.split("\n") {
@@ -111,7 +111,7 @@ pub fn Metrics.wrap(m: Metrics, s0: str, size: f32, face: Face, max: f32) -> Vec
         }
         out.push(para[from..para.len()].clone())
     }
-    if own { for l in mut out { l = pen.words.raw(l) } }
+    if own { for l in mut out { l = hemo.words.raw(l) } }
     move out
 }
 
@@ -155,7 +155,7 @@ pub fn Frame.text<A>(mut f: Frame<A>, x: f32, y: f32, h: f32, s0: str, size: f32
     let w = f.m.advance(s, size, face)
     if !s.is_empty() && f.cut(rect(x, y, w + 1.0, h)) is .Some(_) {
         let edge = if f.clip is .Some(c) { c.right() } else { f.w }
-        if x + w > edge + 1.0 && !(face is .Mono || face is .MonoBold || pen.words.is_raw(s0)) { f.cuts.push(s.clone()) }
+        if x + w > edge + 1.0 && !(face is .Mono || face is .MonoBold || hemo.words.is_raw(s0)) { f.cuts.push(s.clone()) }
         let lh = size * 1.5
         f.put(.Text { r: rect(x, y + (h - lh) / 2.0, w + size, lh), text: move s, size, face, ink })
     }
@@ -164,7 +164,7 @@ pub fn Frame.text<A>(mut f: Frame<A>, x: f32, y: f32, h: f32, s0: str, size: f32
 pub fn Frame.text_in<A>(mut f: Frame<A>, x: f32, y: f32, h: f32, max: f32, s: str, size: f32, face: Face, ink: Ink) -> f32 {
     if max < size { return 0.0 }
     let t = f.m.fit(s, size, face, max)
-    if t.ends_with("…") && !(face is .Mono || face is .MonoBold || pen.words.is_raw(s)) && !f.m.say(s, face).ends_with("…") { f.cuts.push(f.m.say(s, face)) }
+    if t.ends_with("…") && !(face is .Mono || face is .MonoBold || hemo.words.is_raw(s)) && !f.m.say(s, face).ends_with("…") { f.cuts.push(f.m.say(s, face)) }
     f.text(x, y, h, t, size, face, ink)
 }
 /// 右端 `x` にそろえる。

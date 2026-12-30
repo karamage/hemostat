@@ -1,4 +1,4 @@
-# contacts（Penetra の同梱デモ）
+# contacts（Hemostat の同梱デモ）
 
 操作ログに利用者の連絡先がそのまま残る、架空の Blood プロジェクトです。
 人物、メールアドレス、電話番号はすべて合成データで、`example.test` は実在しないドメインです。

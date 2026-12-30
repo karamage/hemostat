@@ -1,6 +1,6 @@
 /// 編集中の文書。行の配列、選択、取り消し履歴、編集に追従するマークをまとめて持つ。
 /// 位置はすべて「行番号と、その行の UTF-8 バイト位置」で表す（LSP の utf-8 位置と同じ）。
-namespace pen.text
+namespace hemo.text
 
 @derive(Copy, Eq, Show, std.Json) pub struct Pos { pub line: u64 = 0, pub col: u64 = 0 }
 @derive(Copy, Eq, Show) pub struct Range { pub start: Pos, pub end: Pos }

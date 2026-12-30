@@ -1,5 +1,5 @@
 /// `blood lsp` との会話。位置は初期化で utf-8 を選ぶため、文書のバイト位置をそのまま使える。
-namespace pen.lsp
+namespace hemo.lsp
 
 pub fn message(body: str) -> str { "Content-Length: ${body.len()}\r\n\r\n${body}" }
 priv fn q(s: str) -> str { std.json.encode(s.clone()) }
@@ -24,9 +24,9 @@ pub fn path_of(root: str, u: str) -> Option<str> {
         } else { raw.push(u.byte(i)); i += 1 }
     }
     let full = std.text.from_utf8_lossy(raw.view_of())
-    if !pen.paths.within(root, full) || full == root { return .None }
+    if !hemo.paths.within(root, full) || full == root { return .None }
     let rel: str = full[root.len() + 1..full.len()].clone()
-    if pen.paths.is_safe(rel) { .Some(move rel) } else { .None }
+    if hemo.paths.is_safe(rel) { .Some(move rel) } else { .None }
 }
 
 pub fn initialize(root: str) -> str {
@@ -41,20 +41,20 @@ pub fn did_change(uri: str, version: u64, text: str) -> str {
     message("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":${q(uri)},\"version\":${version}},\"contentChanges\":[{\"text\":${q(text)}}]}}")
 }
 pub fn did_close(uri: str) -> str { message("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":${q(uri)}}}}") }
-pub fn at(id: u64, method: str, uri: str, p: pen.text.Pos) -> str {
+pub fn at(id: u64, method: str, uri: str, p: hemo.text.Pos) -> str {
     message("{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"textDocument/${method}\",\"params\":{\"textDocument\":{\"uri\":${q(uri)}},\"position\":{\"line\":${p.line},\"character\":${p.col}}}}")
 }
 pub fn symbols(id: u64, uri: str) -> str { message("{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"textDocument/documentSymbol\",\"params\":{\"textDocument\":{\"uri\":${q(uri)}}}}") }
 
 @derive(Copy, Eq, Show) pub enum Level { Error, Warning, Info }
-pub struct Diagnostic { pub range: pen.text.Range, pub level: Level, pub code: str, pub message: str }
+pub struct Diagnostic { pub range: hemo.text.Range, pub level: Level, pub code: str, pub message: str }
 pub struct Symbol { pub name: str, pub detail: str, pub line: u64 }
 
 pub enum In {
     Ready { utf8: bool }
     Diagnostics { path: str, version: Option<u64>, items: Vec<Diagnostic> }
     Hover { id: u64, text: str }
-    Places { id: u64, path: str, at: pen.text.Pos }
+    Places { id: u64, path: str, at: hemo.text.Pos }
     Symbols { id: u64, items: Vec<Symbol> }
     Nothing { id: u64 }
 }
@@ -91,7 +91,7 @@ priv fn Reader.head_end(r: Reader) -> Option<u64> {
 
 priv fn num(n: std.json.DocNode, k: str) -> u64 { if n.get(k) is .Some(v) { v.as_u64() ?? 0 } else { 0 } }
 priv fn text(n: std.json.DocNode, k: str) -> str { if n.get(k) is .Some(v) { v.as_str() ?? "" } else { "" } }
-priv fn point(n: std.json.DocNode, k: str) -> pen.text.Pos { if n.get(k) is .Some(p) { pen.text.pos(num(p, "line"), num(p, "character")) } else { pen.text.Pos {} } }
+priv fn point(n: std.json.DocNode, k: str) -> hemo.text.Pos { if n.get(k) is .Some(p) { hemo.text.pos(num(p, "line"), num(p, "character")) } else { hemo.text.Pos {} } }
 
 pub fn read(root: str, body: str) -> Option<In> {
     let doc = std.json.Doc.parse(body) catch { std.json.Bad { .. } => { return .None } }
@@ -103,7 +103,7 @@ pub fn read(root: str, body: str) -> Option<In> {
         if p.get("diagnostics") is .Some(ds) {
             let it = ds.elems()
             while it.next(ds) is .Some(d) {
-                let range = if d.get("range") is .Some(r) { pen.text.Range { start: point(r, "start"), end: point(r, "end") } } else { pen.text.Range { start: pen.text.Pos {}, end: pen.text.Pos {} } }
+                let range = if d.get("range") is .Some(r) { hemo.text.Range { start: point(r, "start"), end: point(r, "end") } } else { hemo.text.Range { start: hemo.text.Pos {}, end: hemo.text.Pos {} } }
                 let level = match num(d, "severity") { 1 => Level.Error, 2 => Level.Warning, 0 => Level.Error, _ => Level.Info }
                 items.push(Diagnostic { range, level, code: text(d, "code"), message: text(d, "message") })
             }
@@ -137,7 +137,7 @@ priv fn place(root: str, id: u64, n: std.json.DocNode) -> Option<In> {
     let u = text(n, "uri")
     let key = if u.is_empty() { u = text(n, "targetUri"); "targetSelectionRange" } else { "range" }
     let .Some(path) = path_of(root, u) else { return .Some(.Nothing { id }) }
-    let at = if n.get(key) is .Some(r) { point(r, "start") } else { pen.text.Pos {} }
+    let at = if n.get(key) is .Some(r) { point(r, "start") } else { hemo.text.Pos {} }
     .Some(.Places { id, path: move path, at })
 }
 priv fn gather(list: std.json.DocNode, mut out: Vec<Symbol>, depth: u64) {

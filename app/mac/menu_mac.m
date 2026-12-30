@@ -11,17 +11,17 @@ enum { WIRE_VERSION = 1, TAG_ITEM = 1, TAG_LINE = 2, TAG_OPEN = 3, TAG_CLOSE = 4
 enum { FLAG_ENABLED = 1, FLAG_CHECKED = 2, FLAG_KEY = 4 };
 enum { MOD_SHIFT = 1, MOD_ALT = 2, MOD_CTRL = 4, MOD_SUPER = 8 }; // ui.tokens.MOD_*
 
-@interface PenetraMenuTarget : NSObject
+@interface HemostatMenuTarget : NSObject
 @end
 
 static uint64_t g_host = 0;
-static PenetraMenuTarget *g_target = nil;
+static HemostatMenuTarget *g_target = nil;
 // 前回足した項目。取り付け直すときに外す。
 static NSMutableArray<NSMenuItem *> *g_added = nil;
 
-@implementation PenetraMenuTarget
+@implementation HemostatMenuTarget
 // b は、キーで選ばれたら 1。日本語の変換中に、入力方式のキーを奪わないために使う。
-- (void)penetraChoose:(NSMenuItem *)item {
+- (void)hemostatChoose:(NSMenuItem *)item {
     blood_ui_post_event(g_host, EV_MENU, 0, item.tag, NSApp.currentEvent.type == NSEventTypeKeyDown ? 1 : 0);
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return [item.representedObject boolValue]; }
@@ -63,7 +63,7 @@ static NSMenuItem *take_item(Reader *r) {
     uint8_t flags = (uint8_t)take(r, 1);
     uint32_t tag = (uint32_t)take(r, 4);
     NSString *title = take_text(r);
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(penetraChoose:) keyEquivalent:@""];
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(hemostatChoose:) keyEquivalent:@""];
     if (flags & FLAG_KEY) {
         uint32_t code = (uint32_t)take(r, 4);
         uint16_t mods = (uint16_t)take(r, 2);
@@ -91,8 +91,8 @@ typedef struct { const char *action; __unsafe_unretained NSString *ja, *en; } Na
 
 static void translate(NSMenu *bar, bool english) {
     const Name names[] = {
-        {"hide:", @"Penetra を隠す", @"Hide Penetra"}, {"hideOtherApplications:", @"ほかを隠す", @"Hide Others"},
-        {"unhideAllApplications:", @"すべてを表示", @"Show All"}, {"cmdQuit:", @"Penetra を終了", @"Quit Penetra"},
+        {"hide:", @"Hemostat を隠す", @"Hide Hemostat"}, {"hideOtherApplications:", @"ほかを隠す", @"Hide Others"},
+        {"unhideAllApplications:", @"すべてを表示", @"Show All"}, {"cmdQuit:", @"Hemostat を終了", @"Quit Hemostat"},
         {"undo:", @"取り消す", @"Undo"}, {"redo:", @"やり直す", @"Redo"}, {"cut:", @"カット", @"Cut"}, {"copy:", @"コピー", @"Copy"},
         {"paste:", @"ペースト", @"Paste"}, {"selectAll:", @"すべてを選択", @"Select All"},
         {"performMiniaturize:", @"しまう", @"Minimize"}, {"performZoom:", @"拡大／縮小", @"Zoom"}, {"performClose:", @"ウインドウを閉じる", @"Close Window"},
@@ -121,14 +121,14 @@ static void add(NSMenu *menu, NSMenuItem *item, NSInteger at) {
 // wire は ui.Menu.encode の形式。最上位は見出しだけで、中に項目と区切り線が並ぶ。
 // "@app" "@edit" "@view" は ui のメニューへの追加、"@window" はその位置の目印、"@help" はヘルプ。
 // 1 = 取り付けた、0 = 取り付けられない。
-uint64_t penetra_menu_install(uint64_t host, const uint8_t *wire, size_t len, uint64_t english) {
+uint64_t hemostat_menu_install(uint64_t host, const uint8_t *wire, size_t len, uint64_t english) {
     if (![NSThread isMainThread] || !NSApp.mainMenu || !wire) return 0;
     @autoreleasepool {
         NSMenu *bar = NSApp.mainMenu;
         Reader r = { .p = wire, .n = len };
         if (take(&r, 1) != WIRE_VERSION) return 0;
         g_host = host;
-        if (!g_target) g_target = [[PenetraMenuTarget alloc] init];
+        if (!g_target) g_target = [[HemostatMenuTarget alloc] init];
         for (NSMenuItem *old in g_added) [old.menu removeItem:old];
         g_added = [NSMutableArray array];
         translate(bar, english != 0);

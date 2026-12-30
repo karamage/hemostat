@@ -3,7 +3,7 @@
 import json, os, pathlib, platform, statistics, subprocess, sys, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-APP = os.environ.get("PENETRA_APP", str(ROOT / ".build/penetra"))
+APP = os.environ.get("HEMOSTAT_APP", str(ROOT / ".build/hemostat"))
 MODEL = subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.model"], text=True).strip()
 DEMO = "lang ja\nkey cmd+enter\nwait\nexpect テスト 2 / 3 件合格\nkey cmd+k\nkey enter\nwait\nkey cmd+y\nkey cmd+n\nkey cmd+y\nkey cmd+enter\nwait\nexpect テスト 3 / 3 件合格\nkey cmd+shift+enter\nkey cmd+e\nexpect 確認済み\n"
 
@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as t:
     t = pathlib.Path(t)
     subprocess.run([sys.executable, str(ROOT / "scripts/make-large.py"), str(t / "large")], check=True, stdout=subprocess.DEVNULL)
     (t / "open.txt").write_text(f"lang ja\nimport {t}/large/strix_runs/large\nwait\nkey enter\nsleep 200\n")
-    env = {**os.environ, "PENETRA_HOME": str(t / "home")}
+    env = {**os.environ, "HEMOSTAT_HOME": str(t / "home")}
     subprocess.run([APP, "--script", str(t / "open.txt"), str(t / "large")], env=env, check=True, timeout=60)
     subprocess.run([APP, "--bench", str(t / "out.json"), str(t / "large")], env=env, check=True, timeout=60)
     d = json.loads((t / "out.json").read_text())
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as t:
     demo = []
     for i in range(5):
         a = time.time()
-        subprocess.run([APP, "--script", str(t / "demo.txt")], env={**os.environ, "PENETRA_HOME": str(t / f"demo{i}")}, check=True, timeout=60)
+        subprocess.run([APP, "--script", str(t / "demo.txt")], env={**os.environ, "HEMOSTAT_HOME": str(t / f"demo{i}")}, check=True, timeout=60)
         demo.append(round(time.time() - a, 2))
 r = {"lines": d["lines"], "findings": d["findings"], "typing_ms": spread(d["typing_us"]), "select_ms": spread(d["select_us"]),
      "demo_script_s": {"runs": demo, "median": statistics.median(demo)}, "machine": f"{MODEL} macOS {platform.mac_ver()[0]}"}

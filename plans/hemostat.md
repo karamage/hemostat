@@ -1,4 +1,4 @@
-# Penetra 開発計画
+# Hemostat 開発計画
 
 2026-12-30 初版 ｜ 設計段階 ｜ macOS Apple Silicon 先行
 
@@ -20,7 +20,7 @@
 
 [Strix v1.8.1](https://github.com/usestrix/strix/releases/tag/v1.8.1) を最初の互換対象にする。[Python のエントリポイント](https://github.com/usestrix/strix/blob/v1.8.1/pyproject.toml) と [起動処理](https://github.com/usestrix/strix/blob/v1.8.1/strix/interface/main.py)、[レポート状態の保存・復元](https://github.com/usestrix/strix/blob/v1.8.1/strix/report/state.py) を調査した。移植対象の処理は Blood で独立して動作させ、Python や Strix のプロセスを同梱しない。
 
-| Strix で確認した要素 | Penetra での実装 | 互換性の確認方法 |
+| Strix で確認した要素 | Hemostat での実装 | 互換性の確認方法 |
 |---|---|---|
 | `run.json` と `vulnerabilities.json` | ローカルの結果フォルダを読み取り専用で開き、実行履歴と指摘一覧を構築 | 合成した正常・欠損・破損データで、復元件数と警告内容を照合 |
 | 重大度、説明、任意の `code_locations` | 複数箇所の移動と根拠表示。位置が欠ける場合は手動で紐付け | 位置なし、複数ファイル、古い版、範囲外の行を検証 |
@@ -41,7 +41,7 @@
 - **編集を途切れさせない。** ⌘P でファイル、⇧⌘P で全操作、⌘K で選択範囲の編集、Tab で候補の採用、Esc で取り消し。日本語変換中は確定操作を奪わない。狭い画面では左右を交互に開き、中央のコード幅を保つ。
 - **Blood の意味を表示する。** 関数の `needs` と `fails` が修正前後で変わったら、増減した要件とエラー型を差分に表示する。型情報を取得できないときは「解析不可」とする。コンパイラの診断と AI の推測を見分けられるようにする。
 - **変更の単位を揃える。** ひとつの指摘に、元の根拠、編集時点の文書の版、提案、採用部分、検証結果を結びつける。検証後に対象コードが変われば「要再確認」に戻す。テスト成功だけで解決済みにしない。
-- **触り心地を比較する。** [Tab 補完](https://cursor.com/docs/tab/overview) と [選択範囲からの依頼・差分レビュー・復元](https://cursor.com/docs/inline-edit/overview) を参考にする。比較可能な環境で同じ編集課題を Cursor と Penetra で実施し、完了時間、操作数、誤操作、復旧の手数を記録する。
+- **触り心地を比較する。** [Tab 補完](https://cursor.com/docs/tab/overview) と [選択範囲からの依頼・差分レビュー・復元](https://cursor.com/docs/inline-edit/overview) を参考にする。比較可能な環境で同じ編集課題を Cursor と Hemostat で実施し、完了時間、操作数、誤操作、復旧の手数を記録する。
 
 ## 4. Blood での実装方針
 

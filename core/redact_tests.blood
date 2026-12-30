@@ -1,4 +1,4 @@
-namespace pen.redact
+namespace hemo.redact
 
 test "removes personal data and credentials" {
     assert clean("mail hanako@example.test now") == "mail [REDACTED:email] now"
