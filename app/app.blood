@@ -28,6 +28,7 @@ namespace penetra.app
     Location { index: u64 }
     Tab { index: u64 }
     Close { index: u64 }
+    CloseHere
     Hunk { file: u64, hunk: u64 }
     Accept { file: u64, hunk: u64 }
     Reject { file: u64, hunk: u64 }
@@ -228,7 +229,10 @@ pub struct App {
 
 pub const LINE: f32 = 20.0
 pub const CODE: f32 = 13.0
-pub const TOP: f32 = 44.0
+/// 題名の帯と、その下に並ぶ操作のボタン。
+pub const BAR: f32 = 44.0
+pub const TOOLS: f32 = 40.0
+pub const TOP: f32 = BAR + TOOLS
 pub const TABS: f32 = 34.0
 pub const STATUS: f32 = 26.0
 pub const HEAD: f32 = 38.0
@@ -522,29 +526,54 @@ priv fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
 
 // ---- 次の一歩 ----
 
-pub struct Step { pub text: str, pub act: Do, pub key: str, pub why: str }
+pub struct Step { pub text: str, pub act: Do, pub why: str }
 
 /// 選んでいる指摘について、いま行うべき操作をひとつだけ示す。
 pub fn App.step(a: App) -> Option<Step> {
     let key = a.s.selected.clone()
     if key.is_empty() || a.s.finding(key) is .None { return .None }
-    if a.job is .Some(_) { return .Some(Step { text: "停止", act: .Stop, key: "⌘.", why: "検証を実行しています" }) }
-    if a.talk is .Some(_) { return .Some(Step { text: "停止", act: .Stop, key: "⌘.", why: "提案を待っています" }) }
+    if a.job is .Some(_) { return .Some(Step { text: "停止", act: .Stop, why: "検証を実行しています" }) }
+    if a.talk is .Some(_) { return .Some(Step { text: "停止", act: .Stop, why: "提案を待っています" }) }
     let pending = if a.s.current(key) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Pending) } else { 0 }
     let accepted = if a.s.current(key) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Accepted) } else { 0 }
     let before = if a.s.peek(key) is .Some(w) { a.s.works[w].before is .Some(_) } else { false }
     let after: Option<pen.verify.Outcome> = if a.s.peek(key) is .Some(w) { if a.s.works[w].after is .Some(r) { .Some(r.outcome()) } else { .None } } else { .None }
-    if a.s.status(key) is .Confirmed { return .Some(Step { text: "記録を書き出す", act: .Export, key: "⌘E", why: "確認済みです" }) }
-    if !before { return .Some(Step { text: "修正前を確認", act: .VerifyBefore, key: "⌘↩", why: "いまのコードで何が起きるかを、先にテストで確かめます" }) }
-    if pending > 0 { return .Some(Step { text: "次の変更を見る", act: .NextHunk, key: "⌥⌘↓", why: "未判断の変更が ${pending} 件あります。⌘Y で採用、⌘N で却下します" }) }
+    if a.s.status(key) is .Confirmed { return .Some(Step { text: "記録を書き出す", act: .Export, why: "確認済みです" }) }
+    if !before { return .Some(Step { text: "修正前を確認", act: .VerifyBefore, why: "いまのコードで何が起きるかを、先にテストで確かめます" }) }
+    if pending > 0 { return .Some(Step { text: "次の変更を見る", act: .NextHunk, why: "未判断の変更が ${pending} 件あります。変更ごとに「採用」か「却下」を選びます" }) }
     let fresh = if a.fresh is .Some(f) { f.0 == key && f.1 } else { false }
     if after is .Some(o) {
-        if fresh && o is .Passed { return .Some(Step { text: "確認済みにする", act: .Confirm, key: "⇧⌘↩", why: "合格しました。変更と結果を見比べてから確定します" }) }
-        if fresh { return .Some(Step { text: "選択範囲を編集", act: .Edit, key: "⌘K", why: "修正後の検証は${o.label()}でした。続けて直します" }) }
-        return .Some(Step { text: "もう一度検証する", act: .Verify, key: "⌘↩", why: "検証後にコードが変わっています" })
+        if fresh && o is .Passed { return .Some(Step { text: "確認済みにする", act: .Confirm, why: "合格しました。変更と結果を見比べてから確定します" }) }
+        if fresh { return .Some(Step { text: "提案を作る", act: .Edit, why: "修正後の検証は${o.label()}でした。続けて直します" }) }
+        return .Some(Step { text: "もう一度検証する", act: .Verify, why: "検証後にコードが変わっています" })
     }
-    if accepted > 0 || a.s.open.any({ b => b.dirty() }) { return .Some(Step { text: "修正後を検証", act: .Verify, key: "⌘↩", why: "同じテストと型検査を、変更後のコードで実行します" }) }
-    .Some(Step { text: "選択範囲を編集", act: .Edit, key: "⌘K", why: "直したい行を選び、どう変えるかを書きます" })
+    if accepted > 0 || a.s.open.any({ b => b.dirty() }) { return .Some(Step { text: "修正後を検証", act: .Verify, why: "同じテストと型検査を、変更後のコードで実行します" }) }
+    .Some(Step { text: "提案を作る", act: .Edit, why: "直したい行を選び、どう変えるかを書きます" })
+}
+
+/// いま選んで意味のある操作か。ツールバーとメニューバーで、押せるかどうかを示す。
+pub fn App.can(a: App, d: Do) -> bool {
+    let key = a.s.selected.clone()
+    let picked = !key.is_empty() && a.s.finding(key) is .Some(_)
+    let work = a.s.peek(key)
+    let file = a.buf()
+    match d {
+        .Save => if file is .Some(i) { a.s.open[i].dirty() || a.s.open[i].missing } else { false }
+        .CloseHere => file is .Some(_), .Edit => file is .Some(_) && a.talk is .None, .Find => file is .Some(_), .FindNext => file is .Some(_) && !a.query_find().is_empty()
+        .Definition => file is .Some(_), .Explain => file is .Some(_), .Continue => file is .Some(_)
+        .VerifyBefore => picked && a.job is .None
+        .Verify => if work is .Some(w) { picked && a.job is .None && a.s.works[w].before is .Some(_) } else { false }
+        .Stop => a.job is .Some(_) || a.talk is .Some(_) || a.trial is .Some(_)
+        .Confirm => if a.step() is .Some(s) { s.act == .Confirm } else { false }
+        .Export => picked
+        .AcceptHere => a.here() is .Some(_), .RejectHere => a.here() is .Some(_), .AcceptAll => a.here() is .Some(_)
+        .NextHunk => !a.hunks().is_empty(), .PrevHunk => !a.hunks().is_empty()
+        .RevertAll => if a.s.current(key) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Accepted) > 0 } else { false }
+        .Link => picked && file is .Some(_), .Similar => picked
+        .Unlink => if work is .Some(w) { a.s.works[w].manual is .Some(_) } else { false }
+        .Split => if work is .Some(w) { !a.s.works[w].merged.is_empty() } else { false }
+        _ => true
+    }
 }
 
 // ---- 変更箇所 ----
@@ -578,6 +607,21 @@ pub fn App.go_hunk(mut a: App, at: (u64, u64)) needs { std.sys.Fs, std.sys.Clock
     // 待っている間に開いた画面からは、焦点を奪わない。
     if !(a.focus is .Modal) { a.focus = .Editor }
     a.reveal(p, true)
+    a.reveal_bar(at.1)
+}
+/// 変更箇所の見出しには「採用」と「却下」が付くので、必ず見えるところに置く。
+priv fn App.reveal_bar(mut a: App, hunk: u64) {
+    let extra: u64 = 0
+    for g in a.gaps() {
+        if g.bar && g.hunk == hunk {
+            let y = (g.at + extra).to_f32() * LINE
+            let v = a.view()
+            let h = a.editor_rect().h
+            if y < v.top + LINE || y > v.top + h - LINE * 5.0 { a.set_view(y - h / 3.0, v.left) }
+            return
+        }
+        extra += g.rows
+    }
 }
 priv fn App.step_hunk(mut a: App, back: bool, pending_only: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let all = a.hunks()
@@ -626,7 +670,7 @@ priv fn App.here(a: App) -> Option<(u64, u64)> {
 // ---- 検証 ----
 
 priv fn App.verify(mut a: App, phase0: pen.session.Phase) needs { std.sys.Fs, std.sys.Clock } {
-    if a.job is .Some(_) { a.say("検証を実行中です。⌘. で停止できます", .Info); return }
+    if a.job is .Some(_) { a.say("検証を実行中です。「停止」で止められます", .Info); return }
     if a.s.selected.is_empty() { a.say("検証する指摘を選んでください", .Info); return }
     if !a.s.trusted { a.open_modal(.Trust); return }
     if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。scripts/setup.sh で導入できます", .Bad); return }
@@ -800,7 +844,7 @@ pub fn App.ask_for(a: App, instruction: str, scope: pen.ai.Scope) -> Option<pen.
 priv fn App.launch(mut a: App, p: pen.ai.Prompt, tokens: u64) -> u64 {
     let id = a.next_job
     match a.set.engine {
-        .Off => { a.say("モデルが設定されていません。設定（⌘,）で選べます", .Info); return 0 }
+        .Off => { a.say("モデルが設定されていません。「設定」で選べます", .Info); return 0 }
         .Local => {
             let call = pen.local.Call { port: a.set.port.to_u16(), model: a.set.model.clone(), system: p.system.clone(), user: p.user.clone(), max_tokens: tokens }
             a.out.push(.Run { id, program: a.self_path.clone(), args: ["--model-worker"], dir: a.home.clone(), input: std.json.encode(call), limit_ms: 300000, open: false })
@@ -864,11 +908,11 @@ pub fn App.ghost_lines(a: App) -> Vec<str> {
     []
 }
 
-/// ⌘K の確定。
+/// 提案の依頼を確定する。
 priv fn App.request_edit(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
     let text = a.field.text().trim()
     if text.is_empty() { return }
-    if a.talk is .Some(_) { a.say("前の依頼を処理しています。⌘. で停止できます", .Info); return }
+    if a.talk is .Some(_) { a.say("前の依頼を処理しています。「停止」で止められます", .Info); return }
     if a.set.engine is .Off && a.demo_ready() {
         a.close_modal()
         let key = a.s.selected.clone()
@@ -898,7 +942,7 @@ priv fn App.proposed(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
 priv fn App.request_answer(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
     let text = a.ask.text().trim()
     if text.is_empty() { return }
-    if a.talk is .Some(_) { a.say("前の依頼を処理しています。⌘. で停止できます", .Info); return }
+    if a.talk is .Some(_) { a.say("前の依頼を処理しています。「停止」で止められます", .Info); return }
     let .Some(k) = a.ask_for(text, .File) else { a.say("質問の対象にするファイルを開いてください", .Info); return }
     let p = pen.ai.explain_prompt(k)
     if a.send(p, .Ask, k.clone(), 0) { a.ask = pen.text.Doc.new("") }
@@ -1165,23 +1209,23 @@ priv fn App.anchor_focus(mut a: App) {
 }
 pub fn App.close_modal(mut a: App) { a.modal = .None; a.focus = if a.back is .Modal { .Editor } else { a.back }; a.pre = Pre {}; a.at = ""; a.awake() }
 
-struct Cmd { name: str, key: str, act: Do }
+pub struct Cmd { name: str, key: str, act: Do }
 fn c(name: str, key: str, act: Do) -> Cmd { Cmd { name: name.clone(), key: key.clone(), act: act.clone() } }
-priv fn commands() -> Vec<Cmd> {
+pub fn commands() -> Vec<Cmd> {
     [
         c("修正前を確認", "", .VerifyBefore), c("修正後を検証", "⌘↩", .Verify), c("実行を停止", "⌘.", .Stop)
         c("確認済みにする", "⇧⌘↩", .Confirm), c("記録を書き出す（Markdown と JSON）", "⌘E", .Export)
-        c("選択範囲を編集", "⌘K", .Edit), c("選択範囲について質問", "⌘L", .Ask), c("続きを AI に書かせる", "⌥⌘K", .Continue)
+        c("提案を作る", "⌘K", .Edit), c("選択範囲について質問", "⌘L", .Ask), c("続きを AI に書かせる", "⌥⌘K", .Continue)
         c("次の未判断の変更へ", "⌥⌘↓", .NextHunk), c("前の変更へ", "⌥⌘↑", .PrevHunk), c("この変更を採用", "⌘Y", .AcceptHere), c("この変更を却下", "⌘N", .RejectHere)
         c("残りの変更をすべて採用", "⇧⌘Y", .AcceptAll), c("採用した変更だけを元に戻す", "⌥⌘Z", .RevertAll)
         c("指摘の一覧", "⌘1", .ShowSide { tab: .Findings }), c("ファイルの一覧", "⌘2", .ShowSide { tab: .Files }), c("作業領域を検索", "⇧⌘F", .SearchAll)
         c("元の指摘を表示", "⌘3", .ShowInsp { tab: .Finding }), c("提案を表示", "⌘4", .ShowInsp { tab: .Proposal })
         c("検証結果を表示", "⌘5", .ShowBottom { tab: .Verify }), c("コンパイラの診断を表示", "⌘6", .ShowBottom { tab: .Problems }), c("作業の記録を表示", "", .ShowBottom { tab: .History })
-        c("ファイルを開く", "⌘P", .PickFile), c("シンボルへ移動", "⇧⌘O", .PickSymbol), c("定義へ移動", "⌘B", .Definition), c("型と説明を表示", "⇧⌘B", .Explain), c("このファイル内を検索", "⌘F", .Find), c("保存", "⌘S", .Save)
+        c("ファイルを開く", "⌘P", .PickFile), c("シンボルへ移動", "⇧⌘O", .PickSymbol), c("定義へ移動", "⌘B", .Definition), c("型と説明を表示", "⇧⌘B", .Explain), c("このファイル内を検索", "⌘F", .Find), c("次を検索", "⌘G", .FindNext), c("保存", "⌘S", .Save), c("タブを閉じる", "⌘W", .CloseHere), c("操作を探す", "⇧⌘P", .PickCommand)
         c("指摘の位置をいまの選択行に紐付ける", "", .Link), c("位置の紐付けを解除", "", .Unlink), c("似ている指摘を確認", "", .Similar), c("指摘の統合を解除", "", .Split)
         c("Strix の実行結果を取り込む", "⌘I", .Import), c("フォルダを開く", "⌘O", .OpenFolder), c("同梱デモを開く", "", .Demo), c("デモを最初の状態に作り直す", "", .ResetDemo)
         c("左の欄を開閉", "⌥⌘1", .ToggleSide), c("右の欄を開閉", "⌥⌘2", .ToggleInsp), c("下の欄を開閉", "⌘J", .ToggleBottom), c("明るさを切り替える", "", .Theme), c("英語で表示する（English）", "", .Language)
-        c("設定", "⌘,", .Settings), c("復元用の内容を削除", "", .Purge), c("キー操作の一覧", "⌘/ は注釈。一覧は ⇧⌘/", .Keys)
+        c("設定", "⌘,", .Settings), c("復元用の内容を削除", "", .Purge), c("キー操作の一覧", "⇧⌘/", .Keys)
     ]
 }
 pub fn key_list() -> Vec<(str, str)> { [(c.name.clone(), c.key.clone()) for c in commands() if !c.key.is_empty() && c.act != .Keys] }
@@ -1337,11 +1381,12 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
         .Tab { index } => { if index < a.s.open.len() { a.s.active = .Some(index); a.focus = .Editor; a.close_words(); a.later() } }
         .Close { index } => {
             if index >= a.s.open.len() { return }
-            if a.s.open[index].dirty() { a.s.active = .Some(index); a.say("未保存の編集があります。⌘S で保存するか、取り消してから閉じてください", .Info); return }
+            if a.s.open[index].dirty() { a.s.active = .Some(index); a.say("未保存の編集があります。「保存」を押すか、取り消してから閉じてください", .Info); return }
             let _ = a.s.close_file(index)
             a.sync_at = .Some(a.now)
             a.later()
         }
+        .CloseHere => { if a.s.active is .Some(i) { a.act(.Close { index: i }) } }
         .Hunk { file, hunk } => a.go_hunk((file, hunk))
         .Accept { file, hunk } => a.decide((file, hunk), .Accept)
         .Reject { file, hunk } => a.decide((file, hunk), .Reject)
@@ -1367,7 +1412,7 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
         .Confirm => {
             let key = a.s.selected.clone()
             a.s.confirm(key) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); a.refresh_fresh(); return } }
-            a.say("確認済みにしました。⌘E で記録を書き出せます", .Good)
+            a.say("確認済みにしました。「記録を書き出す」で結果を残せます", .Good)
             a.persist()
         }
         .Export => {
@@ -1387,7 +1432,7 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
         }
         .Ask => a.act(.ShowInsp { tab: .Ask })
         .Send => { if a.focus is .Ask { a.request_answer() } else { a.request_edit() } }
-        .Continue => { if a.set.engine is .Off { a.say("続きの補完には AI の設定が必要です（⌘,）", .Info) } else { a.complete() } }
+        .Continue => { if a.set.engine is .Off { a.say("続きの補完には AI の設定が必要です。「設定」で選べます", .Info) } else { a.complete() } }
         .CycleScope => { a.scope = match a.scope { .Selection => .File, .File => .Related, .Related => .Selection } }
         .PickFile => { a.s.files = pen.paths.list(a.s.root); a.open_modal(.Pick { list: .Files }); a.refill() }
         .PickCommand => { a.open_modal(.Pick { list: .Commands }); a.refill() }
@@ -1472,7 +1517,7 @@ priv fn App.resolve(mut a: App, k: pen.session.Keep) needs { std.sys.Fs, std.sys
     let .Some(i) = a.buf() else { return }
     a.s.resolve_conflict(i, k) catch { pen.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
     a.edited()
-    a.say(if k is .Mine { "自分の編集を残しました。⌘S で保存すると、外部の内容を置き換えます" } else { "外部の内容を読み込みました。⌘Z で自分の編集に戻せます" }, .Info)
+    a.say(if k is .Mine { "自分の編集を残しました。「保存」を押すと、外部の内容を置き換えます" } else { "外部の内容を読み込みました。編集メニューの「取り消す」で自分の編集に戻せます" }, .Info)
 }
 
 pub fn App.import_from(mut a: App, dir: str) needs { std.sys.Fs, std.sys.Clock } {
@@ -1591,7 +1636,7 @@ priv fn App.shortcut(mut a: App, k: penetra.input.Key) -> bool needs { std.sys.F
             'f' => if k.shift { .Some(.SearchAll) } else { .Some(.Find) }, 'g' => if k.shift { a.find_in_file(false, true); .Some(.Nothing) } else { .Some(.FindNext) }
             '.' => .Some(.Stop), ',' => .Some(.Settings), '/' => if k.shift { .Some(.Keys) } else { .None }
             'z' => if k.alt { .Some(.RevertAll) } else { .None }
-            'w' => if a.s.active is .Some(i) { .Some(.Close { index: i }) } else { .Some(.Nothing) }
+            'w' => .Some(.CloseHere)
             '1' => if k.alt { .Some(.ToggleSide) } else { .Some(.ShowSide { tab: .Findings }) }
             '2' => if k.alt { .Some(.ToggleInsp) } else { .Some(.ShowSide { tab: .Files }) }
             '3' => .Some(.ShowInsp { tab: .Finding }), '4' => .Some(.ShowInsp { tab: .Proposal })
@@ -1604,10 +1649,14 @@ priv fn App.shortcut(mut a: App, k: penetra.input.Key) -> bool needs { std.sys.F
         _ => .None
     }
     let .Some(x) = d else { return false }
-    // 入力欄を開いたまま別の操作へ移るときは、先に閉じる。
-    if a.focus is .Modal && x != .Nothing { if a.modal is .Find && x == .FindNext { a.act(x.clone()); return true }; a.act(.Cancel) }
-    a.act(x.clone())
+    a.invoke(x)
     true
+}
+/// キーとメニューバーから操作を呼ぶ。入力欄を開いたまま別の操作へ移るときは、先に閉じる。
+pub fn App.invoke(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
+    if a.focus is .Modal && d != .Nothing && !(a.modal is .Find && d == .FindNext) { a.act(.Cancel) }
+    a.act(d.clone())
+    a.anchor_focus()
 }
 priv fn App.turn_tab(mut a: App, back: bool) {
     let n = a.s.open.len()

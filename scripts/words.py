@@ -54,7 +54,7 @@ def collect(paths):
 
 
 # 開発用の台本の知らせ、AI への依頼文、デモの収録文は訳さない。
-SKIP = re.compile("依頼の形式が違います|台本を読めません|^{}: (不明な|押せる|画面に|コードに|収まらない)|画像を保存できません|開いているファイルがありません$|出力形式を保って|メールアドレスは先頭|監視の仕組みは|ログ以外の出力先|^You are |Reply with exactly|^日本語で$|^（復元用$")
+SKIP = re.compile("依頼の形式が違います|台本を読めません|^{}: (不明な|押せる|メニュー|画面に|コードに|収まらない)|画像を保存できません|開いているファイルがありません$|出力形式を保って|メールアドレスは先頭|監視の仕組みは|ログ以外の出力先|^You are |Reply with exactly|^日本語で$|^（復元用$")
 
 
 def main():
@@ -68,7 +68,7 @@ def main():
         if ja.count("{}") != en.count("{}"): bad.append(f"差し込みの数が違う: {ja}")
         if JA.search(en.replace("日本語", "")): bad.append(f"訳に日本語が残っている: {ja}")
         table[ja] = en
-    files = [root / x for x in ("app/app.blood", "app/view.blood", "app/main.blood", "core/demo.blood", "core/finding.blood", "core/verify.blood", "core/ai.blood", "core/local.blood", "core/session.blood", "core/store.blood", "core/strix.blood", "core/report.blood")]
+    files = [root / x for x in ("app/app.blood", "app/view.blood", "app/menu.blood", "app/main.blood", "core/demo.blood", "core/finding.blood", "core/verify.blood", "core/ai.blood", "core/local.blood", "core/session.blood", "core/store.blood", "core/strix.blood", "core/report.blood")]
     for s in collect(files):
         if s not in table and not SKIP.search(s): bad.append(f"訳がない: {s!r}")
     q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$")

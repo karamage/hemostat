@@ -1,7 +1,7 @@
 /// 状態から画面を組み立てる。ここでは状態を変えず、押せる場所には必ず `Do` を付ける。
 namespace penetra.view
 
-@derive(Copy, Eq) enum Look { Solid, Plain, Ghost }
+@derive(Copy, Eq) enum Look { Solid, Mark, Plain, Ghost }
 
 fn raw(s: str) -> str { pen.words.raw(s) }
 /// 直前に置いた「押せる場所」に、読み上げ用の名前を付ける。
@@ -19,6 +19,7 @@ pub fn draw(a: penetra.app.App, move m: penetra.gfx.Metrics) -> penetra.gfx.Fram
     if a.bottom_open { bottom(mut f, a, t) }
     f.layer(2)
     top(mut f, a, t)
+    tools(mut f, a, t)
     tabs(mut f, a, t)
     banner(mut f, a, t)
     status(mut f, a, t)
@@ -46,6 +47,7 @@ fn button(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     let hot = over(f, a)
     let ink = match look {
         .Solid => { f.round(r, if hot { t.text } else { t.compiler }, 5.0); t.on_solid }
+        .Mark => { f.boxed(r, if hot { t.hover } else { t.raised }, 5.0, t.compiler, 1.5); t.compiler }
         .Plain => { f.boxed(r, if hot { t.hover } else { t.raised }, 5.0, t.line, 1.0); t.text }
         .Ghost => { if hot { f.round(r, t.hover, 5.0) }; t.soft }
     }
@@ -143,7 +145,7 @@ fn bar(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, r: pene
 // ---- 上の帯とタブ ----
 
 fn top(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
-    let h = penetra.app.TOP
+    let h = penetra.app.BAR
     f.fill(r4(0.0, 0.0, a.w, h), t.panel)
     f.fill(r4(0.0, h - 1.0, a.w, 1.0), t.line)
     let demo = pen.demo.is_demo(a.s)
@@ -154,8 +156,7 @@ fn top(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.
     let w = std.num.min(a.w * 0.32, 420.0)
     let r = r4(std.num.max((a.w - w) / 2.0, x + 8.0), 9.0, w, 26.0)
     f.boxed(r, if over(f, a) { t.hover } else { t.bg }, 5.0, t.line, 1.0)
-    let _ = f.text_in(r.x + 10.0, r.y, r.h, w - 60.0, "ファイルを開く", 12.0, .Regular, t.faint)
-    let _ = f.text_right(r.right() - 10.0, r.y, r.h, "⌘P", 11.0, .Regular, t.faint)
+    let _ = f.text_in(r.x + 10.0, r.y, r.h, w - 20.0, "ファイルを開く", 12.0, .Regular, t.faint)
     f.hit(r, .PickFile, "top/files", "ファイルを開く")
     // 右: 開閉と操作一覧
     let right = a.w - 10.0
@@ -170,8 +171,38 @@ fn top(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.
         ring(mut f, a, t, q, "top/${i.0}", 5.0)
         f.hit(q, i.3.clone(), "top/${i.0}", i.1)
     }
-    let bw = button_width(f.m, "操作", "⇧⌘P")
-    let _ = button(mut f, a, t, right - bw - 6.0, 9.0, 26.0, "操作", "⇧⌘P", "top/commands", .PickCommand, .Ghost)
+    right -= button_width(f.m, "設定", "") + 6.0
+    let _ = button(mut f, a, t, right, 9.0, 26.0, "設定", "", "top/settings", .Settings, .Ghost)
+    right -= button_width(f.m, "操作を探す", "") + 2.0
+    let _ = button(mut f, a, t, right, 9.0, 26.0, "操作を探す", "", "top/commands", .PickCommand, .Ghost)
+}
+/// 主な操作を、使う順に左から並べる。次にするものは枠で示し、まだ使えないものは薄くする。
+fn tools(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme) {
+    let y = penetra.app.BAR
+    let h = penetra.app.TOOLS
+    f.fill(r4(0.0, y, a.w, h), t.panel)
+    f.fill(r4(0.0, y + h - 1.0, a.w, 1.0), t.line)
+    let next: penetra.app.Do = if a.step() is .Some(s) { s.act.clone() } else { .Nothing }
+    let items: Vec<(str, str, penetra.app.Do)> = [
+        ("フォルダを開く", "folder", .OpenFolder), ("結果を取り込む", "import", .Import), ("保存", "save", .Save)
+        ("修正前を確認", "before", .VerifyBefore), ("提案を作る", "edit", .Edit), ("修正後を検証", "after", .Verify), ("確認済みにする", "confirm", .Confirm), ("記録を書き出す", "export", .Export)
+    ]
+    let x: f32 = 10.0
+    let i: u64 = 0
+    for b in items {
+        // 4 つ目からは作業の順番。矢印でつなぐ。
+        let gap: f32 = if i == 0 { 0.0 } else if i < 3 { 6.0 } else if i == 3 { 21.0 } else { 20.0 }
+        let w = button_width(f.m, b.0, "")
+        // 狭い画面で入らないものは、メニューバーから使う。
+        if x + gap + w > a.w - 8.0 { break }
+        if i == 3 { f.fill(r4(x + 10.0, y + 10.0, 1.0, h - 21.0), t.line) }
+        if i > 3 { let _ = f.text(x + 4.0, y, h - 1.0, "→", 11.0, .Regular, t.faint) }
+        x += gap
+        if a.can(b.2) { let _ = button(mut f, a, t, x, y + 6.0, 27.0, b.0, "", "top/do-${b.1}", b.2, if b.2 == next { .Mark } else if i < 3 { .Plain } else { .Ghost }) }
+        else { let _ = f.text(x + 10.0, y + 6.0, 27.0, b.0, 12.0, .Medium, t.faint.fade(0.6)) }
+        x += w
+        i += 1
+    }
 }
 fn pane_icon(mut f: penetra.gfx.Frame<penetra.app.Do>, r: penetra.gfx.R, which: str, ink: penetra.gfx.Ink) {
     f.boxed(r, penetra.gfx.CLEAR, 2.5, ink, 1.2)
@@ -188,8 +219,8 @@ fn tabs(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra
     // 右の欄を閉じているときは、次の一歩をここに出す。
     if !a.insp_open {
         if a.step() is .Some(s) {
-            let w = button_width(f.m, s.text, s.key)
-            if e.w > w + 160.0 { end -= w + 8.0; let _ = button(mut f, a, t, end, y + 5.0, 24.0, s.text, s.key, "top/step", s.act, .Solid) }
+            let w = button_width(f.m, s.text, "")
+            if e.w > w + 160.0 { end -= w + 8.0; let _ = button(mut f, a, t, end, y + 5.0, 24.0, s.text, "", "top/step", s.act, .Solid) }
         }
     }
     let x = e.x
@@ -225,7 +256,7 @@ fn banner(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     f.fill(r, t.raised)
     f.fill(r4(r.x, r.y, 3.0, r.h), t.bad)
     f.fill(r4(r.x, r.bottom() - 1.0, r.w, 1.0), t.line)
-    if kind == 1 { let _ = f.text_in(r.x + 14.0, r.y, r.h, r.w - 28.0, "このファイルは外部で削除されました。⌘S で保存すると作り直します", 12.0, .Regular, t.text); return }
+    if kind == 1 { let _ = f.text_in(r.x + 14.0, r.y, r.h, r.w - 28.0, "このファイルは外部で削除されました。「保存」を押すと作り直します", 12.0, .Regular, t.text); return }
     let w1 = button_width(f.m, "自分の編集を残す", "")
     let w2 = button_width(f.m, "外部の内容にする", "")
     let x = r.right() - w1 - w2 - 18.0
@@ -338,7 +369,7 @@ fn findings(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
     let top = body.y - a.scroll[1]
     if a.s.findings.is_empty() {
         let z = prose(mut f, r.x + 14.0, body.y + 16.0, r.w - 28.0, "Strix の実行結果を取り込むと、ここに指摘が並びます。元のファイルは変更しません。", 12.0, .Regular, t.soft) + 12.0
-        let _ = button(mut f, a, t, r.x + 14.0, z, 28.0, "結果を取り込む", "⌘I", "side/import", .Import, .Solid)
+        let _ = button(mut f, a, t, r.x + 14.0, z, 28.0, "結果を取り込む", "", "side/import", .Import, .Solid)
         let _ = button(mut f, a, t, r.x + 14.0, z + 36.0, 28.0, "同梱デモを開く", "", "side/demo", .Demo, .Plain)
         return
     }
@@ -480,8 +511,8 @@ fn editor(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
         let w = std.num.min(r.w - 60.0, 380.0)
         let x = r.x + (r.w - w) / 2.0
         let z = prose(mut f, x, y, w, "左の一覧から指摘を選ぶか、ファイルを開いてください。", 13.0, .Regular, t.soft) + 12.0
-        let bw = button(mut f, a, t, x, z, 28.0, "ファイルを開く", "⌘P", "top/open", .PickFile, .Plain)
-        let _ = button(mut f, a, t, x + bw + 8.0, z, 28.0, "フォルダを開く", "⌘O", "top/folder", .OpenFolder, .Plain)
+        let bw = button(mut f, a, t, x, z, 28.0, "ファイルを開く", "", "top/open", .PickFile, .Plain)
+        let _ = button(mut f, a, t, x + bw + 8.0, z, 28.0, "フォルダを開く", "", "top/folder", .OpenFolder, .Plain)
         return
     }
     f.clip = .Some(r)
@@ -709,14 +740,12 @@ fn gap_row(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pene
     let x = r.x + 14.0
     let who = if a.s.works[c.0].proposals[c.1].source is .Recorded { "収録済みの提案" } else { "AI の提案" }
     x += f.text(x, y, lh, "${who} ${(at ?? 0) + 1} / ${all.len()}", 11.0, .Medium, t.model) + 14.0
-    let bs: Vec<(str, str, penetra.app.Do)> = [("採用", "⌘Y", .Accept { file: c.2, hunk: g.hunk }), ("却下", "⌘N", .Reject { file: c.2, hunk: g.hunk })]
+    let bs: Vec<(str, penetra.app.Do)> = [("採用", .Accept { file: c.2, hunk: g.hunk }), ("却下", .Reject { file: c.2, hunk: g.hunk })]
     for b in bs {
-        let hint: str = if on { b.1.clone() } else { "" }
-        let w = f.m.width(b.0, 11.0, .Medium) + 14.0 + if on { f.m.width(hint, 10.5, .Regular) + 5.0 } else { 0.0 }
-        if over(f, a) { f.round(r4(x, y + 1.0, w, 18.0), t.hover, 4.0) }
-        let tw = f.text(x + 7.0, y, lh, b.0, 11.0, .Medium, t.text)
-        if on { let _ = f.text(x + 12.0 + tw, y, lh, hint, 10.5, .Regular, t.faint) }
-        f.area(r4(x, y, w, lh), b.2.clone(), "top/hunk", .Hand)
+        let w = f.m.width(b.0, 11.0, .Medium) + 20.0
+        f.boxed(r4(x, y + 1.0, w, 18.0), if over(f, a) { t.hover } else { t.bg }, 4.0, t.line, 1.0)
+        let _ = f.text(x + 10.0, y, lh, b.0, 11.0, .Medium, t.text)
+        f.area(r4(x, y, w, lh), b.1.clone(), "top/hunk", .Hand)
         named(mut f, b.0)
         x += w + 4.0
     }
@@ -766,7 +795,6 @@ fn next_card(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pe
     f.round(q, if hot { t.text } else { t.compiler }, 6.0)
     ring(mut f, a, t, q, "insp/next", 6.0)
     let _ = f.text(q.x + 12.0, q.y, q.h, s.text, 13.0, .Bold, t.on_solid)
-    let _ = f.text_right(q.right() - 12.0, q.y, q.h, s.key, 12.0, .Regular, t.on_solid)
     f.hit(q, s.act.clone(), "insp/next", s.text)
     y
 }
@@ -849,8 +877,8 @@ fn label(mut f: penetra.gfx.Frame<penetra.app.Do>, t: penetra.theme.Theme, x: f3
 fn proposal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
     let y = y0
     let .Some(c) = a.s.current(a.s.selected) else {
-        y = prose(mut f, x, y, w, "提案はまだありません。直したい行を選び、⌘K で変え方を伝えてください。提案は、採用するまでコードを変えません。", 12.0, .Regular, t.soft) + 10.0
-        let _ = button(mut f, a, t, x, y, 28.0, "選択範囲を編集", "⌘K", "insp/edit", .Edit, .Plain)
+        y = prose(mut f, x, y, w, "提案はまだありません。直したい行を選び、下のボタンから変え方を伝えてください。提案は、採用するまでコードを変えません。", 12.0, .Regular, t.soft) + 10.0
+        let _ = button(mut f, a, t, x, y, 28.0, "提案を作る", "", "insp/edit", .Edit, .Plain)
         return y + 36.0
     }
     let recorded = a.s.works[c.0].proposals[c.1].source is .Recorded
@@ -906,8 +934,8 @@ fn proposal(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: pen
         fi += 1
     }
     y += 6.0
-    if left > 1 { let _ = button(mut f, a, t, x, y, 24.0, "残りをすべて採用", "⇧⌘Y", "insp/all", .AcceptAll, .Plain); y += 32.0 }
-    if taken > 0 { let _ = button(mut f, a, t, x, y, 24.0, "採用した変更を元に戻す", "⌥⌘Z", "insp/undo", .RevertAll, .Plain); y += 32.0 }
+    if left > 1 { let _ = button(mut f, a, t, x, y, 24.0, "残りをすべて採用", "", "insp/all", .AcceptAll, .Plain); y += 32.0 }
+    if taken > 0 { let _ = button(mut f, a, t, x, y, 24.0, "採用した変更を元に戻す", "", "insp/undo", .RevertAll, .Plain); y += 32.0 }
     y += 6.0
     if a.talk is .Some(k) { if k.round == 1 { y = prose(mut f, x, y, w, "検査に通らなかったため、エラーを添えて 1 回だけ直させています…", 12.0, .Regular, t.model) + 10.0 } }
     if a.last is .Some(l) { if l.round == 1 && l.proposal == a.s.works[c.0].proposals[c.1].id { y = prose(mut f, x, y, w, "最初の提案は検査に通らず、エラーを添えて 1 回直させた版です。", 12.0, .Regular, t.soft) + 10.0 } }
@@ -964,7 +992,7 @@ fn talk(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra
     let y = y0
     if a.turns.is_empty() {
         y = prose(mut f, x, y, w, "選択しているコードについて質問できます。答えには出典の行番号が付き、実在しない出典は区別して表示します。", 12.0, .Regular, t.soft) + 10.0
-        if a.set.engine is .Off { y = prose(mut f, x, y, w, "質問には AI の設定が必要です。設定しない限り、コードは外部に送られません。", 12.0, .Regular, t.soft) + 10.0; let _ = button(mut f, a, t, x, y, 28.0, "AI を設定", "⌘,", "insp/set", .Settings, .Plain); y += 36.0 }
+        if a.set.engine is .Off { y = prose(mut f, x, y, w, "質問には AI の設定が必要です。設定しない限り、コードは外部に送られません。", 12.0, .Regular, t.soft) + 10.0; let _ = button(mut f, a, t, x, y, 28.0, "AI を設定", "", "insp/set", .Settings, .Plain); y += 36.0 }
     }
     let n: u64 = 0
     for q in a.turns {
@@ -990,7 +1018,7 @@ fn talk(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra
         y += 18.0
         n += 1
     }
-    if a.talk is .Some(k) { if k.purpose is .Ask { y = prose(mut f, x, y, w, raw(k.ask.instruction), 13.0, .Medium, t.text) + 4.0; y = prose(mut f, x, y, w, "応答を待っています… ⌘. で停止", 12.0, .Regular, t.model) } }
+    if a.talk is .Some(k) { if k.purpose is .Ask { y = prose(mut f, x, y, w, raw(k.ask.instruction), 13.0, .Medium, t.text) + 4.0; y = prose(mut f, x, y, w, "応答を待っています…", 12.0, .Regular, t.model) } }
     y
 }
 fn ask_box(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penetra.theme.Theme, r: penetra.gfx.R) -> f32 {
@@ -1021,12 +1049,12 @@ fn bottom(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     x += tab(mut f, a, t, x, r.y, penetra.app.HEAD, "コンパイラの診断", n, a.bottom is .Problems, "bot/t2", .ShowBottom { tab: .Problems })
     x += tab(mut f, a, t, x, r.y, penetra.app.HEAD, "記録", 0, a.bottom is .History, "bot/t3", .ShowBottom { tab: .History })
     let bx = r.right() - 10.0
-    if a.job is .Some(_) { let w = button_width(f.m, "停止", "⌘."); bx -= w; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "停止", "⌘.", "bot/stop", .Stop, .Plain) } }
+    if a.job is .Some(_) { let w = button_width(f.m, "停止", ""); bx -= w; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "停止", "", "bot/stop", .Stop, .Plain) } }
     else if !a.s.selected.is_empty() && a.bottom is .Verify {
         let had = if a.s.peek(a.s.selected) is .Some(w) { a.s.works[w].before is .Some(_) } else { false }
         let s = if had { "修正後を検証" } else { "修正前を確認" }
-        bx -= button_width(f.m, s, "⌘↩")
-        if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, s, "⌘↩", "bot/run", .Verify, .Plain) }
+        bx -= button_width(f.m, s, "")
+        if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, s, "", "bot/run", .Verify, .Plain) }
         if had { bx -= button_width(f.m, "修正前を測り直す", "") + 6.0; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "修正前を測り直す", "", "bot/before", .VerifyBefore, .Ghost) } }
     }
     let body = r4(r.x, r.y + penetra.app.HEAD, r.w, r.h - penetra.app.HEAD)
@@ -1062,7 +1090,7 @@ fn checks(mut f: penetra.gfx.Frame<penetra.app.Do>, a: penetra.app.App, t: penet
     let before: Option<pen.verify.Result> = if k is .Some(i) { a.s.works[i].before.clone() } else { .None }
     let after: Option<pen.verify.Result> = if k is .Some(i) { a.s.works[i].after.clone() } else { .None }
     let running: Option<pen.session.Phase> = if a.job is .Some(j) { .Some(j.plan.phase) } else { .None }
-    if before is .None && after is .None && running is .None { return prose(mut f, x, y, w, "まだ検証していません。⌘↩ で、いまのコードの型検査とテストを写しの中で実行します。元のフォルダには何も書き込みません。", 12.0, .Regular, t.soft) }
+    if before is .None && after is .None && running is .None { return prose(mut f, x, y, w, "まだ検証していません。「修正前を確認」を押すと、いまのコードの型検査とテストを写しの中で実行します。元のフォルダには何も書き込みません。", 12.0, .Regular, t.soft) }
     let fresh = if a.fresh is .Some(z) { z.0 == key && z.1 } else { true }
     let half = w / 2.0
     summary(mut f, a, t, x, y, half - 12.0, "修正前", before, running == .Some(.Before), false)

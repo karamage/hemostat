@@ -9,10 +9,9 @@
 修正前を確認	Check before the fix
 いまのコードで何が起きるかを、先にテストで確かめます	See what the current code does, using the tests, before changing it
 次の変更を見る	Review the next change
-未判断の変更が {} 件あります。⌘Y で採用、⌘N で却下します	{} changes to decide. ⌘Y accepts, ⌘N rejects
+未判断の変更が {} 件あります。変更ごとに「採用」か「却下」を選びます	{} changes to decide. Choose Accept or Reject for each
 確認済みにする	Mark as confirmed
 合格しました。変更と結果を見比べてから確定します	Passed. Compare the changes and the results, then confirm
-選択範囲を編集	Edit the selection
 修正後の検証は{}でした。続けて直します	The check after the fix: {}. Keep fixing
 もう一度検証する	Verify again
 検証後にコードが変わっています	The code has changed since it was verified
@@ -21,7 +20,7 @@
 直したい行を選び、どう変えるかを書きます	Select the lines to fix and describe the change
 この部分は編集されているため、採用しませんでした。入力した内容は残っています	This part was edited, so it was not accepted. Your text is untouched
 後から手で編集した部分と重なるため、戻しませんでした。提案タブで差を確認できます	It overlaps your later edits, so it was not reverted. Compare them in the Proposal tab
-検証を実行中です。⌘. で停止できます	Verification is running. ⌘. stops it
+検証を実行中です。「停止」で止められます	Verification is running. Use Stop to end it
 検証する指摘を選んでください	Select a finding to verify
 Blood v0.0.27 が見つかりません。scripts/setup.sh で導入できます	Blood v0.0.27 was not found. Run scripts/setup.sh to install it
 修正前	Before
@@ -34,11 +33,11 @@ Blood v0.0.27 が見つかりません。scripts/setup.sh で導入できます	
 （名前なし）	(unnamed)
 このパソコンのモデル: {}	Model on this Mac: {}
 外部コマンド: {}	External command: {}
-モデルが設定されていません。設定（⌘,）で選べます	No model is configured. Choose one in Settings (⌘,)
+モデルが設定されていません。「設定」で選べます	No model is configured. Choose one in Settings
 外部コマンドへコードを渡すには、設定で同意が必要です	Allow it in Settings before code is passed to the external command
 外部コマンドが設定されていません	No external command is configured
 続きは、行の末尾で書けます	Completion works at the end of a line
-前の依頼を処理しています。⌘. で停止できます	The previous request is still running. ⌘. stops it
+前の依頼を処理しています。「停止」で止められます	The previous request is still running. Use Stop to end it
 編集するファイルを開いてください	Open a file to edit
 質問の対象にするファイルを開いてください	Open the file you want to ask about
 応答が 5 分以内に終わらなかったため、停止しました	Stopped: no complete response within 5 minutes
@@ -93,17 +92,17 @@ Strix の実行結果を取り込む	Import Strix results
 キー操作の一覧	Keyboard shortcuts
 {} 行目へ移動	Go to line {}
 開いています	Open
-未保存の編集があります。⌘S で保存するか、取り消してから閉じてください	There are unsaved edits. Save with ⌘S or undo them before closing
+未保存の編集があります。「保存」を押すか、取り消してから閉じてください	There are unsaved edits. Save or undo them before closing
 採用できる変更はありません	There is no change to accept
 未判断の変更はありません	There are no undecided changes
 {} 件を戻しました。{} 件は後からの手編集と重なるため、そのまま残しています	Reverted {}. Kept {} that overlap your later edits
 採用した {} 件の変更を戻しました。手で編集した部分は残っています	Reverted {} accepted changes. Your own edits are kept
 採用した変更はありません	No changes have been accepted
 提案された変更はありません	No changes have been proposed
-確認済みにしました。⌘E で記録を書き出せます	Confirmed. ⌘E exports the record
+確認済みにしました。「記録を書き出す」で結果を残せます	Confirmed. Export the record to keep the result
 書き出す指摘を選んでください	Select a finding to export
 {}/{} に書き出しました（連絡先や鍵は伏せ字）	Exported to {}/{} (contacts and keys are masked)
-続きの補完には AI の設定が必要です（⌘,）	Completion needs an AI model (⌘,)
+続きの補完には AI の設定が必要です。「設定」で選べます	Completion needs an AI model. Choose one in Settings
 紐付ける指摘を選んでください	Select a finding to link
 選択行を、この指摘の位置として紐付けました	Linked the selected lines to this finding
 手動の紐付けを解除しました	Removed the manual link
@@ -113,8 +112,8 @@ Strix の実行結果を取り込む	Import Strix results
 復元用の内容を削除しました。原本と未保存の編集は残っています	Recovery data deleted. Originals and unsaved edits are kept
 保存していません。このファイルは外部でも変更されています	Not saved. This file also changed outside Penetra
 保存しました	Saved
-自分の編集を残しました。⌘S で保存すると、外部の内容を置き換えます	Kept your edits. Saving with ⌘S replaces the outside version
-外部の内容を読み込みました。⌘Z で自分の編集に戻せます	Loaded the outside version. ⌘Z brings your edits back
+自分の編集を残しました。「保存」を押すと、外部の内容を置き換えます	Kept your edits. Saving replaces the outside version
+外部の内容を読み込みました。編集メニューの「取り消す」で自分の編集に戻せます	Loaded the outside version. Undo in the Edit menu brings your edits back
 Strix の実行結果（run.json / vulnerabilities.json）が見つかりません	No Strix results (run.json / vulnerabilities.json) found
 。読めなかった {} 件は一覧の下に示しています	. {} unreadable items are listed below the findings
 {} 件の実行を読み込みました（新規 {}、更新 {}、変更なし {}）{}	Loaded {} runs ({} new, {} updated, {} unchanged){}
@@ -123,8 +122,7 @@ Strix の実行結果（run.json / vulnerabilities.json）が見つかりませ�
 右	Right
 下	Bottom
 左	Left
-操作	Commands
-このファイルは外部で削除されました。⌘S で保存すると作り直します	This file was deleted outside Penetra. ⌘S recreates it
+このファイルは外部で削除されました。「保存」を押すと作り直します	This file was deleted outside Penetra. Save recreates it
 自分の編集を残す	Keep my edits
 外部の内容にする	Use the outside version
 未保存の編集がある間に、外部でも変更されました	Changed outside Penetra while you had unsaved edits
@@ -196,7 +194,7 @@ AI の提案	AI proposal
 テストが求める結果	What the tests expect
 取り込んだ報告（内容は未検証）	Imported report (not verified)
 取込元: {} / {}	Source: {} / {}
-提案はまだありません。直したい行を選び、⌘K で変え方を伝えてください。提案は、採用するまでコードを変えません。	No proposal yet. Select lines and press ⌘K to describe the change. Nothing changes until you accept it.
+提案はまだありません。直したい行を選び、下のボタンから変え方を伝えてください。提案は、採用するまでコードを変えません。	No proposal yet. Select lines and use the button below to describe the change. Nothing changes until you accept it.
 デモ用に収録した文面です。AI の応答ではありません。	This text was recorded for the demo. It is not an AI response.
 変更箇所（未判断 {}・採用 {}）	Changes ({} undecided, {} accepted)
 {} {} 行の変更 {}	{} line {} change {}
@@ -228,7 +226,7 @@ AI を設定	Set up AI
 出典のない回答です。コードで確かめてください。	This answer cites nothing. Check it against the code.
 未検証の{}	Unverified {}
 {}（渡した資料に存在しません）	{} (not in the material that was sent)
-応答を待っています… ⌘. で停止	Waiting for a response… ⌘. stops it
+応答を待っています…	Waiting for a response…
 渡す範囲: {} 全体（{}–{} 行を強調）と選択中の指摘	Sends {} (lines {}–{} marked) and the finding
 ファイルが開かれていません	No file is open
 コードについて質問	Ask about the code
@@ -245,7 +243,7 @@ AI を設定	Set up AI
 要再確認（検証後に変更あり）	Recheck (changed after verification)
 {}　{}.{} 秒　{}	{}   {}.{} s   {}
 指摘を選ぶと、修正前後の検証結果をここで見比べられます。	Select a finding to compare the results before and after the fix.
-まだ検証していません。⌘↩ で、いまのコードの型検査とテストを写しの中で実行します。元のフォルダには何も書き込みません。	Not verified yet. ⌘↩ runs the type check and tests of the current code in a copy. Nothing is written to your folder.
+まだ検証していません。「修正前を確認」を押すと、いまのコードの型検査とテストを写しの中で実行します。元のフォルダには何も書き込みません。	Not verified yet. “Check before the fix” runs the type check and tests of the current code in a copy. Nothing is written to your folder.
 修正の途中でテスト自体が変わっています: {}。同じ条件での比較ではありません。	The tests themselves changed during the fix: {}. The two runs are not comparable.
 コンパイラ {}:{}	Compiler {}:{}
 {} 修正前{} 修正後{}	{} before {} after {}
@@ -464,7 +462,6 @@ ID がないため、内容から仮の ID を付けました	No ID, so one was 
 注記	Note
 確かめていないこと	Not verified
 テストの成功は、この指摘が他の経路で起きないことを示すものではありません	Passing tests do not show that this issue cannot happen some other way
-⌘/ は注釈。一覧は ⇧⌘/	⇧⌘/ (⌘/ toggles comments)
 深刻度	Severity
 ✕ {}	✕ {}
 ✓ {}	✓ {}
@@ -475,3 +472,10 @@ ID がないため、内容から仮の ID を付けました	No ID, so one was 
 AI の提案 {} / {}	AI proposal {} / {}
 収録済みの提案 {} / {}	Recorded proposal {} / {}
 却下済み	Rejected
+修正	Fix
+移動	Go
+左の欄	Left Pane
+右の欄	Right Pane
+下の欄	Bottom Pane
+次を検索	Find next
+タブを閉じる	Close the tab

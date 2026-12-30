@@ -18,7 +18,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
             _ => { if s.starts_with("-") { std.sys.Stdio.eprintln("使い方: penetra [フォルダ]"); return 2 }; o.dir = .Some(s.clone()) }
         }
     }
-    provide { ui.WindowHost, ui.desktop.Host.Live } { run(o) }
+    provide { ui.WindowHost, ui.desktop.Host.Live, penetra.menu.Bar } { run(o) }
 }
 
 /// 別プロセスで動く、モデルとの通信役。画面のプロセスは通信の権限を使わない。
@@ -71,7 +71,7 @@ fn right_version(p: str) -> bool needs { std.sys.Process } {
 }
 
 
-fn run(o: Start) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+fn run(o: Start) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host, penetra.menu.Bar } {
     let me = self_path()
     let where = home()
     let blood = find_blood(me)
@@ -103,6 +103,9 @@ struct Loop {
     py: f32 = 0.0
     cursor: penetra.gfx.Pointer = .Arrow
     ime: bool = false
+    /// メニューバーに取り付けた内容と、それを作った元
+    menu: ui.Menu<penetra.app.Do> = ui.Menu.new()
+    menu_wire: std.bytes.Bytes = std.bytes.Bytes.new()
     /// 読み上げ用の部品。前回渡した番号と、次に渡す時刻
     told: Vec<u64> = []
     tell_at: Option<u64> = .None
@@ -176,7 +179,15 @@ fn Loop.sync_ime(mut k: Loop, mut sh: ui.Window) needs { ui.WindowHost } {
     else if k.ime { let _ = sh.set_ime_cursor(ui.ImeCursor.inactive()); k.ime = false }
 }
 
-fn Loop.live(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+/// メニューバーを、いま使える操作に合わせる。変わっていなければ何もしない。
+fn Loop.sync_menu(mut k: Loop, sh: ui.Window) needs { penetra.menu.Bar } {
+    k.menu = penetra.menu.build(k.app)
+    let wire = k.menu.encode_bytes()
+    if wire.view_of() == k.menu_wire.view_of() { return }
+    if penetra.menu.Bar.install(sh.host_handle(), wire.view_of(), if k.app.english() { 1 } else { 0 }) == 1 { k.menu_wire = move wire }
+}
+
+fn Loop.live(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, ui.desktop.Host, penetra.menu.Bar } {
     let ev: Vec<ui.engine.HostEvent> = std.Vec.filled(256, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0 })
     while k.open && sh.is_open() {
         k.pump()
@@ -186,6 +197,7 @@ fn Loop.live(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>) needs { st
         if k.app.dirty || !k.shown || sh.has_pending_submit() {
             k.draw(mut sh, mut scene, false)
             k.sync_ime(mut sh)
+            k.sync_menu(sh)
             if k.tell_at is .None { k.tell_at = .Some(ms() + 120) }
             if k.app.dirty { wait = 0 }
         }
@@ -233,6 +245,12 @@ fn Loop.event(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, e: ui.eng
             if key.cmd && !key.ctrl && !key.alt && key.ch == 'v' { if sh.clipboard_read() is .Some(t) { k.app.paste(t) }; return }
             k.app.key(key, k.frame)
         }
+        ui.engine.EV_MENU => {
+            // 変換中に押されたキーは、入力方式のもの。
+            if e.b != 0i32 && !k.app.pre.text.is_empty() { return }
+            if k.menu.take(e.a.to_u32()) is .Some(d) { k.app.invoke(d) }
+            k.app.dirty = true
+        }
         ui.engine.EV_TEXT => { let t = ui.field_ime_text(sh.host_handle(), e); if t.is_empty() && e.b > 0i32 { k.app.text(std.text.from_scalar(e.b.to_u32())) } else { k.app.text(t) } }
         ui.engine.EV_COMMIT => k.app.text(ui.field_ime_text(sh.host_handle(), e))
         ui.engine.EV_PREEDIT => k.app.preedit(ui.field_ime_text(sh.host_handle(), e), std.num.max(e.a, 0i32).to_u64(), std.num.max(e.b, 0i32).to_u64())
@@ -251,7 +269,8 @@ fn Loop.event(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, e: ui.eng
             let hit = k.frame.hits.find_index { h => penetra.access.id_of(h.key) == id }
             if hit is .Some(i) { k.app.press(k.frame, i) }
         }
-        ui.engine.EV_FOCUS => { k.app.poll_at = 0; k.app.dirty = true }
+        // 前面に戻ると ui が「閉じる」の表記を戻すので、取り付け直す。
+        ui.engine.EV_FOCUS => { k.app.poll_at = 0; k.menu_wire.clear(); k.app.dirty = true }
         ui.engine.EV_BLUR => { k.app.pointer_up(); k.app.persist_at = .Some(k.app.now) }
         _ => {}
     }
@@ -310,6 +329,15 @@ fn Loop.script(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, path: st
                 let h = (std.text.parse_u64(p[1]) catch { _ => 900 }).to_f32()
                 sh.set_logical_size(w.to_u32(), h.to_u32())
                 k.resize(mut scene, w, h)
+            }
+            // メニューバーの項目を、名前で選ぶ。
+            "menu" => {
+                let hit: Option<(u32, bool)> = .None
+                let menu = penetra.menu.build(k.app)
+                for x in menu.nodes() { if x is .Item { id, label, enabled, .. } { if label == arg { hit = .Some((id, enabled)) } } }
+                let .Some(h) = hit else { std.sys.Stdio.eprintln("${n}: メニューにありません: ${arg}"); return 1 }
+                if !h.1 { std.sys.Stdio.eprintln("${n}: メニューで選べません: ${arg}"); return 1 }
+                if menu.take(h.0) is .Some(d) { k.app.invoke(d) }
             }
             "lang" => { k.app.set.lang = arg.clone() }
             "theme" => { if k.app.set.dark != (arg == "dark") { k.app.act(.Theme) } }

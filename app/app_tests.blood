@@ -242,6 +242,98 @@ test "依頼の途中で開いた画面から、返答が焦点を奪わない" 
     }
 }
 
+/// メニューバーの項目を名前で選ぶ。選べなければ false。
+fn Rig.menu(mut r: Rig, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let m = penetra.menu.build(r.a)
+    let id: u32 = 0u32
+    for x in m.nodes() { if x is .Item { id: i, label, enabled, .. } { if label == name && enabled { id = i } } }
+    if m.take(id) is .Some(d) { r.a.invoke(d); r.draw(); return true }
+    false
+}
+fn Rig.click(mut r: Rig, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = r.f.hits.find_index({ h => h.label == name }) else { return false }
+    let q = r.f.hits[i].r
+    r.a.pointer_down(r.f, q.x + q.w / 2.0, q.y + q.h / 2.0, false, false)
+    r.a.pointer_up()
+    r.draw()
+    true
+}
+
+test "指摘から書き出しまで、画面のボタンだけで進む" {
+    // 幅ごとに、まっさらな状態から始める。
+    for w in [1024.0f32, 1440.0] {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            let r = rig(w, 900.0)?
+            // まだ使えない操作は押せない。
+            assert !r.click("修正後を検証") && !r.click("確認済みにする") && !r.click("保存")
+            assert r.click("修正前を確認")
+            let _ = r.serve(CHECK_OK, tests(false), "")
+            // 右の欄にも同じ名前のボタンがあり得るが、先に見つかるのはツールバー。
+            assert r.click("提案を作る") && r.a.modal is .Prompt
+            let send = r.f.hits.find_index({ h => h.key == "modal/send" }) ?? 0
+            r.a.press(r.f, send)
+            r.draw()
+            let _ = r.serve(CHECK_OK, tests(true), "")
+            for _ in 0u64..3u64 { assert r.click("採用") }
+            assert r.click("修正後を検証")
+            let _ = r.serve(CHECK_OK, tests(true), "")
+            assert r.click("確認済みにする") && r.a.s.status(r.a.s.selected) is .Confirmed
+            assert r.click("記録を書き出す") && r.click("保存") && !r.click("保存")
+            // 画面の文言は、キーを知らなくても読める。
+            assert !r.f.words().contains("⌘")
+        }
+    }
+}
+
+test "指摘から書き出しまで、メニューバーだけで進む" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        assert !r.menu("修正後を検証") && !r.menu("この変更を採用") && !r.menu("保存")
+        assert r.menu("修正前を確認")
+        let _ = r.serve(CHECK_OK, tests(false), "")
+        assert r.menu("提案を作る")
+        r.press("enter")
+        let _ = r.serve(CHECK_OK, tests(true), "")
+        assert r.menu("この変更を採用") && r.menu("この変更を却下") && r.menu("この変更を採用")
+        assert r.menu("修正後を検証")
+        let _ = r.serve(CHECK_OK, tests(true), "")
+        assert r.menu("確認済みにする") && r.a.s.status(r.a.s.selected) is .Confirmed
+        assert r.menu("記録を書き出す（Markdown と JSON）") && r.menu("保存")
+        // 入力欄を開いたままでも、別の操作へ移れる。
+        assert r.menu("操作を探す") && r.menu("設定") && r.a.modal is .Settings
+        assert r.menu("左の欄") && r.a.modal is .None && !r.a.side_open
+        assert r.menu("フォルダを開く")
+        assert r.a.out.any({ e => e is .Pick { import: false } })
+    }
+}
+
+test "操作一覧の操作は、すべてメニューバーにもあり、キーの表記どおりに動く" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        let m = penetra.menu.build(r.a)
+        let labels: Vec<str> = []
+        let keys: Vec<str> = []
+        for x in m.nodes() {
+            if x is .Item { label, chord, .. } {
+                labels.push(label.clone())
+                if chord is .Some(k) { let s = "${k.key_code}/${k.mods}"; assert !keys.contains(s); keys.push(s) }
+            }
+        }
+        let missing: Vec<str> = []
+        let keyed: u64 = 0
+        for c in commands() {
+            if !c.key.is_empty() { keyed += 1 }
+            // 消去は確認の要る操作なので、設定の画面だけに置く。
+            let name = match c.act { .Purge => "設定", .ToggleSide => "左の欄", .ToggleInsp => "右の欄", .ToggleBottom => "下の欄", _ => c.name.clone() }
+            if !labels.contains(name) { missing.push(name) }
+        }
+        assert std.text.join(missing, " ") == ""
+        assert keys.len() == keyed
+        assert penetra.menu.chord("⇧⌘P") == .Some(ui.keys(.Char { ch: 112u32 }, ui.Mods { cmd: true, shift: true }))
+        assert penetra.menu.chord("") is .None
+    }
+}
+
 fn japanese(s: str) -> bool {
     let i: u64 = 0
     while i < s.len() { let b = s.byte(i); if b >= 0xE3 && b <= 0xE9 { return true }; i += std.text.scalar_len(b) }

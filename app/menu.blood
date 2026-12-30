@@ -1,0 +1,63 @@
+/// macOS のメニューバー。名前とキーは操作一覧から取るので、画面やキー操作と食い違わない。
+namespace penetra.menu
+
+/// 取り付け口は `mac/menu_mac.m`。選ばれると、ウィンドウに `EV_MENU` が届く。
+pub extern service Bar { fn install(host: u64, wire: [u8], english: u64) -> u64 = "penetra_menu_install" }
+
+/// "⇧⌘P" のような表記を、メニューのキーに直す。
+pub fn chord(s: str) -> Option<ui.KeyChord> {
+    let m = ui.Mods {}
+    let i: u64 = 0
+    while i < s.len() {
+        let next = i + std.text.scalar_len(s.byte(i))
+        let g: str = s[i..next].clone()
+        i = next
+        match g {
+            "⌘" => { m.cmd = true }, "⇧" => { m.shift = true }, "⌥" => { m.opt = true }
+            "↩" => return .Some(ui.keys(.Enter, m)), "↑" => return .Some(ui.keys(.Up, m)), "↓" => return .Some(ui.keys(.Down, m))
+            _ => return .Some(ui.keys(.Char { ch: g.byte(0).to_u32() }, m))
+        }
+    }
+    .None
+}
+
+fn put(mut m: ui.Menu<penetra.app.Do>, a: penetra.app.App, d: penetra.app.Do) {
+    let all = penetra.app.commands()
+    let .Some(i) = all.find_index({ c => c.act == d }) else { return }
+    let on: Option<bool> = match d {
+        .ToggleSide => .Some(a.side_open), .ToggleInsp => .Some(a.insp_open), .ToggleBottom => .Some(a.bottom_open), _ => .None
+    }
+    // 開閉は、いま開いているかをチェックで示す。
+    let name: str = match d { .ToggleSide => "左の欄", .ToggleInsp => "右の欄", .ToggleBottom => "下の欄", _ => all[i].name.clone() }
+    m.item(a.word(name), d.clone())
+    if chord(all[i].key) is .Some(k) { m.key(k) }
+    m.enabled(a.can(d))
+    if on is .Some(x) { m.checked(x) }
+}
+
+/// `@` で始まる見出しは、macOS の標準メニューを指す。
+pub fn build(a: penetra.app.App) -> ui.Menu<penetra.app.Do> {
+    let m: ui.Menu<penetra.app.Do> = ui.Menu.new()
+    group(mut m, a, "@app", [[.Settings]])
+    group(mut m, a, if a.english() { "File" } else { "ファイル" }, [[.OpenFolder, .Demo, .ResetDemo], [.PickFile, .Save, .CloseHere], [.Import, .Export]])
+    group(mut m, a, "@edit", [[.Find, .FindNext, .SearchAll]])
+    group(mut m, a, "修正", [
+        [.VerifyBefore, .Edit, .Verify, .Confirm, .Stop], [.NextHunk, .PrevHunk, .AcceptHere, .RejectHere, .AcceptAll, .RevertAll], [.Ask, .Continue]
+    ])
+    group(mut m, a, "指摘", [[.Link, .Unlink], [.Similar, .Split]])
+    group(mut m, a, "@view", [
+        [.ShowSide { tab: .Findings }, .ShowSide { tab: .Files }, .ShowInsp { tab: .Finding }, .ShowInsp { tab: .Proposal }]
+        [.ShowBottom { tab: .Verify }, .ShowBottom { tab: .Problems }, .ShowBottom { tab: .History }]
+        [.ToggleSide, .ToggleInsp, .ToggleBottom], [.Theme, .Language]
+    ])
+    group(mut m, a, "移動", [[.PickSymbol, .Definition, .Explain]])
+    group(mut m, a, "@window", [])
+    group(mut m, a, "@help", [[.PickCommand, .Keys]])
+    move m
+}
+fn group(mut m: ui.Menu<penetra.app.Do>, a: penetra.app.App, name: str, parts: Vec<Vec<penetra.app.Do>>) {
+    m.menu(a.word(name)) { mut m =>
+        let i: u64 = 0
+        for p in parts { if i > 0 { m.line() }; i += 1; for d in p { put(mut m, a, d) } }
+    }
+}
