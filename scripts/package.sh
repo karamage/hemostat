@@ -1,5 +1,5 @@
 #!/bin/sh
-# dist/Penetra.app を作る。固定版の Blood を同梱するので、開発環境のない Mac でも検証まで動く。
+# dist/Penetra.app を作る。Blood は同梱しない。検証とコードの解析には、scripts/setup.sh などで入れた v0.0.27 を使う。
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd -P); cd "$root"
 tc=.toolchain/blood-0.0.27
@@ -11,9 +11,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/blood"
 cp .build/penetra "$app/Contents/MacOS/Penetra"
 cp assets/AppIcon.icns "$app/Contents/Resources/"
 cp THIRD-PARTY-NOTICES.md "$app/Contents/Resources/"
-# APFS の複製を使い、容量と時間を節約する。
-cp -c "$tc/blood" "$app/Contents/Resources/blood/"
-cp -cR "$tc/std-store" "$app/Contents/Resources/blood/"
+# 実行ファイルには Blood の標準ライブラリと ui などが組み込まれているので、ライセンスの全文を添える。
 cp "$tc/LICENSE" "$tc/THIRD-PARTY-NOTICES.md" "$tc/UNICODE-LICENSE.txt" "$app/Contents/Resources/blood/"
 cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
@@ -36,8 +34,6 @@ cat > "$app/Contents/Info.plist" <<P
 P
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 # 配布用の署名はしない。このマシンで動かすための ad-hoc 署名だけを付ける。
-# 同梱の blood は署名し直さない。バイト列が変わると、標準ライブラリの格納庫を読めなくなる。
 codesign --force --sign - "$app" 2>/dev/null
 codesign --verify --strict "$app"
-cmp "$tc/blood" "$app/Contents/Resources/blood/blood"
 echo "ok: $app ($(du -sh "$app" | cut -f1))"

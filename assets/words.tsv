@@ -22,7 +22,7 @@
 後から手で編集した部分と重なるため、戻しませんでした。提案タブで差を確認できます	It overlaps your later edits, so it was not reverted. Compare them in the Proposal tab
 検証を実行中です。「停止」で止められます	Verification is running. Use Stop to end it
 検証する指摘を選んでください	Select a finding to verify
-Blood v0.0.27 が見つかりません。scripts/setup.sh で導入できます	Blood v0.0.27 was not found. Run scripts/setup.sh to install it
+Blood v0.0.27 が見つかりません。scripts/setup.sh で導入してから、Penetra を開き直してください	Blood v0.0.27 was not found. Run scripts/setup.sh to install it, then reopen Penetra
 修正前	Before
 修正後	After
 修正前: {} 件のテストが期待どおりに動いていません	Before the fix: {} tests do not behave as expected

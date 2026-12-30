@@ -224,6 +224,18 @@ test "信頼していないフォルダでは、開いても検証を押して�
     }
 }
 
+test "Blood がなければ、何も実行せず、入れ方を伝える。コードと指摘は読める" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.a = open("/state", .None, "", "/me", 1440.0, 900.0)?
+        r.draw()
+        assert r.sees("ログに利用者の連絡先がそのまま出力される") && r.code().contains("pub fn line")
+        r.press("cmd+enter")
+        assert r.sees("Blood v0.0.27 が見つかりません") && r.sees("開き直してください")
+        assert r.a.job is .None && !r.a.out.any({ e => e is .Run { .. } })
+    }
+}
+
 test "依頼の途中で開いた画面から、返答が焦点を奪わない" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let r = rig(1440.0, 900.0)?

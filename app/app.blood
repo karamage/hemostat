@@ -673,7 +673,7 @@ priv fn App.verify(mut a: App, phase0: pen.session.Phase) needs { std.sys.Fs, st
     if a.job is .Some(_) { a.say("検証を実行中です。「停止」で止められます", .Info); return }
     if a.s.selected.is_empty() { a.say("検証する指摘を選んでください", .Info); return }
     if !a.s.trusted { a.open_modal(.Trust); return }
-    if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。scripts/setup.sh で導入できます", .Bad); return }
+    if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。scripts/setup.sh で導入してから、Penetra を開き直してください", .Bad); return }
     let key = a.s.selected.clone()
     let phase = phase0
     if phase is .After { if a.s.peek(key) is .Some(w) { if a.s.works[w].before is .None { phase = .Before } } else { phase = .Before } }

@@ -46,10 +46,11 @@ fn find_blood(me: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process }
     let list: Vec<str> = []
     if std.sys.Env.var_non_empty("PENETRA_BLOOD") is .Some(p) { list.push(p.clone()) }
     let base: str = std.path.parent(me) ?? "/"
-    list.push(std.path.join(std.path.parent(base) ?? "/", "Resources/blood/blood"))
-    // 開発中は、リポジトリの中にある固定版を使う。
+    // リポジトリの中で動かすとき（dist/ のアプリを含む）は、scripts/setup.sh が入れた固定版を使う。
     let up = base.clone()
     for _ in 0u64..5u64 { list.push(std.path.join(up, ".toolchain/blood-0.0.27/blood")); up = std.path.parent(up) ?? "/" }
+    // Finder から開くと PATH に ~/.blood/bin が入らないので、Blood の公式の導入先は直接見る。
+    if std.sys.Env.var_non_empty("HOME") is .Some(h) { list.push(std.path.join(h, ".blood/toolchains/v0.0.27/blood")) }
     for p in (std.sys.Env.var("PATH") ?? "").split(":") { if !p.is_empty() { list.push(std.path.join(p, "blood")) } }
     for p in list { if pen.paths.exists(p) && right_version(p) { return p.clone() } }
     ""
