@@ -148,7 +148,7 @@ fn App.check_contract(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
     if a.job is .Some(_) { a.say("検証を実行中です。「停止」で止められます", .Info); return }
     if a.s.clauses.is_empty() { a.say("採用した要件がまだありません", .Info); return }
     if !a.s.trusted { a.open_modal(.Trust); return }
-    if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。scripts/setup.sh で導入してから、Hemostat を開き直してください", .Bad); return }
+    if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。README の手順で導入してから、Hemostat を開き直してください", .Bad); return }
     let plan = a.s.prepare("", .Contract) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
     a.stop_trial()
     a.job = .Some(a.start_check(move plan))

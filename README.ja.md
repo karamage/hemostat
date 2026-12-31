@@ -100,7 +100,20 @@ Hemostat 自身も Blood v0.0.27 で書かれています。
 
 macOS と Command Line Tools の版は、Blood v0.0.27 が求める条件です。
 
-### 導入と起動
+### アプリをダウンロードする
+
+1. [**Hemostat.dmg**](https://github.com/karamage/hemostat/releases/latest/download/Hemostat.dmg) をダウンロードして開き、Hemostat を「アプリケーション」へドラッグします。Developer ID で署名し、Apple の公証を受けています。
+2. 攻撃やテストの実行に使う Blood v0.0.27 を入れます。
+
+```sh
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.27 --no-default
+```
+
+`--no-default` を付けると、v0.0.27 は `~/.blood/toolchains/` に追加されるだけで、すでに使っている Blood の既定の版は変わりません。
+
+Hemostat を開いたまま Blood を入れたときは、Hemostat を開き直してください。
+
+### ソースからビルドする
 
 このリポジトリのフォルダで実行します。
 
@@ -587,7 +600,7 @@ hemotool diagnose . --verify --trust --strict            # 要件をテストで
 
 | 症状 | 対処 |
 |---|---|
-| 「Blood v0.0.27 が見つかりません」と出る | `scripts/setup.sh` を実行し、Hemostat を開き直します。[探す順](#blood-を探す順)も確かめてください |
+| 「Blood v0.0.27 が見つかりません」と出る | [導入の手順](#アプリをダウンロードする)で Blood を入れ、Hemostat を開き直します。[探す順](#blood-を探す順)も確かめてください |
 | 「package.blood がないため…」と出る | `package.blood` か `workspace.blood` のあるフォルダを開いてください |
 | 「収録済みの提案は、デモの最初の内容にだけ使えます」と出る | メニューバーの「ファイル」から **デモを最初の状態に作り直す** を選びます |
 | 「診断結果が見つかりません」と出る | Strix の結果は、`run.json` と `vulnerabilities.json` のあるフォルダを選びます |
@@ -612,8 +625,10 @@ hemotool diagnose . --verify --trust --strict            # 要件をテストで
 
 ### ほかの Mac へ配れるか
 
-配布には使えません。
-`dist/Hemostat.app` の署名はこの Mac で動かすためのもの（ad-hoc）で、Apple の公証を受けていません。
+[Releases](https://github.com/karamage/hemostat/releases) の DMG を渡してください。
+`scripts/package.sh` で作る `dist/Hemostat.app` の署名はこの Mac で動かすためのもの（ad-hoc）で、Apple の公証を受けていません。
+
+Developer ID の証明書と、notarytool に保存した資格情報があれば、`NOTARY_PROFILE=名前 scripts/release.sh` で署名と公証を済ませた `dist/Hemostat-版.dmg` を作れます。
 
 ## よくある質問
 
