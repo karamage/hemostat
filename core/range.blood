@@ -1,0 +1,48 @@
+/// 同梱デモ「shop」。AI の返答だけを収録してあり、攻撃と修正のテストは利用者のパソコンで本当に動かす。
+namespace hemo.range
+
+pub const DIR: str = "demo/shop"
+pub struct Failed { pub message: str }
+@derive(std.Json) pub struct Reply { pub key: str, pub raw: str }
+
+/// 作業用の写しを用意する。すでにあれば、利用者の編集を残してそのまま使う。
+pub fn install(home: str) -> str needs { std.sys.Fs } fails { Failed } {
+    let dir = std.path.join(home, DIR)
+    if !hemo.paths.exists(std.path.join(dir, "package.blood")) { write(dir)? }
+    move dir
+}
+/// 作り直す。前の写しは消さずに名前を変えて残す。
+pub fn reset(home: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let dir = std.path.join(home, DIR)
+    if hemo.paths.exists(dir) {
+        std.sys.Fs.rename(dir, "${dir}-${std.sys.Clock.wall().ns / 1000000}") catch { std.sys.IoError { .. } => fail Failed { message: "以前のデモを退避できません" } }
+    }
+    write(dir)?
+    move dir
+}
+priv fn write(dir: str) needs { std.sys.Fs } fails { Failed } {
+    for f in FILES {
+        let p = std.path.join(dir, f.0)
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(p) ?? dir)?
+            std.sys.Fs.write_atomic(p, f.1)?
+        } catch { std.sys.IoError { .. } => fail Failed { message: "デモを用意できません: ${dir}" } }
+    }
+}
+
+/// このアプリが用意した写しか。同じ名前のほかのフォルダを、勝手に信頼しない。
+pub fn is_bundled(home: str, root: str) -> bool needs { std.sys.Fs } {
+    let want = std.path.join(home, DIR)
+    let real = std.sys.Fs.resolve(want) catch { std.sys.IoError { .. } => want.clone() }
+    root == want || root == real
+}
+pub fn is_range(s: hemo.session.Session) -> bool { s.root.ends_with("/${DIR}") }
+
+/// 収録済みの返答。`n` は、同じ依頼が何回目か。
+pub fn reply(key: str, n: u64, english: bool) -> Option<str> {
+    let got: Option<Vec<Reply>> = try std.json.decode(if english { REPLIES } else { REPLIES_JA })
+    let .Some(all) = got else { return .None }
+    let k: u64 = 0
+    for r in all { if r.key == key { if k == n { return .Some(r.raw.clone()) }; k += 1 } }
+    .None
+}

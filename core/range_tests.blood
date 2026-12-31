@@ -1,0 +1,43 @@
+/// 同梱デモ、返答の収録、報告書、ネイティブ実行の結果合わせの試験。
+namespace hemo.range
+
+test "同梱デモは用意した場所だけを信頼し、作り直しても前の写しを残す" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let dir = install("/state")?
+        assert is_bundled("/state", dir) && !is_bundled("/state", "/other/demo/shop")
+        std.sys.Fs.write_atomic("${dir}/src/orders.blood", "x")?
+        assert install("/state")? == dir && std.sys.Fs.read_text("${dir}/src/orders.blood")? == "x"
+        let again = reset("/state")?
+        assert std.sys.Fs.read_text("${again}/src/orders.blood")?.contains("can_refund")
+        assert std.sys.Fs.list("/state/demo")?.len() == 2
+    }
+}
+
+test "収録した返答は、依頼の名前と回数で引ける" {
+    assert reply("hunt-0", 0, true) is .Some(_) && reply("hunt-0", 0, false) is .Some(_)
+    assert reply("hunt-0", 9, true) is .None && reply("unknown", 0, true) is .None
+}
+
+test "隔離の中の結果は、VM が断ったテストにだけ当てはめる" {
+    let r = hemo.verify.Result { check: .Passed }
+    let vm = "{\"choices\":[{\"name\":\"a.x\",\"path\":\"p\",\"refusal\":\"host effects require native execution\",\"observation\":null},{\"name\":\"a.y\",\"path\":\"p\",\"refusal\":\"\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: \\\"1\\\" != \\\"2\\\"\"}}],\"refusals\":[{\"name\":\"a.x\",\"why\":\"host effects require native execution\"}],\"passed\":0,\"failed\":1,\"refused\":1,\"ok\":false}"
+    hemo.verify.read_test(mut r, .Exit { code: 1 }, vm, "")
+    assert r.cases.len() == 2 && hemo.verify.refused(r) == 1 && r.tests is .Failed
+    let native = "{\"choices\":[{\"name\":\"a.x\",\"path\":\"p\",\"observation\":{\"stop\":\"Complete\"}},{\"name\":\"a.y\",\"path\":\"p\",\"observation\":{\"stop\":\"Complete\"}}],\"refusals\":[],\"passed\":2,\"failed\":0,\"refused\":0,\"ok\":true}"
+    hemo.verify.read_native(mut r, .Exit { code: 0 }, native, "")
+    // VM で落ちたテストは、ネイティブで通っても落ちたまま。
+    assert r.cases[0].outcome is .Passed && r.cases[1].outcome is .Failed && r.tests is .Failed
+}
+
+test "隔離に阻まれた失敗は、不合格ではなく未実行のままにする" {
+    let r = hemo.verify.Result { check: .Passed }
+    let vm = "{\"choices\":[{\"name\":\"a.x\",\"path\":\"p\",\"refusal\":\"host effects require native execution\",\"observation\":null}],\"refusals\":[],\"passed\":0,\"failed\":0,\"refused\":1,\"ok\":false}"
+    hemo.verify.read_test(mut r, .Exit { code: 1 }, vm, "")
+    let native = "{\"choices\":[{\"name\":\"a.x\",\"path\":\"p\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"IoError: Operation not permitted\"}}],\"refusals\":[],\"passed\":0,\"failed\":1,\"refused\":0,\"ok\":false}"
+    hemo.verify.read_native(mut r, .Exit { code: 1 }, native, "")
+    assert r.cases[0].outcome is .NotRun && !r.passed()
+    let s = hemo.verify.Result { check: .Passed }
+    hemo.verify.read_test(mut s, .Exit { code: 1 }, vm, "")
+    hemo.verify.read_native(mut s, .Stopped, "", "")
+    assert s.outcome() is .Stopped
+}

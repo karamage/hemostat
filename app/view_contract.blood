@@ -6,9 +6,12 @@ pub struct TabItem { label: str, count: u64 = 0, on: bool, key: str, act: hemost
 fn tab_row(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x0: f32, y: f32, max: f32, items: Vec<TabItem>) -> f32 {
     let sum: f32 = 0.0
     for i in items { sum += f.m.width(i.label, 12.0, .Medium) + if i.count > 0 { f.m.width("${i.count}", 11.0, .Regular) + 6.0 } else { 0.0 } }
-    let pad = std.num.clamp((max - sum) / items.len().to_f32(), 8.0, 20.0)
+    // 件数まで入らないほど狭いときは、選んでいる見出しの件数だけを残す。
+    let tight = sum + 8.0 * items.len().to_f32() > max
+    if tight { for i in items { if i.count > 0 && !i.on { sum -= f.m.width("${i.count}", 11.0, .Regular) + 6.0 } } }
+    let pad = std.num.clamp((max - sum) / items.len().to_f32(), 6.0, 20.0)
     let x = x0
-    for i in items { x += tab(mut f, a, t, x, y, hemostat.app.HEAD, i.label, i.count, i.on, i.key, i.act, pad) }
+    for i in items { x += tab(mut f, a, t, x, y, hemostat.app.HEAD, i.label, if tight && !i.on { 0 } else { i.count }, i.on, i.key, i.act, pad) }
     x
 }
 

@@ -252,3 +252,39 @@ pub fn preview(d: hemo.text.Doc, f: FileChange) -> str {
     }
     hemo.text.join_lines(c.lines.view_of(), "\n")
 }
+
+struct Edit { from: u64, to: u64, lines: Vec<str> }
+priv fn edits(base: str, to: str) -> Vec<Edit> {
+    let id: u64 = 1
+    [Edit { from: h.shown_line(), to: h.shown_line() + h.old_lines().len(), lines: h.new_lines() } for h in build(hemo.text.Doc.new(base), to, mut id)]
+}
+/// `base` から `want` への変更を、その後に編集された `now` へ移す。同じ場所が両方で変わっていれば `None`。
+pub fn rebase(base0: str, want0: str, now0: str) -> Option<str> {
+    let base = base0.replace("\r\n", "\n")
+    let now = now0.replace("\r\n", "\n")
+    let want = want0.replace("\r\n", "\n")
+    if base == now { return .Some(move want) }
+    let a = edits(base, want)
+    let b = edits(base, now)
+    let ls = base.split("\n")
+    let out: Vec<str> = []
+    let at: u64 = 0
+    let (i, j) = (0u64, 0u64)
+    while i < a.len() || j < b.len() {
+        let both = i < a.len() && j < b.len()
+        if both {
+            let same = a[i].from == b[j].from && a[i].to == b[j].to && a[i].lines == b[j].lines
+            let apart = a[i].to <= b[j].from || b[j].to <= a[i].from
+            if !same && !apart { return .None }
+            if same { j += 1 }
+        }
+        let mine = i < a.len() && (j >= b.len() || a[i].from < b[j].from || a[i].from == b[j].from && a[i].to <= b[j].to)
+        let e = if mine { Edit { from: a[i].from, to: a[i].to, lines: a[i].lines.clone() } } else { Edit { from: b[j].from, to: b[j].to, lines: b[j].lines.clone() } }
+        if mine { i += 1 } else { j += 1 }
+        while at < e.from && at < ls.len() { out.push(ls[at].clone()); at += 1 }
+        for l in e.lines { out.push(l.clone()) }
+        at = std.num.max(at, e.to)
+    }
+    while at < ls.len() { out.push(ls[at].clone()); at += 1 }
+    .Some(std.text.join(out, "\n"))
+}

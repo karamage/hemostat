@@ -39,7 +39,7 @@ try:
 
     # デモを一度起動して同梱コードを書き出し、それを元に合成プロジェクトを作る。
     seed = base / "seed"; (base / "empty.txt").write_text("lang ja\n")
-    subprocess.run([APP, "--script", str(base / "empty.txt")], env={**os.environ, "HEMOSTAT_HOME": str(seed)}, check=True, capture_output=True, timeout=60)
+    subprocess.run([APP, "--at-code", "--script", str(base / "empty.txt")], env={**os.environ, "HEMOSTAT_HOME": str(seed)}, check=True, capture_output=True, timeout=60)
     proj = base / "proj"; shutil.copytree(seed / "demo/contacts", proj)
     run = next((proj / "strix_runs").iterdir()); vf = run / "vulnerabilities.json"
     v = json.loads(vf.read_text())
@@ -67,7 +67,7 @@ print('<reason>確認済みにしました</reason><edit path="src/log_tests.blo
     (home / "settings.json").write_text(json.dumps({"dark": True, "engine": "Command", "port": 1234, "model": "", "command": f"python3 {model}", "consent": True}))
     def app(name, text):
         p = base / f"{name}.txt"; p.write_text("lang ja\n" + text)
-        r = subprocess.run([APP, "--script", str(p), str(proj)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=120)
+        r = subprocess.run([APP, "--at-code", "--script", str(p), str(proj)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
     code, out = app("open", f"import {run}\nwait\nkey cmd+4\nkey pgdn\nkey pgdn\nkey enter\nsleep 300\nreport\n")
@@ -106,7 +106,7 @@ print('<reason>確認済みにしました</reason><edit path="src/log_tests.blo
     was = digest(p2); (base / "prompt.txt").unlink(missing_ok=True)
     def app2(name, text):
         p = base / f"{name}.txt"; p.write_text("lang ja\n" + text)
-        r = subprocess.run([APP, "--script", str(p), str(p2)], env={**os.environ, "HEMOSTAT_HOME": str(h2)}, capture_output=True, text=True, timeout=120)
+        r = subprocess.run([APP, "--at-code", "--script", str(p), str(p2)], env={**os.environ, "HEMOSTAT_HOME": str(h2)}, capture_output=True, text=True, timeout=120)
         return r.returncode, r.stdout + r.stderr
     code, out = app2("sarif", f"import {p2 / 'scan.sarif'}\nwait\nreport\n" + "key cmd+1\nkey down\nwait\nabsent OUTSIDE_CONTENT\nreport\n" * 5)
     check(code == 0 and "OUTSIDE_CONTENT" not in out, f"SARIF が指す領域外のファイルを開かない (exit {code}) {out[-200:] if code else ''}")

@@ -1,0 +1,53 @@
+/// AI が書いた証明テストを、OS の隔離（macOS の sandbox-exec）の中で動かす。
+/// 通信できない。書けるのは写しと専用の置き場だけ。ホームのファイルは読めない。起動できるのは Blood と clang だけ。
+namespace hemo.cage
+
+pub const TOOL: str = "/usr/bin/sandbox-exec"
+
+pub struct Cage {
+    /// Blood の実体がある場所
+    pub blood: str
+    /// 書いてよい場所。すべてシンボリックリンクを解いたパス
+    pub open: Vec<str>
+    /// 隔離の中の HOME
+    pub home: str
+}
+
+/// 隔離を使えるか。使えなければ、証明テストは OS に触れない VM だけで動かす。
+pub fn ready() -> bool needs { std.sys.Fs } { hemo.paths.exists(TOOL) }
+
+/// 置き場を作り、パスを実体に直す。
+pub fn build(blood: str, area: str, open: Vec<str>) -> Cage needs { std.sys.Fs } fails { std.sys.IoError } {
+    let home = std.path.join(area, "cage-home")
+    std.sys.Fs.make_dir_all(home)?
+    let c = Cage { blood: std.sys.Fs.resolve(blood)?, open: [], home: std.sys.Fs.resolve(home)? }
+    for p in open { std.sys.Fs.make_dir_all(p)?; c.open.push(std.sys.Fs.resolve(p)?) }
+    c.open.push(c.home.clone())
+    move c
+}
+
+priv fn quoted(p: str) -> str { "\"${p.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+priv fn none_of(paths: Vec<str>, kind: str) -> str { std.text.join(["(require-not (${kind} ${quoted(p)}))" for p in paths], " ") }
+
+pub fn profile(c: Cage, user_home: str) -> str {
+    let tools = std.path.parent(c.blood) ?? "/"
+    let out = "(version 1)\n(allow default)\n(deny network*)\n"
+    out.push("(deny file-write* (require-all ${none_of(c.open, "subpath")} ${none_of(["/dev/null", "/dev/tty", "/dev/dtracehelper"], "literal")}))\n")
+    let read = c.open.clone()
+    read.push(tools.clone())
+    if !user_home.is_empty() { out.push("(deny file-read-data (require-all (subpath ${quoted(user_home)}) ${none_of(read, "subpath")} (vnode-type REGULAR-FILE)))\n") }
+    let run = read.clone()
+    run.push("/Library/Developer")
+    run.push("/Applications/Xcode.app")
+    out.push("(deny process-exec* (require-all ${none_of(run, "subpath")} ${none_of(["/usr/bin/env", "/usr/bin/clang", "/usr/bin/xcrun"], "literal")}))\n")
+    // 時間切れの子だけは止められるようにする。
+    out.push("(deny signal)\n(allow signal (target same-sandbox))\n")
+    move out
+}
+
+/// 隔離の中で Blood を動かすための、プログラム名と引数。環境変数は引き継がない。
+pub fn wrap(c: Cage, user_home: str, args: Vec<str>) -> (str, Vec<str>) {
+    let out: Vec<str> = ["-p".clone(), profile(c, user_home), "/usr/bin/env".clone(), "-i".clone(), "PATH=/usr/bin:/bin".clone(), "HOME=${c.home}", "TMPDIR=${c.home}", "BLOOD_CACHE_DIR=${c.home}/cache", c.blood.clone()]
+    for a in args { out.push(a.clone()) }
+    (TOOL.clone(), move out)
+}

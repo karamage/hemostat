@@ -1,0 +1,86 @@
+quality/tools/offline.sh: line 25: 18513 Killed: 9               sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2> /dev/null
+quality/tools/offline.sh: line 26: 18527 Killed: 9               sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2> /dev/null
+3: 画面にありません: 2 / 3 tests passed
+Attack this code before you ship it
+AI looks for weaknesses and really attacks them in a local copy. Only attacks that
+succeed are reported, each with a fix checked to stop the attack where one was found.
+Start pentest
+⌥⌘P
+AI replies are recorded. The attack and fix tests really run on this computer.
+Only an isolated copy is attacked. It has no network access and never touches live systems or your other files.
+Attack surface
+Functions 10 · entry points 10 · risky operations 9. Most important first.
+shop.invoices.download
+Files, Fallback on failure
+Not examined
+shop.orders.can_refund
+Auth decisions
+Not examined
+shop.orders.can_view
+Auth decisions
+Not examined
+shop.pages.after_payment
+Handles URLs
+Not examined
+shop.pages.greeting
+Builds HTML
+Not examined
+shop.pages.search_page
+Builds HTML
+Not examined
+shop.orders.refund
+Bounds and overflow
+Not examined
+shop.invoices.file_name
+Takes outside input
+Not examined
+shop.pages.escape
+Takes outside input
+Not examined
+shop.main
+Writes logs or terminal output
+Not examined
+Weaknesses whose attack succeeded appear here.
+Guesses are never counted as Proven.
+Pentest
+Check
+Findings
+Rules
+Files
+Search
+Access
+Not attacked yet
+Start pentest
+shop
+Bundled demo (synthetic data)
+Open a file
+Settings
+Find a command
+Open a folder
+Import results
+Save
+Pentest
+→
+Check before the fix
+→
+Set rules
+→
+Compare fixes
+→
+Propose
+→
+Verify the fix
+→
+Mark as confirmed
+→
+Export the record
+Pentest
+main.blood
+Blood v0.0.27
+Nothing leaves this Mac
+日本語
+Ln 1, Col 1
+Select a finding to verify
+
+ls: /var/folders/kv/qv100tr92dq_4077xk1srm2c0000gn/T/tmp.MiXLVm4qYL/state/demo/contacts/hemostat-reports: No such file or directory
+0 件の記録

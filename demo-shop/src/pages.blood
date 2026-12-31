@@ -1,0 +1,11 @@
+/// Pages and redirects.
+namespace shop.pages
+
+pub fn escape(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+pub fn greeting(name: str) -> str { "<p>Welcome back, ${escape(name)}</p>" }
+
+pub fn search_page(query: str, hits: u64) -> str { "<h1>${hits} results for ${query}</h1>" }
+
+/// Where to send the customer after payment.
+pub fn after_payment(next: str) -> str { if next.starts_with("https://shop.example.test") { next.clone() } else { "https://shop.example.test/thanks" } }

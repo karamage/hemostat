@@ -130,3 +130,15 @@ test "1 行の中の違いを、離れた部分ごとに示す" {
     assert differs("同じ", "同じ").is_empty()
     assert differs("abc", "").len() == 1
 }
+
+test "離れた場所の編集を残したまま、変更を移す" {
+    let base = "a\nb\nc\nd\ne\n"
+    assert rebase(base, "a\nB\nc\nd\ne\n", "a\nb\nc\nd\nE\nf\n") == .Some("a\nB\nc\nd\nE\nf\n".clone())
+    assert rebase(base, "a\nB\nc\nd\ne\n", base) == .Some("a\nB\nc\nd\ne\n".clone())
+    assert rebase(base, "a\nB\nc\nd\ne\n", "a\nB\nc\nD\ne\n") == .Some("a\nB\nc\nD\ne\n".clone())
+    assert rebase(base, "0\na\nb\nc\nd\ne\n", "a\nb\nc\nd\n") == .Some("0\na\nb\nc\nd\n".clone())
+}
+test "同じ行が別々に変わっていれば、移さない" {
+    assert rebase("a\nb\nc\n", "a\nB\nc\n", "a\nX\nc\n") is .None
+    assert rebase("a\nb\nc\n", "a\nc\n", "a\nX\nc\n") is .None
+}

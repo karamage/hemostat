@@ -27,7 +27,7 @@ def script(seed):
 def run(home, text, stop_after=None):
     path = home.with_suffix(".txt")
     path.write_text(text)
-    p = subprocess.Popen([APP, "--script", str(path)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    p = subprocess.Popen([APP, "--at-code", "--script", str(path)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     if stop_after is not None:
         seen = b""
         count, extra = stop_after

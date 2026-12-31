@@ -1,0 +1,6 @@
+/// Bundled demo: a fictional online shop with weaknesses planted for a penetration test. All names and values are synthetic.
+Package {
+    name: "shop"
+    entry: "shop.main"
+    src: "src"
+}

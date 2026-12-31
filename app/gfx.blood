@@ -129,7 +129,7 @@ pub struct Frame<A> {
     /// 変換候補の窓を出す位置
     pub caret: Option<R> = .None
     /// 各欄をどこまで送れるか。0 重ねる画面、1 左、2 右、3 下
-    pub limits: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub limits: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
 }
 pub fn frame<A>(w: f32, h: f32, move m: Metrics) -> Frame<A> { Frame { w, h, m, layers: [[], [], [], [], [], []] } }
 

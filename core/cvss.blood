@@ -1,0 +1,51 @@
+/// CVSS 3.1 の基本値。AI には指標だけを選ばせ、点数はここで計算する。
+namespace hemo.cvss
+
+pub const ORDER: [str; 8] = ["AV", "AC", "PR", "UI", "S", "C", "I", "A"]
+priv const ALLOWED: [str; 8] = ["NALP", "LH", "NLH", "NR", "UC", "HLN", "HLN", "HLN"]
+
+/// 並びと値を整えたベクトル。足りない指標や知らない値があれば読まない。
+pub fn read(s: str) -> Option<str> {
+    let got: Vec<str> = ["".clone() for _ in ORDER]
+    for p in s.trim().split("/") {
+        let kv = p.split(":")
+        if kv.len() != 2 { continue }
+        if kv[0] == "CVSS" { continue }
+        let .Some(i) = ORDER.find_index({ k => k == kv[0] }) else { return .None }
+        if kv[1].len() != 1 || !ALLOWED[i].contains(kv[1]) { return .None }
+        got[i] = kv[1].clone()
+    }
+    if got.any({ x => x.is_empty() }) { return .None }
+    let out = "CVSS:3.1"
+    for i in 0..ORDER.len() { out.push("/${ORDER[i]}:${got[i]}") }
+    .Some(move out)
+}
+priv fn at(v: str, name: str) -> u8 { let k = "/${name}:"; if hemo.find(v, k) is .Some(i) { v.byte(i + k.len()) } else { 'N' } }
+priv fn loss(b: u8) -> f64 { if b == 'H' { 0.56 } else if b == 'L' { 0.22 } else { 0.0 } }
+
+/// 基本値の 10 倍。9.8 なら 98。
+pub fn score(v: str) -> u64 {
+    let wide = at(v, "S") == 'C'
+    let iss = 1.0 - (1.0 - loss(at(v, "C"))) * (1.0 - loss(at(v, "I"))) * (1.0 - loss(at(v, "A")))
+    let impact = 6.42 * iss
+    if wide {
+        let p = 1.0
+        for _ in 0u64..15u64 { p *= iss - 0.02 }
+        impact = 7.52 * (iss - 0.029) - 3.25 * p
+    }
+    if impact <= 0.0 { return 0 }
+    let av = match at(v, "AV") { 'N' => 0.85, 'A' => 0.62, 'L' => 0.55, _ => 0.2 }
+    let ac = if at(v, "AC") == 'L' { 0.77 } else { 0.44 }
+    let pr = match at(v, "PR") { 'N' => 0.85, 'L' => if wide { 0.68 } else { 0.62 }, _ => if wide { 0.5 } else { 0.27 } }
+    let ui = if at(v, "UI") == 'N' { 0.85 } else { 0.62 }
+    let raw = impact + 8.22 * av * ac * pr * ui
+    if wide { raw *= 1.08 }
+    if raw > 10.0 { raw = 10.0 }
+    // 仕様どおり、小数第 1 位へ切り上げる。誤差は 10 万分の 1 で丸めておく。
+    let n = (raw * 100000.0).round().to_u64()
+    if n % 10000 == 0 { n / 10000 } else { n / 10000 + 1 }
+}
+pub fn severity(tenths: u64) -> hemo.finding.Severity {
+    if tenths >= 90 { .Critical } else if tenths >= 70 { .High } else if tenths >= 40 { .Medium } else if tenths > 0 { .Low } else { .Info }
+}
+pub fn show(tenths: u64) -> str { "${tenths / 10}.${tenths % 10}" }

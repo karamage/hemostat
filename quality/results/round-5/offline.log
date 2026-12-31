@@ -1,0 +1,4 @@
+quality/tools/offline.sh: line 25: 34144 Killed: 9               sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2> /dev/null
+quality/tools/offline.sh: line 26: 34145 Killed: 9               sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2> /dev/null
+2 件の記録
+ok: 外部通信なしで完走

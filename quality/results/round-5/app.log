@@ -1,0 +1,4 @@
+query-v2 test scope=reaching
+hemostat.app.でたらめな操作でも、落ちず、枠を外れず、焦点を失わない (depth 0, Direct) native
+  pass cases=8
+ok listed=0 picked=61 executed=61 passed=61 failed=0 skipped=0 refused=0

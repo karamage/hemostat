@@ -1,0 +1,33 @@
+/// 弱点の分類。CWE の番号を、近いものどうしの「系統」にまとめる。
+namespace hemo.weakness
+
+pub struct Kind { pub cwe: u64, pub family: u64, pub label: str }
+
+pub fn all() -> Vec<Kind> {
+    [
+        Kind { cwe: 22, family: 22, label: "パストラバーサル" }, Kind { cwe: 23, family: 22, label: "パストラバーサル" }, Kind { cwe: 36, family: 22, label: "パストラバーサル" }, Kind { cwe: 73, family: 22, label: "ファイル名を外部から操作できる" }, Kind { cwe: 158, family: 20, label: "NUL 文字の混入" }
+        Kind { cwe: 78, family: 78, label: "コマンドの差し込み" }, Kind { cwe: 77, family: 78, label: "コマンドの差し込み" }, Kind { cwe: 88, family: 78, label: "引数の差し込み" }
+        Kind { cwe: 89, family: 89, label: "SQL の差し込み" }, Kind { cwe: 943, family: 89, label: "問い合わせの差し込み" }
+        Kind { cwe: 79, family: 79, label: "HTML への差し込み（XSS）" }, Kind { cwe: 80, family: 79, label: "HTML への差し込み（XSS）" }, Kind { cwe: 116, family: 116, label: "出力のエスケープ漏れ" }, Kind { cwe: 74, family: 116, label: "差し込み" }, Kind { cwe: 91, family: 116, label: "XML への差し込み" }, Kind { cwe: 1236, family: 1236, label: "CSV の数式の差し込み" }
+        Kind { cwe: 113, family: 93, label: "ヘッダーへの改行の差し込み" }, Kind { cwe: 93, family: 93, label: "改行の差し込み" }, Kind { cwe: 117, family: 117, label: "ログの偽造" }
+        Kind { cwe: 601, family: 601, label: "外部サイトへの転送" }, Kind { cwe: 918, family: 918, label: "内部への接続（SSRF）" }, Kind { cwe: 939, family: 601, label: "危険な URL の許可" }
+        Kind { cwe: 532, family: 200, label: "ログへの秘密の出力" }, Kind { cwe: 209, family: 200, label: "エラー文からの漏えい" }, Kind { cwe: 200, family: 200, label: "情報の漏えい" }, Kind { cwe: 359, family: 200, label: "個人情報の漏えい" }, Kind { cwe: 312, family: 312, label: "秘密の平文での保存" }, Kind { cwe: 522, family: 312, label: "資格情報の保護不足" }, Kind { cwe: 256, family: 312, label: "パスワードの平文での保存" }, Kind { cwe: 798, family: 798, label: "埋め込まれた秘密" }
+        Kind { cwe: 862, family: 862, label: "権限の確認漏れ" }, Kind { cwe: 863, family: 862, label: "権限の確認の誤り" }, Kind { cwe: 639, family: 862, label: "他人のデータへのアクセス（IDOR）" }, Kind { cwe: 284, family: 862, label: "アクセス制御の不備" }, Kind { cwe: 285, family: 862, label: "権限の確認の誤り" }, Kind { cwe: 269, family: 862, label: "権限の昇格" }, Kind { cwe: 276, family: 862, label: "既定の権限が強すぎる" }, Kind { cwe: 732, family: 862, label: "権限の設定の誤り" }, Kind { cwe: 266, family: 862, label: "権限の割り当ての誤り" }
+        Kind { cwe: 287, family: 287, label: "認証の不備" }, Kind { cwe: 306, family: 287, label: "認証の確認漏れ" }, Kind { cwe: 307, family: 307, label: "試行回数の制限不足" }, Kind { cwe: 613, family: 613, label: "期限切れの不備" }, Kind { cwe: 384, family: 613, label: "セッションの固定" }, Kind { cwe: 521, family: 521, label: "弱いパスワードの許可" }, Kind { cwe: 640, family: 287, label: "パスワード再設定の不備" }, Kind { cwe: 352, family: 352, label: "リクエストの偽造（CSRF）" }
+        Kind { cwe: 345, family: 347, label: "真正性の確認不足" }, Kind { cwe: 347, family: 347, label: "署名の検証不足" }, Kind { cwe: 354, family: 347, label: "改ざんの確認不足" }, Kind { cwe: 294, family: 294, label: "再送による攻撃" }, Kind { cwe: 208, family: 208, label: "時間差による漏えい" }
+        Kind { cwe: 327, family: 327, label: "弱い暗号" }, Kind { cwe: 328, family: 327, label: "弱いハッシュ" }, Kind { cwe: 916, family: 327, label: "弱いパスワードハッシュ" }, Kind { cwe: 326, family: 327, label: "鍵の強度不足" }, Kind { cwe: 330, family: 330, label: "予測できる乱数" }, Kind { cwe: 338, family: 330, label: "予測できる乱数" }, Kind { cwe: 340, family: 330, label: "予測できる識別子" }
+        Kind { cwe: 20, family: 20, label: "入力の検証不足" }, Kind { cwe: 1284, family: 20, label: "数量の検証不足" }, Kind { cwe: 1287, family: 20, label: "型の検証不足" }, Kind { cwe: 179, family: 180, label: "検査の順序の誤り" }, Kind { cwe: 180, family: 180, label: "正規化の前に検査している" }, Kind { cwe: 174, family: 180, label: "二重の復号" }, Kind { cwe: 178, family: 178, label: "大文字と小文字の扱いの誤り" }, Kind { cwe: 185, family: 20, label: "照合の誤り" }, Kind { cwe: 183, family: 20, label: "許可リストの誤り" }, Kind { cwe: 184, family: 20, label: "拒否リストの漏れ" }, Kind { cwe: 1021, family: 1021, label: "画面の重ね合わせ" }
+        Kind { cwe: 248, family: 248, label: "外部の入力で停止する" }, Kind { cwe: 125, family: 248, label: "範囲外の読み取り" }, Kind { cwe: 129, family: 248, label: "番号の範囲の確認漏れ" }, Kind { cwe: 190, family: 248, label: "桁あふれ" }, Kind { cwe: 191, family: 248, label: "引き算の桁あふれ" }, Kind { cwe: 617, family: 248, label: "外部の入力で停止する" }, Kind { cwe: 369, family: 248, label: "0 での割り算" }, Kind { cwe: 754, family: 248, label: "例外的な状況の確認漏れ" }, Kind { cwe: 787, family: 248, label: "範囲外の書き込み" }, Kind { cwe: 193, family: 193, label: "境界の 1 つ違い" }
+        Kind { cwe: 400, family: 400, label: "資源の使いすぎ" }, Kind { cwe: 770, family: 400, label: "上限のない割り当て" }, Kind { cwe: 789, family: 400, label: "過大なメモリの確保" }, Kind { cwe: 835, family: 400, label: "終わらない繰り返し" }, Kind { cwe: 1333, family: 400, label: "重い照合" }, Kind { cwe: 407, family: 400, label: "計算量の悪用" }
+        Kind { cwe: 280, family: 862, label: "権限不足の扱いの誤り" }, Kind { cwe: 1188, family: 636, label: "安全でない既定値" }, Kind { cwe: 176, family: 248, label: "Unicode の扱いの誤り" }, Kind { cwe: 135, family: 248, label: "文字数とバイト数の取り違え" }
+        Kind { cwe: 636, family: 636, label: "失敗時に安全側へ倒れない" }, Kind { cwe: 755, family: 636, label: "失敗の扱いの誤り" }, Kind { cwe: 252, family: 636, label: "結果の確認漏れ" }, Kind { cwe: 391, family: 636, label: "失敗の見落とし" }, Kind { cwe: 840, family: 840, label: "業務ロジックの誤り" }, Kind { cwe: 841, family: 840, label: "手順の強制漏れ" }, Kind { cwe: 837, family: 840, label: "同じ操作の重複の防止漏れ" }, Kind { cwe: 799, family: 840, label: "実行回数の制限漏れ" }, Kind { cwe: 682, family: 840, label: "計算の誤り" }, Kind { cwe: 367, family: 362, label: "確認と使用の間の競合" }, Kind { cwe: 362, family: 362, label: "競合" }
+        Kind { cwe: 1004, family: 614, label: "Cookie の保護属性の不足" }, Kind { cwe: 614, family: 614, label: "Cookie の保護属性の不足" }, Kind { cwe: 1275, family: 614, label: "Cookie の保護属性の不足" }, Kind { cwe: 502, family: 502, label: "信頼できないデータの復元" }, Kind { cwe: 915, family: 915, label: "項目の一括代入" }, Kind { cwe: 942, family: 942, label: "緩すぎる CORS" }, Kind { cwe: 346, family: 942, label: "送信元の確認の誤り" }, Kind { cwe: 295, family: 295, label: "証明書の検証不足" }, Kind { cwe: 319, family: 319, label: "平文での通信" }, Kind { cwe: 434, family: 434, label: "危険なファイルの受け入れ" }
+    ]
+}
+pub fn label(cwe: u64) -> str { for k in all() { if k.cwe == cwe { return k.label.clone() } }; "その他の弱点" }
+/// 登録していない番号は、番号そのものを系統にする。
+pub fn family(cwe: u64) -> u64 { for k in all() { if k.cwe == cwe { return k.family } }; cwe }
+/// 停止すること自体が弱点の現れになる系統か。
+pub fn traps(cwe: u64) -> bool { let f = family(cwe); f == 248 || f == 400 || f == 20 || f == 193 || f == 840 || f == 180 }
+/// 終わらないこと自体が弱点の現れになる系統か。
+pub fn hangs(cwe: u64) -> bool { family(cwe) == 400 }

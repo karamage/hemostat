@@ -1,0 +1,31 @@
+/// 1 回分の検査の進み具合。型検査に通ればテストへ進む。プログラムの起動は呼び出し側が行う。
+namespace hemo.probe
+
+pub struct Probe {
+    pub dir: str
+    pub db: str
+    pub only: str = ""
+    pub native: bool = false
+    pub testing: bool = false
+    pub result: hemo.verify.Result
+}
+
+/// 証明テストを動かす準備。写しと隔離の両方がそろわなければ、実際の OS に触れうる方式では動かさない。
+pub fn open(dir: str, t: hemo.pentest.Trial, area: str) -> Probe {
+    Probe { dir: dir.clone(), db: std.path.join(area, "db-pentest"), only: t.only.clone(), native: t.native, result: hemo.verify.Result { toolchain: "Blood v0.0.27", commands: ["blood --json check"] } }
+}
+pub fn Probe.args(p: Probe) -> Vec<str> {
+    if !p.testing { return hemo.verify.check_args(p.db) }
+    let v: Vec<str> = ["--db".clone(), p.db.clone(), "--json".clone(), "test".clone(), "--engine".clone(), if p.native { "native" } else { "vm" }, "--timeout".clone(), "10".clone()]
+    if !p.only.is_empty() { v.push(p.only.clone()) }
+    move v
+}
+/// 出力を読む。まだ続きがあれば true。
+pub fn Probe.took(mut p: Probe, end: hemo.verify.End, out: str, err: str) -> bool {
+    if p.testing { hemo.verify.read_test(mut p.result, end, out, err); return false }
+    hemo.verify.read_check(mut p.result, end, out, err)
+    if !(p.result.check is .Passed) { return false }
+    p.testing = true
+    p.result.commands.push("blood --json test --engine ${if p.native { "native" } else { "vm" }}")
+    true
+}

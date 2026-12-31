@@ -12,10 +12,14 @@ step core env BLOOD_NO_VERDICT_CACHE=1 BLOOD_JOBS=4 scripts/blood.sh test core &
 step random scripts/seeds.sh app でたらめな操作 1000 &
 # 種は回ごとに変える。同じ 100 通りを 2 度通すだけにしない。
 step kill python3 quality/tools/kill.py 100 $((n * 1000 + 1)) & wait
-{ step screens python3 quality/tools/screens.py; step auto python3 quality/tools/auto.py; } &
+# 画面の検査は、中で攻撃と修正のテストを何本も動かす。ほかと重ねると時間切れになるので、先に単独で通す。
+step screens python3 quality/tools/screens.py
+step auto python3 quality/tools/auto.py &
 step offline quality/tools/offline.sh "$app" &
 { step contract env HEMOSTAT_APP="$root/$app" python3 quality/tools/contract.py; step diagnosis env HEMOSTAT_APP="$root/$app" python3 quality/tools/diagnosis.py; } &
 step untrusted env HEMOSTAT_APP="$app" python3 quality/tools/untrusted.py & wait
+# 隔離の対照は一時フォルダで実際に書き込み、接続する。ほかの検査とは重ねない。
+step pentest python3 quality/tools/pentest.py
 bad=0
 for f in "$out"/*.rc; do c=$(cat "$f"); b=$(basename "$f" .rc); [ "$c" = 0 ] || bad=1; echo "$b: exit $c  $(grep -v '^ *$' "$out/$b.log" | tail -1 | cut -c1-200)"; done | tee "$out/summary.txt"
 grep -q 'exit [1-9]' "$out/summary.txt" && exit 1; echo "round $n: ok" | tee -a "$out/summary.txt"

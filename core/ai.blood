@@ -47,10 +47,10 @@ pub struct Ask {
 
 pub struct Prompt { pub system: str, pub user: str }
 
-priv const GUIDE: str = "Blood v0.0.27 quick reference (it is NOT Rust/Swift; follow this exactly):\n- One `namespace a.b` line per file. No imports: use full paths (`std.text.trim`) . No semicolons needed. Comments are `//` only.\n- `let x = 1` is mutable. Shadowing in the same scope is an error. Integer types are u8..u64,i8..i64; no implicit conversion: `x.to_u64()`. Lengths and indexes are u64. `+ - *` trap on overflow, so guard subtraction.\n- `fn f(a: str, mut v: Vec<u64>, move s: str) -> R needs { std.sys.Fs } fails { MyError } { ... }`. The last expression is the result. Parameters are borrowed: return `a.clone()` to return an owned copy. Call a mut parameter as `f(mut v)`; methods take it as `v.push(x)`.\n- Errors: `struct MyError { why: str }`, `fail MyError { why: \"x\" }`, `expr?` propagates, `expr ?? fallback`, `expr catch { MyError { .. } => fallback }`. `needs`/`fails` must be declared on every function that uses them.\n- `Option<T>`: `.Some(x)` / `.None`; `if o is .Some(x) { } else { }`; `let .Some(x) = o else { return y }`; `o ?? d` works for Option too. `match e { .A => 1, .B { x } => x, _ => 0 }`.\n- Strings are UTF-8 `str`: interpolation `\"a=$${e.b}\"`; there is no `+`: build with `let out = \"\"` then `out.push(\"text\")`. `s.len()` is bytes, `s.byte(i)` is u8, `s[a..b]` slices bytes on character boundaries (use `.clone()` to store a slice as str). Byte literals: `'@'`. Helpers: `s.find(\"@\")` fails std.NotFound (use `s.find(\"@\") ?? s.len()`), `s.contains(x)`, `s.starts_with(x)`, `s.ends_with(x)`, `s.split(\",\")` -> Vec<str>, `std.text.join(parts, \",\")`, `s.replace(a, b)`, `s.trim()`, `s.is_empty()`, `std.text.repeat(\"*\", n)`, `std.text.parse_u64(s)` fails, `std.text.ascii_lower_str(s)`, `std.text.floor_char_boundary(s, i)`, `std.text.eq_ignore_ascii_case(a, b)`, `std.text.is_ascii_digit(b)`, `std.text.is_ascii_alnum(b)`, `out.push_byte(b)` for ASCII bytes (b < 128).\n- Loops: `for x in v { }`, `for i in 0..n { }`, `while c { }`. No ternary: `if c { a } else { b }`. No `++`, no `&`, no `::`, no `return` needed at the end, no `var`/`const` inside functions.\n- `Vec<T>`: `let v: Vec<u64> = []`, `v.push(x)`, `v.len()`, `v[i]` (traps out of range), `v.get_view(i)` -> Option, `v.contains(x)`, `v.sort()`. Structs: `struct P { x: u64, y: u64 }`, `P { x: 1, y: 2 }`, `P { x: 3, ..p }`. `@derive(Copy, Eq, Show)` goes before struct/enum.\n- `std.num.min(a, b)`, `std.num.max(a, b)`. `if` conditions must not contain an unparenthesized trailing closure.\n"
+const GUIDE: str = "Blood v0.0.27 quick reference (it is NOT Rust/Swift; follow this exactly):\n- One `namespace a.b` line per file. No imports: use full paths (`std.text.trim`) . No semicolons needed. Comments are `//` only.\n- `let x = 1` is mutable. Shadowing in the same scope is an error. Integer types are u8..u64,i8..i64; no implicit conversion: `x.to_u64()`. Lengths and indexes are u64. `+ - *` trap on overflow, so guard subtraction.\n- `fn f(a: str, mut v: Vec<u64>, move s: str) -> R needs { std.sys.Fs } fails { MyError } { ... }`. The last expression is the result. Parameters are borrowed: return `a.clone()` to return an owned copy. Call a mut parameter as `f(mut v)`; methods take it as `v.push(x)`.\n- Errors: `struct MyError { why: str }`, `fail MyError { why: \"x\" }`, `expr?` propagates, `expr ?? fallback`, `expr catch { MyError { .. } => fallback }`. `needs`/`fails` must be declared on every function that uses them.\n- `Option<T>`: `.Some(x)` / `.None`; `if o is .Some(x) { } else { }`; `let .Some(x) = o else { return y }`; `o ?? d` works for Option too. `match e { .A => 1, .B { x } => x, _ => 0 }`.\n- Strings are UTF-8 `str`: interpolation `\"a=$${e.b}\"`; there is no `+`: build with `let out = \"\"` then `out.push(\"text\")`. `s.len()` is bytes, `s.byte(i)` is u8, `s[a..b]` slices bytes on character boundaries (use `.clone()` to store a slice as str). Byte literals: `'@'`. Helpers: `s.find(\"@\")` fails std.NotFound (use `s.find(\"@\") ?? s.len()`), `s.contains(x)`, `s.starts_with(x)`, `s.ends_with(x)`, `s.split(\",\")` -> Vec<str>, `std.text.join(parts, \",\")`, `s.replace(a, b)`, `s.trim()`, `s.is_empty()`, `std.text.repeat(\"*\", n)`, `std.text.parse_u64(s)` fails, `std.text.ascii_lower_str(s)`, `std.text.floor_char_boundary(s, i)`, `std.text.eq_ignore_ascii_case(a, b)`, `std.text.is_ascii_digit(b)`, `std.text.is_ascii_alnum(b)`, `out.push_byte(b)` for ASCII bytes (b < 128).\n- Loops: `for x in v { }`, `for i in 0..n { }`, `while c { }`. No ternary: `if c { a } else { b }`. No `++`, no `&`, no `::`, no `return` needed at the end, no `var`/`const` inside functions.\n- `Vec<T>`: `let v: Vec<u64> = []`, `v.push(x)`, `v.len()`, `v[i]` (traps out of range), `v.get_view(i)` -> Option, `v.contains(x)`, `v.sort()`. Structs: `struct P { x: u64, y: u64 }`, `P { x: 1, y: 2 }`, `P { x: 3, ..p }`. `@derive(Copy, Eq, Show)` goes before struct/enum.\n- `std.num.min(a, b)`, `std.num.max(a, b)`. `if` conditions must not contain an unparenthesized trailing closure.\n"
 
 /// 資料を囲む印。資料そのものから計算するので、資料の書き手は自分の文に正しい印を入れられない。
-priv fn fence_of(a: Ask) -> str {
+fn fence_of(a: Ask) -> str {
     let all = "${a.finding.len()}:${a.finding}${a.instruction.len()}:${a.instruction}${a.path}"
     for p in a.parts { all.push("${p.path.len()}:${p.path}${p.text.len()}:${p.text}") }
     for p in a.refs { all.push("${p.path.len()}:${p.path}${p.text.len()}:${p.text}") }
@@ -104,7 +104,7 @@ pub fn prompt(a: Ask) -> Prompt {
     Prompt { system: move sys, user: move u }
 }
 
-priv const TESTING: str = "- Tests: `test \"name\" { assert f(1) == 2 }`. `==` works on str, integers, Vec and Option. A test may use `?` on a failing call directly.\n- A function with `needs { std.sys.Fs, std.sys.Clock }` must be called inside `provide { std.sys.MemFs, std.sys.Clock.Test } { ... }`. Allowed providers: std.sys.MemFs, std.sys.Clock.Test, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.Env.Empty, std.sys.Stdio.Capture, std.sys.Stdio.Null, std.sys.Random.Fixed, std.sys.Dns.Memory, std.sys.Process.Test, or a layer written in the shown source. Real network, processes, files, `std.sys.Host`, `.Live` layers and `extern` are forbidden.\n- The tests join the same namespace as the source file, so its private functions can be called by their short names.\n"
+const TESTING: str = "- Tests: `test \"name\" { assert f(1) == 2 }`. `==` works on str, integers, Vec and Option. A test may use `?` on a failing call directly.\n- A function with `needs { std.sys.Fs, std.sys.Clock }` must be called inside `provide { std.sys.MemFs, std.sys.Clock.Test } { ... }`. Allowed providers: std.sys.MemFs, std.sys.Clock.Test, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.Env.Empty, std.sys.Stdio.Capture, std.sys.Stdio.Null, std.sys.Random.Fixed, std.sys.Dns.Memory, std.sys.Process.Test, or a layer written in the shown source. Real network, processes, files, `std.sys.Host`, `.Live` layers and `extern` are forbidden.\n- The tests join the same namespace as the source file, so its private functions can be called by their short names.\n"
 
 /// 指摘を再現する回帰テストを頼む。直す前のコードで失敗し、直した後に通るものだけが役に立つ。
 priv fn test_prompt(a: Ask) -> Prompt {
@@ -237,7 +237,7 @@ pub fn read_clauses(a: Ask, raw: str) -> Found fails { Rejected } {
     if out.is_empty() { fail Rejected { message: if dropped.is_empty() { "応答に要件がありません" } else { "示された根拠を確かめられないため、${dropped.len()} 件の案をすべて退けました" } } }
     Found { wishes: move out, dropped: move dropped }
 }
-priv fn attr(head: str, name: str) -> str {
+fn attr(head: str, name: str) -> str {
     let open = "${name}=\""
     let .Some(i) = hemo.find(head, open) else { return "" }
     let from = i + open.len()
@@ -246,7 +246,7 @@ priv fn attr(head: str, name: str) -> str {
 }
 
 /// 回帰テストの返答を検査する。書き足すだけで、いまあるテストには触れさせない。
-priv fn resolve_tests(a: Ask, s: str, mut out: Reply) fails { Rejected } {
+fn resolve_tests(a: Ask, s: str, mut out: Reply) fails { Rejected } {
     if s.contains("<edit ") || s.contains("<replacement>") { fail Rejected { message: "テスト以外を変更する返答だったため、退けました" } }
     let .Some(t) = tag(s, "tests", 0) else { fail Rejected { message: "応答に回帰テストがありません" } }
     let body = block(t.body)
@@ -271,14 +271,14 @@ priv fn resolve_tests(a: Ask, s: str, mut out: Reply) fails { Rejected } {
     out.files.push(Part { path: a.tests.clone(), text: "${head}${body.trim_end_view()}\n" })
 }
 
-priv fn tongue(a: Ask) -> str { if a.english { "In English: " } else { "日本語で" } }
+fn tongue(a: Ask) -> str { if a.english { "In English: " } else { "日本語で" } }
 
 pub struct Rejected { pub message: str }
 pub struct Reply { pub reason: str, pub assumptions: Vec<str>, pub files: Vec<Part> }
 
-priv struct Tag { body: str, next: u64 }
+struct Tag { body: str, next: u64 }
 
-priv fn tag(s: str, name: str, from: u64) -> Option<Tag> {
+fn tag(s: str, name: str, from: u64) -> Option<Tag> {
     let open = "<${name}>"
     let close = "</${name}>"
     let a = s.find_from(open, from) catch { std.NotFound {} => { return .None } }
@@ -287,7 +287,7 @@ priv fn tag(s: str, name: str, from: u64) -> Option<Tag> {
 }
 
 /// タグの直後と直前の改行だけを落とす。コードの字下げは残す。
-priv fn block(s: str) -> str {
+fn block(s: str) -> str {
     let a: u64 = if s.starts_with("\r\n") { 2 } else if s.starts_with("\n") { 1 } else { 0 }
     let b = s.len()
     if b > a && s.byte(b - 1) == '\n' { b -= 1 }

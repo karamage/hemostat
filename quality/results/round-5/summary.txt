@@ -1,0 +1,13 @@
+app: exit 0  ok listed=0 picked=61 executed=61 passed=61 failed=0 skipped=0 refused=0
+auto: exit 0  ok en-light-1024-risky 
+bench: exit 0  ok
+contract: exit 0  ok hemotool: 違反があれば 1 
+core: exit 0  ok listed=0 picked=146 executed=146 passed=146 failed=0 skipped=0 refused=0
+diagnosis: exit 0  ok hemotool: 中断した外部の診断を別に示す (ja) 
+kill: exit 0  {"patterns": 100, "failed": 0, "seconds": 84.2, "failures": []}
+offline: exit 0  ok: 外部通信なしで完走
+pentest: exit 0  ok 対照: 隔離がなければ、同じ 6 件がすべて失敗する 
+random: exit 0  ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+screens: exit 0  ok en-light-1440 
+untrusted: exit 0  ok
+round 5: ok

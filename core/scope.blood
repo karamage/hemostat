@@ -120,6 +120,8 @@ priv fn bundled(ts: Vec<hemo.effects.Tok>, from: u64, to: u64) -> Vec<str> {
     for n in std.num.min(i + 1, to)..to { if ident(ts[n].text) && !out.contains(ts[n].text) { out.push(ts[n].text.clone()) } }
     move out
 }
+/// 識別子の字句か。数字も含む。
+fn is_ident(t: str) -> bool { ident(t) && !std.text.is_ascii_digit(t.byte(0)) && !opens(t) }
 priv fn ident(t: str) -> bool { let b = t.byte(0); std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b >= 128 }
 /// 対応する閉じ括弧の次。
 priv fn past(ts: Vec<hemo.effects.Tok>, at: u64) -> u64 fails { hemo.effects.Unreadable } {

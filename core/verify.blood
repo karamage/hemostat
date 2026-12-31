@@ -92,6 +92,27 @@ pub fn changed(then: Vec<Stamp>, now: Vec<Stamp>) -> Vec<str> {
 pub fn check_args(db: str) -> Vec<str> { ["--db".clone(), db.clone(), "--json".clone(), "check".clone()] }
 pub fn test_args(db: str) -> Vec<str> { ["--db".clone(), db.clone(), "--json".clone(), "test".clone(), "--engine".clone(), "vm".clone()] }
 
+/// VM が断った、OS に触れるテストの数。これらは隔離の中のネイティブ実行でだけ確かめる。
+pub fn refused(r: Result) -> u64 { if r.check is .Passed && (r.tests is .Failed || r.tests is .Passed) { r.cases.count { c => held_back(c) } } else { 0 } }
+priv fn held_back(c: Case) -> bool { c.outcome is .NotRun && c.detail.contains("native execution") }
+pub fn native_args(db: str) -> Vec<str> { ["--db".clone(), db.clone(), "--json".clone(), "test".clone(), "--engine".clone(), "native".clone()] }
+/// 隔離の中で動かし直した結果を、VM が断ったテストにだけ当てはめる。隔離に阻まれた失敗は、不合格ではなく未実行のままにする。
+pub fn read_native(mut r: Result, end: End, out: str, err: str) {
+    let n = Result {}
+    read_test(mut n, end, out, err)
+    if n.tests is .Stopped || n.tests is .TimedOut { r.tests = n.tests; r.note = n.note; return }
+    for c in mut r.cases {
+        if !held_back(c) { continue }
+        let same = [k.clone() for k in n.cases if k.name == c.name && !(k.outcome is .NotRun)]
+        // 同じ名前のテストがほかにもあると、どちらの結果か決められない。
+        if same.len() != 1 { continue }
+        let low = std.text.ascii_lower_str(same[0].detail)
+        if same[0].outcome is .Failed && (low.contains("not permitted") || low.contains("permissiondenied") || low.contains("permission denied")) { c.detail = "隔離の中では動かせません"; continue }
+        c = same[0].clone()
+    }
+    r.tests = if r.cases.len() > 0 && r.cases.all({ c => c.outcome is .Passed }) { .Passed } else { .Failed }
+}
+
 @derive(Copy) pub enum End { Exit { code: u8 }, Killed, Stopped, TimedOut }
 
 /// `blood --json check` の結果を読む。終了コードと本文の両方が成功を示すときだけ合格にする。
@@ -123,7 +144,9 @@ pub fn read_test(mut r: Result, end: End, out: str, err: str) {
     if root.get("refusals") is .Some(rs) && rs.is_array() {
         let it = rs.elems()
         while it.next(rs) is .Some(c) {
-            r.cases.push(Case { name: tidy(text(c, "name")), outcome: .NotRun, detail: text(c, "why") })
+            // 断られたテストは `choices` にも出る。同じものを 2 件に数えない。
+            let x = Case { name: tidy(text(c, "name")), outcome: .NotRun, detail: text(c, "why") }
+            if !r.cases.any({ k => k.name == x.name && k.outcome is .NotRun && k.detail == x.detail }) { r.cases.push(move x) }
         }
     }
     let ok = if root.get("ok") is .Some(v) { v.as_bool() == .Some(true) } else { false }
@@ -168,7 +191,9 @@ priv fn tidy(name: str) -> str {
 
 priv fn case_of(c: std.json.DocNode) -> Case {
     let out = Case { name: tidy(text(c, "name")), outcome: .NotRun, path: text(c, "path") }
+    out.detail = text(c, "refusal")
     let .Some(o) = c.get("observation") else { return move out }
+    if !out.detail.is_empty() { return move out }
     let stop = text(o, "stop")
     out.detail = text(o, "detail")
     out.outcome = if stop == "Complete" { .Passed } else if stop.is_empty() { .NotRun } else { .Failed }

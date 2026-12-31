@@ -24,7 +24,13 @@ rule='(version 1)(allow default)(deny network* (remote ip) (with send-signal SIG
 # 遮断そのものが働いていることを先に確かめる。
 if sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2>/dev/null; then echo "遮断が働いていません"; exit 2; fi
 sandbox-exec -p "$rule" /usr/bin/nc -z -w 1 127.0.0.1 9 2>/dev/null; [ $? -gt 128 ] || { echo "遮断を確認できません"; exit 2; }
-HEMOSTAT_HOME="$home/state" sandbox-exec -p "$rule" "$app" --script "$home/demo.txt"; code=$?
+HEMOSTAT_HOME="$home/state" sandbox-exec -p "$rule" "$app" --at-code --script "$home/demo.txt"; code=$?
+# ペンテストのデモ。隔離は重ねられないので、隔離の道具を隠し、OS に触れないテストだけで通す。
+printf 'key alt+cmd+p\nwait\nexpect Attacks that succeeded: 4\nexpect The OS sandbox is unavailable\n' > "$home/pentest.txt"
+HEMOSTAT_HOME="$home/pentest" sandbox-exec -p "$rule(deny file-read* (literal \"/usr/bin/sandbox-exec\"))" "$app" --script "$home/pentest.txt" || code=1
+# 隔離を重ねられないときは、何も証明せずに止まる。
+printf 'key alt+cmd+p\nwait\nexpect The OS sandbox could not start\n' > "$home/nested.txt"
+HEMOSTAT_HOME="$home/nested" sandbox-exec -p "$rule" "$app" --script "$home/nested.txt" || code=1
 # デモの合成データにある連絡先が、書き出した記録に残っていないこと。
 if grep -rlE 'hanako@example\.test|090-0000-0199' "$home/state/demo/contacts/hemostat-reports" 2>/dev/null; then echo "記録に連絡先が残っています"; code=1; fi
 ls "$home/state/demo/contacts/hemostat-reports" | wc -l | tr -d ' ' | sed 's/$/ 件の記録/'

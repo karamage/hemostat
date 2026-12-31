@@ -1015,3 +1015,367 @@ Blood のファイルがありません	No Blood files found
 型検査 {}、テスト {} {} / {}	Type check {}, tests {} {} / {}
 要件に結び付いていないテストが不合格: {}	Unlinked test failed: {}
 診断 {}: 違反 {} 件、守られている {} 件、まだ言えない {} 件	Diagnosis {}: {} violated, {} kept, {} pending
+ペンテスト	Pentest
+ペンテストを始める（続きから）	Start pentest (or resume)
+ペンテストを最初からやり直す	Restart pentest from scratch
+検証済みの修正を開く	Open the verified fix
+ペンテストの報告書を書き出す（Markdown、JSON、SARIF）	Export pentest report (Markdown, JSON, SARIF)
+取り込んだ報告を直すデモを開く	Open the demo that fixes an imported report
+ペンテストには AI が必要です。使うモデルを選んでください	A pentest needs an AI model. Choose one to use
+この内容に対する収録済みの返答はありません	There is no recorded reply for this content
+モデルを起動できませんでした	Could not start the model
+隔離の準備ができませんでした	Could not prepare the sandbox
+ペンテストの結果を保存できません	Could not save the pentest results
+ペンテストを続けられません。{}	The pentest cannot continue. {}
+ペンテストを止めました。続きから始められます	Pentest stopped. You can resume where it left off
+ペンテストを終えました。証明済みの弱点が {} 件あります	Pentest finished. Proven weaknesses: {}
+ペンテストを終えました。証明できた弱点はありません	Pentest finished. No weakness was proven
+前の処理が終わってから選んでください	Choose this after the current work finishes
+攻撃のテスト	Attack test
+ペンテストで弱点を証明したテストです。いまのコードでは失敗し、直すと合格します。残しておくと、同じ弱点が戻ったときに気づけます。	This test proved the weakness. It fails on the current code and passes once fixed. Keep it to catch the same weakness if it returns.
+この指摘には、検証済みの修正がありません	This finding has no verified fix
+{} の同じ場所が、ペンテストの後に変わっています。もう一度ペンテストを実行すると、いまのコードに合う修正を作れます	The same lines in {} changed after the pentest. Run it again to get a fix that matches the current code
+検証済みの修正	Verified fix
+書き出すペンテストの結果がありません	There are no pentest results to export
+報告書を {}/{}、JSON、SARIF に書き出しました	Exported the report to {}/{}, plus JSON and SARIF
+写しの中だけで攻撃しています。開いているコードは変えません	Attacking only a copy. Your open code is not changed
+この弱点を直す	Fix this weakness
+指摘に加え、攻撃のテストと検証済みの修正を順に見せます	Adds it to findings, then shows the attack test and the verified fix in turn
+ペンテストを始める	Start pentest
+続きから始める	Resume
+調べ終えた関数の結果は残っています	Results for functions already examined are kept
+もう一度始める	Start again
+変わった関数だけ調べ直す	Re-test changed functions
+前回の後に変わったか、まだ調べていない関数が {} 件あります	Functions changed since last time or not yet examined: {}
+報告書を書き出す	Export report
+{} 秒	{}s
+{} 分 {} 秒	{}m {}s
+修正を検証済み	Fix verified
+修正は未検証	Fix not verified
+修正は許可待ち	Fix needs permission
+修正を準備中	Preparing fix
+修正なし	No fix
+攻撃を組み立てています	Building the attack
+写しで攻撃します	Attacking the copy
+反証しています	Trying to refute it
+修正を作っています	Writing a fix
+修正を検証します	Verifying the fix
+攻撃しています	Attacking
+まだ攻撃していません	Not attacked yet
+途中で止めています	Paused
+続けられませんでした	Could not continue
+証明済みの弱点 {} 件	Proven weaknesses: {}
+証明できた弱点なし	No proven weaknesses
+ペンテストの全体を表示	Show pentest overview
+関数 {} / {} を調査・証明 {} 件	{} / {} functions examined · {} proven
+関数 {} / {} を調査	{} / {} functions examined
+証明済み	Proven
+人の判断が必要	Needs your judgment
+検証中の仮説	Hypotheses under test
+証明できず	Not proven
+未検証の仮説	Untested hypotheses
+否定した仮説 {} 件を隠す	Hide rejected hypotheses ({})
+否定した仮説 {} 件を見る	Show rejected hypotheses ({})
+弱点の仮説が立つと、ここに並びます。写しの中で攻撃が成立したものだけが「証明済み」になります。	Hypotheses appear here as they form. Only those whose attack succeeds in the copy become Proven.
+調べた範囲で、攻撃が成立した弱点はありませんでした。弱点がないことの証明ではありません。	No attack succeeded in the code examined. This does not prove there are no weaknesses.
+ここに、攻撃が成立した弱点が並びます。推測だけのものは「証明済み」に数えません。	Weaknesses whose attack succeeded appear here. Guesses are never counted as Proven.
+コードに変更あり	Code changed
+このコードを、公開する前に攻撃する	Attack this code before you ship it
+AI が弱点を探し、手元の写しの中で実際に攻撃します。成立した攻撃だけを弱点として報告し、攻撃が通らなくなることまで確かめた修正を付けます。	AI looks for weaknesses and really attacks them in a local copy. Only attacks that succeed are reported, each with a fix checked to stop the attack where one was found.
+全体を 1 回で見渡す	One pass over everything
+3 つの観点で読む	Reads from 3 angles
+見落としまで読み直す	Rereads for misses
+AI を選んで始める	Choose an AI to start
+AI の返答は収録済みです。攻撃と修正のテストは、このパソコンで本当に動かします。	AI replies are recorded. The attack and fix tests really run on this computer.
+弱点を探すには AI が必要です。このパソコンで動くモデルか、外部コマンドを選べます。	Finding weaknesses needs AI. You can use a model on this computer or an external command.
+ソースコードは、このパソコンのモデルにだけ渡します。依頼は最大 {} 回です。	Source code goes only to the model on this computer. Up to {} requests.
+ソースコードを「{}」に渡します。依頼は最大 {} 回です。	Source code is sent to “{}”. Up to {} requests.
+攻撃するのは隔離した写しだけです。通信はできず、稼働中のシステムやほかのファイルには触れません。	Only an isolated copy is attacked. It has no network access and never touches live systems or your other files.
+{} 件の攻撃が成立しました	Attacks that succeeded: {}
+写しの中で攻撃しています	Attacking a copy of your code
+{}・依頼 {} / {}・写しでの検査 {}	{} · requests {} / {} · checks in the copy {}
+探索	Hunt
+攻撃	Attack
+進行	Activity
+写しでテストを実行しています	Running tests in the copy
+写しを型検査しています	Type-checking the copy
+仮説	Hypothesis
+ペンテストを続けられませんでした	The pentest could not continue
+成立した攻撃はありませんでした	No attack succeeded
+すべてに、写しで検証した修正があります。関数 {} / {} を調べました。	Each one has a fix verified in the copy. {} / {} functions examined.
+このうち {} 件には、写しで検証した修正があります。関数 {} / {} を調べました。	With a fix verified in the copy: {}. {} / {} functions examined.
+関数 {} / {} を調べました。弱点がないことの証明ではありません。	{} / {} functions examined. This does not prove there are no weaknesses.
+いちばん重い弱点を見る	View the most severe
+最初からやり直す	Restart from scratch
+AI の返答は収録済みです。攻撃と修正のテストは、このパソコンで本当に動かした結果です。	AI replies are recorded. The attack and fix results come from tests really run on this computer.
+AI が判断を返さなかった関数が {} 件あります	Functions the AI gave no answer for: {}
+動かしていない仮説が {} 件残っています	Hypotheses not yet run: {}
+始める前から失敗していたテストが {} 件あります	Tests already failing before the pentest: {}
+OS の隔離を使えないため、ファイルなどに触れる攻撃は試していません	The OS sandbox is unavailable, so attacks that touch files or the system were not tried
+依頼 {} 回・写しでの検査 {} 回・{}・送った量 {} KB	Requests {} · checks in the copy {} · {} · sent {} KB
+攻撃面	Attack surface
+関数 {}・外からの入口 {}・危険になりうる処理 {}。重要な順に並べています。	Functions {} · entry points {} · risky operations {}. Most important first.
+証明済み {} 件	{} proven
+要判断	Needs judgment
+仮説を検証中	Testing hypothesis
+変更あり	Changed
+弱点を確認できず	Nothing found
+調査中	Examining
+未調査	Not examined
+外からの値を受け取る	Takes outside input
+ほかに、外からの値にも危険な処理にも触れない関数が {} 件あります。	Other functions that touch neither outside input nor risky operations: {}.
+← 全体	← Overview
+本来の動き	Expected behavior
+攻撃したときから、この関数か、そこから呼ばれるコードが変わっています。もう一度ペンテストを実行すると、いまのコードで確かめ直します。	This function, or code it calls, changed since the attack. Run the pentest again to check the current code.
+コードで見る	View in code
+判断が分かれた理由	Why it is disputed
+まだ証明していません	Not proven yet
+証明できなかった理由	Why it was not proven
+不成立とした理由	Why it was refuted
+取り下げた理由	Why it was dropped
+理由の記録はありません	No reason was recorded
+攻撃は再現しましたが、弱点と言えるかは、コードの外の事情によります。証明済みには数えていません。	The attack reproduced, but whether it is a weakness depends on facts outside the code. It is not counted as Proven.
+どこから届き、どこで起きるか	How it is reached and where it happens
+攻撃が成立	Attack succeeded
+攻撃は不成立	Attack failed
+正しい使い方は動く	Valid use works
+対照が失敗	Control failed
+反証の確認	Attempt to refute
+攻撃のテストが合格に変わり、ほかのテストも壊れていません。	The attack test now passes and no other test broke.
+新しく求める権限	New permissions requested
+範囲外を読もうとして、処理が停止しました	The process stopped on an out-of-bounds read
+計算があふれて、処理が停止しました	The process stopped on an arithmetic overflow
+処理が終わりませんでした	The process did not finish
+安全な結果になりませんでした	The result was not safe
+写しの中でこのフォルダのテストを実行します。中身を信頼できる場合だけ --trust を付けてください	This runs the folder's tests in a copy. Add --trust only if you trust the contents
+探索には AI が必要です。ソースコードを渡してよいコマンドを --ai で指定してください（例: --ai claude）。地図だけなら --map	Hunting needs AI. Use --ai to name a command that may receive the source code (for example, --ai claude). For the map only, use --map
+ペンテストを始めます: 関数 {} 件（前回から引き継ぎ {} 件）、入口 {} 件、依頼は最大 {} 回	Starting pentest: {} functions ({} carried over), {} entry points, up to {} requests
+書き出しました: {}	Exported: {}
+終わっていません: {}	Not finished: {}
+入口から届かない	not reachable from an entry point
+関数 {} 件、入口 {} 件	{} functions, {} entry points
+修正案	Proposed fix
+証明済み {} 件、要判断 {} 件、証明できず {} 件、否定 {} 件	{} proven, {} need judgment, {} not proven, {} rejected
+調べた関数 {} / {}、依頼 {} 回、写しでの検査 {} 回、{} 秒	{} / {} functions examined, {} requests, {} checks in the copy, {}s
+返答を書き残せません	Could not record the replies
+SQL の組み立て	Builds SQL
+HTML の組み立て	Builds HTML
+ヘッダーの組み立て	Builds headers
+URL の扱い	Handles URLs
+ログや端末への出力	Writes logs or terminal output
+秘密や連絡先	Secrets or contact details
+認証と権限の判断	Auth decisions
+乱数	Randomness
+暗号と署名	Crypto and signatures
+範囲と桁あふれ	Bounds and overflow
+失敗したときの代わりの値	Fallback on failure
+パストラバーサル	Path traversal
+ファイル名を外部から操作できる	External control of file name
+NUL 文字の混入	NUL byte injection
+コマンドの差し込み	Command injection
+引数の差し込み	Argument injection
+SQL の差し込み	SQL injection
+問い合わせの差し込み	Query injection
+HTML への差し込み（XSS）	Cross-site scripting (XSS)
+出力のエスケープ漏れ	Missing output escaping
+差し込み	Injection
+XML への差し込み	XML injection
+CSV の数式の差し込み	CSV formula injection
+ヘッダーへの改行の差し込み	Header injection (CRLF)
+改行の差し込み	CRLF injection
+ログの偽造	Log forging
+外部サイトへの転送	Open redirect
+内部への接続（SSRF）	Server-side request forgery (SSRF)
+危険な URL の許可	Unsafe URL allowed
+ログへの秘密の出力	Secrets written to logs
+エラー文からの漏えい	Leak through error messages
+情報の漏えい	Information exposure
+個人情報の漏えい	Personal data exposure
+秘密の平文での保存	Secrets stored in plaintext
+資格情報の保護不足	Insufficiently protected credentials
+パスワードの平文での保存	Passwords stored in plaintext
+埋め込まれた秘密	Hard-coded secret
+権限の確認漏れ	Missing authorization
+権限の確認の誤り	Incorrect authorization
+他人のデータへのアクセス（IDOR）	Access to another user's data (IDOR)
+アクセス制御の不備	Improper access control
+権限の昇格	Privilege escalation
+既定の権限が強すぎる	Excessive default permissions
+権限の設定の誤り	Incorrect permission settings
+権限の割り当ての誤り	Incorrect privilege assignment
+認証の不備	Improper authentication
+認証の確認漏れ	Missing authentication
+試行回数の制限不足	No limit on login attempts
+期限切れの不備	Insufficient session expiration
+セッションの固定	Session fixation
+弱いパスワードの許可	Weak passwords allowed
+パスワード再設定の不備	Weak password recovery
+リクエストの偽造（CSRF）	Cross-site request forgery (CSRF)
+真正性の確認不足	Insufficient authenticity check
+署名の検証不足	Improper signature verification
+改ざんの確認不足	Missing integrity check
+再送による攻撃	Replay attack
+時間差による漏えい	Timing leak
+弱い暗号	Weak encryption
+弱いハッシュ	Weak hash
+弱いパスワードハッシュ	Weak password hash
+鍵の強度不足	Insufficient key strength
+予測できる乱数	Predictable random values
+予測できる識別子	Predictable identifier
+入力の検証不足	Improper input validation
+数量の検証不足	Improper quantity validation
+型の検証不足	Improper type validation
+検査の順序の誤り	Checks in the wrong order
+正規化の前に検査している	Checked before normalization
+二重の復号	Double decoding
+大文字と小文字の扱いの誤り	Case handling error
+照合の誤り	Incorrect comparison
+許可リストの誤り	Permissive allowlist
+拒否リストの漏れ	Incomplete denylist
+画面の重ね合わせ	Clickjacking
+外部の入力で停止する	Crash on external input
+範囲外の読み取り	Out-of-bounds read
+番号の範囲の確認漏れ	Missing index bounds check
+桁あふれ	Integer overflow
+引き算の桁あふれ	Integer underflow
+0 での割り算	Division by zero
+例外的な状況の確認漏れ	Unchecked exceptional condition
+範囲外の書き込み	Out-of-bounds write
+境界の 1 つ違い	Off-by-one error
+資源の使いすぎ	Uncontrolled resource use
+上限のない割り当て	Allocation without limits
+過大なメモリの確保	Excessive memory allocation
+終わらない繰り返し	Infinite loop
+重い照合	Inefficient regular expression
+計算量の悪用	Algorithmic complexity abuse
+権限不足の扱いの誤り	Mishandled insufficient privileges
+安全でない既定値	Insecure default
+Unicode の扱いの誤り	Unicode handling error
+文字数とバイト数の取り違え	Characters confused with bytes
+失敗時に安全側へ倒れない	Does not fail safely
+失敗の扱いの誤り	Improper error handling
+結果の確認漏れ	Unchecked return value
+失敗の見落とし	Failure ignored
+業務ロジックの誤り	Business logic error
+手順の強制漏れ	Workflow not enforced
+計算の誤り	Incorrect calculation
+確認と使用の間の競合	Check-then-use race
+競合	Race condition
+Cookie の保護属性の不足	Missing cookie protections
+信頼できないデータの復元	Unsafe deserialization
+項目の一括代入	Mass assignment
+緩すぎる CORS	Permissive CORS
+送信元の確認の誤り	Origin validation error
+証明書の検証不足	Improper certificate validation
+平文での通信	Cleartext transmission
+危険なファイルの受け入れ	Dangerous file upload
+その他の弱点	Other weakness
+速い	Quick
+標準	Standard
+徹底	Deep
+全体	Everything
+入力の流れと漏えい	Input flow and leaks
+認証・権限・業務の規則	Auth and business rules
+境界と異常な入力	Boundaries and hostile input
+見落としの確認	Second look
+取り下げ	Dropped
+これから	Pending
+仮説なし	No hypothesis
+回答なし	No answer
+仮説あり	Hypothesis raised
+準備中	Preparing
+実行中	Running
+停止中	Paused
+探索: {}	Hunt: {}
+証明: {}	Prove: {}
+反証: {}	Refute: {}
+修正: {}	Fix: {}
+攻撃を写しの中で実行: {}	Running the attack in the copy: {}
+修正を写しの中で検証: {}	Verifying the fix in the copy: {}
+変更していないコードを型検査とテストにかけています	Type-checking and testing the unchanged code
+依頼の上限に達したため、まだ動かしていません	Not run yet: the request limit was reached
+依頼の上限に達したため、調べていない範囲が残っています	The request limit was reached, so part of the code was not examined
+ペンテストを終えました。証明済み {} 件	Pentest finished. {} proven
+ペンテストを止めました	Pentest stopped
+反証の確認が終わりませんでした	The attempt to refute it did not finish
+応答が途中で終わっています	The reply was cut off
+根拠の行がコードにないため、仮説を捨てました: {}	Dropped a hypothesis whose cited line is not in the code: {}
+仮説: {}	Hypothesis: {}
+{}: 関数 {} 件を調べ、新しい仮説 {} 件	{}: {} functions read, {} new hypotheses
+取り下げ: {}	Dropped: {}
+証明するテストを受け取れませんでした	No proof test was received
+型検査に通りません	Does not type-check
+型検査に通りません: {}	Does not type-check: {}
+証明するテストが型検査に通りませんでした	The proof test did not type-check
+証明するテストを実行できませんでした	The proof test could not be run
+異常終了	Crashed
+攻撃と対照のテストが、そろって意味のある結果になりませんでした	The attack and control tests did not both give a meaningful result
+攻撃のテストを実行しましたが、コードは安全に動きました	The attack test ran, but the code behaved safely
+攻撃は不成立: {}	Attack failed: {}
+再現しました: {}	Reproduced: {}
+証明済み: {}	Proven: {}
+要判断: {}	Needs judgment: {}
+修正案を受け取れませんでした	No fix was received
+新しい権限を求めるため、試していません	Not tried because it asks for new permissions
+修正を検証しました。攻撃は通らなくなり、ほかのテストも合格です: {}	Fix verified. The attack no longer works and other tests pass: {}
+修正案が型検査に通りませんでした	The fix did not type-check
+修正案では攻撃を防げませんでした	The fix did not stop the attack
+修正案がほかのテストを壊しました	The fix broke other tests
+根拠の行	Cited lines
+弱点	Weakness
+安全な振る舞い	Safe behavior
+攻撃の再現	Attack reproduction
+入口からの経路	Path from the entry point
+内蔵のペンテスト	Built-in pentest
+ペネトレーションテスト報告書	Penetration test report
+証明できた弱点はありません	No weakness was proven
+証明できた弱点が {} 件あります	Proven weaknesses: {}
+対象は、このプロジェクトのソースコードだけです。稼働中のシステムには接続していません。「証明済み」は、写しの中で攻撃のテストを実行し、いまのコードが安全な振る舞いを守れないことを確かめたものです。	The scope is this project's source code only. No live system was contacted. “Proven” means an attack test was run in a copy and showed that the current code fails to keep the safe behavior.
+実施日時	Date
+深さ	Depth
+モデル	Model
+調べた関数	Functions examined
+入口になる関数	Entry points
+実行した検査	Checks run
+OS の隔離の中	in the OS sandbox
+VM の中	in the VM
+{} 回（{}）	{} ({})
+AI への依頼	AI requests
+{} 回（送信 {} KB、受信 {} KB）	{} (sent {} KB, received {} KB)
+証明済みの弱点	Proven weaknesses
+攻撃のテスト（いまのコードで失敗）	Attack test (fails on the current code)
+人の判断が要るもの	Needs your judgment
+証明できなかった仮説	Unproven hypotheses
+まだ動かしていない仮説	Hypotheses not yet run
+弱点とは数えていません。	Not counted as weaknesses.
+否定した仮説	Rejected hypotheses
+関数	Function
+結果	Result
+触れる先	Touches
+この報告書が言えないこと	What this report cannot tell you
+調べ終わっていない関数が {} 件あります	Functions not fully examined: {}
+入力も外部との接点もない {} 件の関数は調べていません	Functions skipped because they have no input or outside contact: {}
+根拠を確かめられずに捨てた仮説が {} 件あります	Hypotheses dropped because their evidence could not be confirmed: {}
+始める前から失敗していたテスト	Tests already failing before the pentest
+弱点が見つからなかった関数も、安全だと保証するものではありません	A function with no weakness found is not guaranteed to be safe
+依存先のパッケージ、設定、実行環境は対象に含みません	Dependencies, configuration, and the runtime environment are out of scope
+検証済み	Verified
+権限の確認待ち	Awaiting permission
+未完成	Incomplete
+隔離の中では動かせません	Cannot run in the sandbox
+検証済みの修正を見る	Review the verified fix
+ペンテストが写しの中で、攻撃が通らなくなり、ほかのテストも壊れないことを確かめた修正です	The pentest checked this fix in a copy: the attack stops working and no other test breaks
+AI の返答を、デモ用に収録したものです。	An AI reply, recorded for this demo.
+ペンテスト中・証明済み {} 件	Pentest running · {} proven
+写しでの検査 {} 回・{}	Checks in the copy {} · {}
+修正を確認済み	Fix confirmed
+この弱点は直し、修正後の検証と確認を終えています。	This weakness is fixed. The fix was verified and confirmed.
+修正を確認済みにした弱点: {} / {}	Fixes confirmed: {} / {}
+収録済みの返答（デモ）	Recorded replies (demo)
+同じ操作の重複の防止漏れ	Missing single-use enforcement
+実行回数の制限漏れ	No limit on repeated actions
+AI から、読み取れる返答がひとつも届きませんでした	No readable reply arrived from the AI
+調べ残しがあります: 関数 {} / {} を調査	Not everything was examined: {} / {} functions
+調べ残しがあります	Partly examined
+調べ残しがあります。成立した攻撃は、まだありません	Partly examined. No attack has succeeded so far
+OS の隔離を始められないため、何も動かしていません。ほかのサンドボックスの中から起動している場合は、その外で起動してください	The OS sandbox could not start, so nothing was run. If Hemostat was started inside another sandbox, start it outside
