@@ -1,4 +1,4 @@
-/// 同梱デモ: 連絡先の操作を記録する架空のサービス。人物、メール、電話番号はすべて合成データ。
+/// Bundled demo: a fictional service that logs contact activity. All people, emails, and phone numbers are synthetic data.
 Package {
     name: "contacts"
     entry: "contacts.main"

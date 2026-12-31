@@ -1,0 +1,6 @@
+namespace contacts
+
+pub fn main() needs { std.sys.Stdio } {
+    let e = contacts.log.Entry { action: "login", user: "u-1042", email: "hanako@example.test", phone: "090-0000-0199" }
+    std.sys.Stdio.eprintln(contacts.log.line(e))
+}

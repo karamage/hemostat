@@ -489,7 +489,7 @@ pub fn spots(x: hemo.scope.Index, w: hemo.scope.Watched, clauses: Vec<hemo.contr
             if !(it.kind is .Fn) || clauses.any({ c => c.symbol == it.name }) { continue }
             let s = Spot { symbol: it.name.clone(), path: x.files[f].path.clone(), line: it.line + 1, why: [], score: 0 }
             let own = held[g.id((f, i))].clone()
-            if !own.is_empty() { s.score += 6; s.why.push("${std.text.join([o.clone() for o in own[0..std.num.min(own.len(), 3)]], "、")} という名前の値を扱う") }
+            if !own.is_empty() { s.score += 6; s.why.push("${std.text.join([o.clone() for o in own[0..std.num.min(own.len(), 3)]], ", ")} という名前の値を扱う") }
             let risks: Vec<str> = []
             for r in RISKS { if it.needs.any({ n => n == r.0 }) && !risks.contains(r.1) { risks.push(r.1.clone()) } }
             if !risks.is_empty() { s.score += 2 + risks.len(); s.why.push("${std.text.join(risks, "、")}の権限を求める") }

@@ -156,8 +156,8 @@ pub struct Pre { pub text: str = "", pub from: u64 = 0, pub to: u64 = 0 }
 
 @derive(std.Json) pub struct Settings {
     pub dark: bool = true
-    /// "ja" か "en"。空なら、起動時にこの Mac の言語から決める
-    pub lang: str = ""
+    /// "en" か "ja"。既定は英語（"en"）
+    pub lang: str = "en"
     pub engine: Engine = .Off
     pub port: u64 = 1234
     pub model: str = ""
@@ -334,15 +334,18 @@ pub const HEAD: f32 = 38.0
 // ---- 起動と設定 ----
 
 pub fn open(home: str, dir: Option<str>, blood: str, self_path: str, w: f32, h: f32) -> App needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed } {
+    let set = Settings {}
+    let raw: Option<str> = try std.sys.Fs.read_text(std.path.join(home, "settings.json"))
+    if raw is .Some(t) { let got: Option<Settings> = try std.json.decode(t); if got is .Some(x) { set = x.clone() } }
+    if set.lang.is_empty() { set.lang = "en" }
+    let english = set.lang != "ja"
     // このアプリが用意した写しだけをデモとして扱う。同じ名前のフォルダを、勝手に信頼しない。
-    let plain = dir == .Some(std.path.join(home, hemo.demo.PLAIN))
-    let demo = dir is .None || plain
-    let root: str = if dir is .Some(d) { d.clone() } else { hemo.demo.install(home) catch { hemo.demo.Failed { message } => fail hemo.session.Failed { message: message.clone() } } }
+    let plain = dir == .Some(std.path.join(home, hemo.demo.PLAIN)) || dir == .Some(std.path.join(home, hemo.demo.PLAIN_JA))
+    let demo = dir is .None || plain || (if dir is .Some(d) { hemo.demo.is_bundled(home, d) } else { false })
+    let root: str = if dir is .Some(d) { d.clone() } else { hemo.demo.install(home, true, english) catch { hemo.demo.Failed { message } => fail hemo.session.Failed { message: message.clone() } } }
     let s = hemo.session.start(home, root)?
     if demo { hemo.demo.setup(mut s) catch { hemo.demo.Failed { message } => s.notices.push(message.clone()) } }
-    let a = App { s: move s, home: home.clone(), blood: blood.clone(), self_path: self_path.clone(), w, h, field: hemo.text.Doc.new(""), ask: hemo.text.Doc.new(""), query: hemo.text.Doc.new(""), hunk: (0, 0), inside: (0, "", []) }
-    let raw: Option<str> = try std.sys.Fs.read_text(std.path.join(home, "settings.json"))
-    if raw is .Some(t) { let got: Option<Settings> = try std.json.decode(t); if got is .Some(x) { a.set = x.clone() } }
+    let a = App { s: move s, home: home.clone(), blood: blood.clone(), self_path: self_path.clone(), set: move set, w, h, field: hemo.text.Doc.new(""), ask: hemo.text.Doc.new(""), query: hemo.text.Doc.new(""), hunk: (0, 0), inside: (0, "", []) }
     a.now = std.sys.Clock.now() / 1000000
     a.restore_layout()
     a.fit_panes(true)
@@ -365,8 +368,18 @@ pub fn App.save_settings(mut a: App) needs { std.sys.Fs } {
     std.sys.Fs.write_atomic(std.path.join(a.home, "settings.json"), std.json.encode(a.set)) catch { std.sys.IoError { .. } => a.say("設定を保存できません", .Bad) }
 }
 
-pub fn App.english(a: App) -> bool { a.set.lang == "en" }
+pub fn App.english(a: App) -> bool { a.set.lang != "ja" }
 pub fn App.word(a: App, s: str) -> str { hemo.words.say(s, a.english()) }
+/// 同梱デモを開いているときは、表示言語に合うデモへ切り替える。
+pub fn App.sync_demo_lang(mut a: App) needs { std.sys.Fs } {
+    if !hemo.demo.is_bundled(a.home, a.s.root) { return }
+    let plain = hemo.demo.is_plain(a.s)
+    let want = std.path.join(a.home, hemo.demo.rel_dir(!plain, a.english()))
+    let real_want = std.sys.Fs.resolve(want) catch { std.sys.IoError { .. } => want.clone() }
+    if a.s.root == want || a.s.root == real_want { return }
+    let dir = hemo.demo.install(a.home, !plain, a.english()) catch { hemo.demo.Failed { .. } => { return } }
+    a.folder = .Some(move dir)
+}
 pub fn App.narrow(a: App) -> bool { a.w < 1200.0 }
 /// 狭い画面では、左右のどちらか一方だけを開く。
 priv fn App.fit_panes(mut a: App, keep_side: bool) {
@@ -1559,7 +1572,7 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
             let demo = a.set.engine is .Off && a.demo_ready()
             a.open_modal(.Prompt)
             a.back = .Editor
-            if demo { a.field = hemo.text.Doc.new(hemo.demo.INSTRUCTION); a.field.sel = hemo.text.Sel { anchor: hemo.text.Pos {}, caret: a.field.end() } }
+            if demo { a.field = hemo.text.Doc.new(hemo.demo.instruction(!hemo.demo.is_japanese(a.s))); a.field.sel = hemo.text.Sel { anchor: hemo.text.Pos {}, caret: a.field.end() } }
         }
         .Ask => a.act(.ShowInsp { tab: .Ask })
         .Send => { if a.focus is .Ask { a.request_answer() } else if a.modal is .Clause { a.keep_clause() } else { a.request_edit() } }
@@ -1575,7 +1588,7 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
         .PickRule { space } => a.pick_rule(space)
         .Forbid { space, deny } => a.forbid(space, deny)
         .Dossier => a.export_exam()
-        .PlainDemo => { a.folder = .Some(hemo.demo.install(a.home, false) catch { hemo.demo.Failed { message } => { a.say(message.clone(), .Bad); return } }) }
+        .PlainDemo => { a.folder = .Some(hemo.demo.install(a.home, false, a.english()) catch { hemo.demo.Failed { message } => { a.say(message.clone(), .Bad); return } }) }
         .WriteClause => {
             if a.here_symbol() is .None { a.say("要件を付ける関数の中にカーソルを置いてください", .Info); return }
             a.open_modal(.Clause)
@@ -1651,13 +1664,13 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
         .ResetDemo => {
             // 外部の報告がないデモを開いているときは、そちらを作り直す。
             let plain = hemo.demo.is_plain(a.s)
-            let dir = hemo.demo.reset(a.home, !plain) catch { hemo.demo.Failed { message } => { a.say(message.clone(), .Bad); return } }
+            let dir = hemo.demo.reset(a.home, !plain, a.english()) catch { hemo.demo.Failed { message } => { a.say(message.clone(), .Bad); return } }
             // 前のデモの記録が残らないよう、作業状態も退避する。
             let area = hemo.store.area(a.home, std.sys.Fs.resolve(dir) ?? "")
             if hemo.paths.exists(area) { std.sys.Fs.rename(area, "${area}-${a.now}") catch { std.sys.IoError { .. } => {} } }
             a.folder = .Some(if plain { "reset:${dir}" } else { "reset" })
         }
-        .Language => { a.set.lang = if a.english() { "ja" } else { "en" }; a.save_settings(); if a.modal is .Pick(_) { a.refill() } }
+        .Language => { a.set.lang = if a.english() { "ja" } else { "en" }; a.save_settings(); if a.modal is .Pick(_) { a.refill() }; a.sync_demo_lang() }
         .Theme => { a.set.dark = !a.set.dark; a.out.push(.Look { dark: a.set.dark }); a.save_settings() }
         .Settings => { a.open_modal(.Settings); a.load_setting_field() }
         .SetEngine { engine } => { a.keep_setting_field(); a.set.engine = engine; a.load_setting_field(); a.save_settings() }

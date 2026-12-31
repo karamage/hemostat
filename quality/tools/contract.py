@@ -64,7 +64,7 @@ def judge(rows, home):
     want(count(8, "守られている") == 4, "確認済みにしても残る")
     want(count(9, "要再確認") == 1 and count(9, "守られている") == 3, "変えた関数の要件だけが要再確認になる")
     want(count(10, "守られている") == 4, "確かめ直すと戻る")
-    root = home / "demo/contacts"
+    root = next(home.glob("demo/*"), home / "demo/contacts")
     files = list((root / ".hemostat/contract").glob("*.json"))
     want(len(files) == 4, "要件を 1 件 1 ファイルで残す")
     return bad

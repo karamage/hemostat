@@ -1,14 +1,14 @@
-/// 操作ログの 1 行を作る。
+/// Format one line of the activity log.
 namespace contacts.log
 
 pub struct Entry { action: str, user: str, email: str, phone: str }
 
-/// 監視の仕組みが `key=value` の並びを読むため、項目の順序と名前は変えない。
+/// Monitoring parses the `key=value` order, so keep field names and order unchanged.
 pub fn line(e: Entry) -> str {
     "action=${e.action} user=${e.user} email=${e.email} phone=${e.phone}"
 }
 
-/// 1 日分の記録をまとめる。
+/// Combine entries into a single day's log.
 pub fn report(entries: Vec<Entry>) -> str {
     let out = ""
     for e in entries {

@@ -1,27 +1,27 @@
 [
   {
     "id": "vuln-0001",
-    "title": "ログに利用者の連絡先がそのまま出力される",
+    "title": "User contact details are written unmasked to logs",
     "severity": "medium",
     "timestamp": "2026-12-01T09:10:02Z",
-    "description": "contacts.log.line が、メールアドレスと電話番号を加工せずにログの 1 行へ埋め込みます。ログを閲覧できる人や転送先のサービスにも、利用者の連絡先が渡ります。",
-    "impact": "問い合わせ対応などでログを共有すると、必要のない相手に個人情報が伝わります。",
-    "technical_analysis": "line は e.email と e.phone を文字列の補間でそのまま出力します。report も line を呼ぶため、日次の記録にも同じ値が残ります。",
-    "evidence": "出力例: action=login user=u-1042 email=hanako@example.test phone=090-0000-0199（合成データ）",
-    "remediation_steps": "key=value の並びと項目名は保ち、メールアドレスは先頭 1 文字とドメイン、電話番号は下 4 桁だけを残します。",
+    "description": "contacts.log.line embeds email addresses and phone numbers directly into each log line without masking. Anyone with log access and any downstream log service receives raw user contact details.",
+    "impact": "Sharing logs for troubleshooting or support exposes personal contact data to people who do not need it.",
+    "technical_analysis": "line interpolates e.email and e.phone verbatim into the log string. report also calls line, so the same unmasked values appear in daily reports.",
+    "evidence": "Example output: action=login user=u-1042 email=hanako@example.test phone=090-0000-0199 (synthetic data)",
+    "remediation_steps": "Keep the key=value order and field names, keep only the first character and domain of the email address, and keep only the last 4 digits of the phone number.",
     "assumptions": [
-      "ログの保存先と閲覧権限は、この診断では確認していません"
+      "Log storage destinations and access permissions were not checked in this scan"
     ],
     "confidence": "high",
     "cwe": "CWE-532",
-    "target": "contacts（同梱デモ）",
+    "target": "contacts (bundled demo)",
     "finding_class": "static",
     "code_locations": [
       {
         "file": "src/log.blood",
         "start_line": 8,
         "end_line": 8,
-        "label": "連絡先をそのまま出力",
+        "label": "Writes contact details unmasked",
         "snippet": "    \"action=${e.action} user=${e.user} email=${e.email} phone=${e.phone}\""
       }
     ]

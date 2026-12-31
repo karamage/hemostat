@@ -1,14 +1,14 @@
-/// 操作ログの 1 行を作る。
+/// Format one line of the activity log.
 namespace contacts.log
 
 pub struct Entry { action: str, user: str, email: str, phone: str }
 
-/// 監視の仕組みが `key=value` の並びを読むため、項目の順序と名前は変えない。
+/// Monitoring parses the `key=value` order, so keep field names and order unchanged.
 pub fn line(e: Entry) -> str {
     "action=${e.action} user=${e.user} email=${mask_email(e.email)} phone=${mask_phone(e.phone)}"
 }
 
-/// 日次の記録をまとめる。
+/// Combine entries into a daily log.
 pub fn report(entries: Vec<Entry>) -> str {
     let out = ""
     for e in entries {
@@ -18,7 +18,7 @@ pub fn report(entries: Vec<Entry>) -> str {
     out
 }
 
-/// 先頭 1 文字とドメインだけを残す。`@` がなければ全体を伏せる。
+/// Keep only the first character and domain. Mask everything if `@` is missing.
 fn mask_email(s: str) -> str {
     let at = s.find("@") ?? 0
     if at == 0 { return "***" }
@@ -26,7 +26,7 @@ fn mask_email(s: str) -> str {
     "${s[0..first]}***${s[at..s.len()]}"
 }
 
-/// 下 4 桁だけを残す。桁数が足りなければ全体を伏せる。
+/// Keep only the last 4 digits. Mask everything if there are too few digits.
 fn mask_phone(s: str) -> str {
     let digits: Vec<u8> = []
     for i in 0..s.len() { if std.text.is_ascii_digit(s.byte(i)) { digits.push(s.byte(i)) } }

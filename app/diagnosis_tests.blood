@@ -9,8 +9,8 @@ fn plain(w: f32, h: f32) -> Rig needs { std.sys.Fs, std.sys.Clock } fails { hemo
 }
 /// 1 件が不合格で、期待値と実測値の付いた結果。
 fn leak() -> str {
-    let bad = "{\"name\":\"t.連絡先を伏せて記録する\",\"path\":\"src/log_tests.blood\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: \\\"email=hanako@example.test\\\" != \\\"email=h***@example.test\\\"\"}}"
-    let good = "{\"name\":\"t.項目の順序と利用者 ID は変えない\",\"path\":\"src/log_tests.blood\",\"observation\":{\"stop\":\"Complete\"}}"
+    let bad = "{\"name\":\"t.masks contacts in log output\",\"path\":\"src/log_tests.blood\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: \\\"email=hanako@example.test\\\" != \\\"email=h***@example.test\\\"\"}}"
+    let good = "{\"name\":\"t.keeps field order and user id\",\"path\":\"src/log_tests.blood\",\"observation\":{\"stop\":\"Complete\"}}"
     "{\"choices\":[${bad},${good}],\"refusals\":[],\"passed\":1,\"failed\":1,\"refused\":0,\"ok\":false}"
 }
 fn state_of(r: Rig, text: str) -> hemo.diagnosis.State { for x in r.a.s.exam.rows { if x.text.contains(text) { return x.state } }; .Blocked }
@@ -29,29 +29,29 @@ test "外部の報告も AI もないまま、関数を選び、要件を書き�
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let r = plain(1440.0, 900.0)?
         // 1. 開いただけでは何も実行せず、未登録であることと調べた範囲を示す。
-        assert r.a.side is .Diagnosis && r.a.s.findings.is_empty() && r.sees("要件未登録") && r.sees("要件を決める候補") && r.sees("宣言された権限")
+        assert r.a.side is .Diagnosis && r.a.s.findings.is_empty() && r.sees("No rules yet") && r.sees("Where to start") && r.sees("Declared access")
         assert r.serve(CHECK_OK, real(), "").is_empty() && r.a.s.works.is_empty()
         // 2. 関数を選び、要件を書く。
         r.a.act(.Target { symbol: "contacts.log.line", path: "src/log.blood" })
         r.draw()
-        assert r.a.on_case() && r.sees("根拠") && r.sees("この関数を呼ぶテストと、比べている内容") && r.sees("assert line(sample())")
+        assert r.a.on_case() && r.sees("Evidence") && r.sees("assert line(sample())")
         if r.a.step() is .Some(z) { assert z.act == Do.WriteFor } else { assert false }
         r.a.act(.WriteFor)
-        r.typed("メールと電話番号を伏せる")
+        r.typed("Mask email and phone")
         r.press("enter")
-        assert r.a.s.clauses.len() == 1 && r.a.s.clauses[0].finding.is_empty() && r.sees("違反なし、未確定 1 件")
+        assert r.a.s.clauses.len() == 1 && r.a.s.clauses[0].finding.is_empty() && r.sees("Still open: 1")
         let id = r.a.s.clauses[0].id.clone()
         let key = r.a.s.selected.clone()
         assert key == hemo.diagnosis.key_of(id) && r.a.s.finding(key) is .None
         // 期待値を読んで、結び付ける。
-        r.a.act(.Tie { id: id.clone(), path: "src/log_tests.blood", name: "連絡先を伏せて記録する", on: true })
+        r.a.act(.Tie { id: id.clone(), path: "src/log_tests.blood", name: "masks contacts in log output", on: true })
         r.draw()
         if r.a.step() is .Some(z) { assert z.act == Do.CheckContract } else { assert false }
         // 3. 確かめると、違反が 1 件。順序のテストが通っても、判定は変わらない。
         r.a.act(.CheckContract)
         assert r.serve(CHECK_OK, leak(), "") == ["check", "test"]
         assert r.a.s.exam.count(.Violated) == 1 && r.a.s.findings.len() == 1 && r.a.s.findings[0].key == key && r.a.s.selected == key
-        assert r.sees("違反 1 件") && r.sees("違反の根拠") && r.sees("期待値") && !r.f.words().contains("hanako@")
+        assert r.sees("Violations: 1") && r.sees("Evidence of the violation") && r.sees("Expected") && !r.f.words().contains("hanako@")
         // 同じ実行を、修正前の結果としても使う。
         let w = r.a.s.peek(key) ?? 99
         assert r.a.s.works[w].before is .Some(_)
@@ -63,10 +63,10 @@ test "外部の報告も AI もないまま、関数を選び、要件を書き�
         r.a.act(.PickEntrant { id: best })
         r.press("shift+cmd+y")
         wait(mut r)
-        assert state_of(r, "メール") is .Stale
+        assert state_of(r, "Mask") is .Stale
         r.a.act(.CheckContract)
         let _ = r.serve(CHECK_OK, real(), "")
-        assert state_of(r, "メール") is .Kept && r.a.s.backing(key) is .Turned { .. } && r.sees("裏付けあり")
+        assert state_of(r, "Mask") is .Kept && r.a.s.backing(key) is .Turned { .. } && r.sees("Proof")
         // 確認は、人が選ぶまで付かない。
         assert !(r.a.s.status(key) is .Confirmed)
         if r.a.step() is .Some(z) { assert z.act == Do.Confirm } else { assert false }
@@ -77,7 +77,7 @@ test "外部の報告も AI もないまま、関数を選び、要件を書き�
         r.press("end")
         r.typed(" + \"\"")
         wait(mut r)
-        assert state_of(r, "メール") is .Stale && r.a.s.status(key) is .Recheck
+        assert state_of(r, "Mask") is .Stale && r.a.s.status(key) is .Recheck
     }
 }
 
@@ -96,11 +96,11 @@ test "呼ぶだけのテストは証拠にせず、テストを足すと違反�
         if r.a.step() is .Some(z) { assert z.act == Do.TestFor { id: id.clone() } } else { assert false }
         r.a.act(.TestFor { id: id.clone() })
         assert r.a.s.current(key) is .Some(_) && r.a.s.selected == key
-        let _ = r.serve(CHECK_OK, outcome([("日次レポートの全行で連絡先を伏せる".clone(), false)]), "")
+        let _ = r.serve(CHECK_OK, outcome([("masks contacts across all lines of the daily report".clone(), false)]), "")
         r.press("cmd+y")
         assert r.a.s.clauses[0].tests.len() == 1 && r.a.s.exam.rows[0].state is .Unrun
         r.a.act(.CheckContract)
-        let _ = r.serve(CHECK_OK, outcome([("日次レポートの全行で連絡先を伏せる".clone(), false), ("1 件ごとに改行する".clone(), true)]), "")
+        let _ = r.serve(CHECK_OK, outcome([("masks contacts across all lines of the daily report".clone(), false), ("adds a newline per entry".clone(), true)]), "")
         assert r.a.s.exam.rows[0].state is .Violated && r.a.s.findings.len() == 1 && r.a.s.selected == key
     }
 }
@@ -114,13 +114,13 @@ test "止めた検証、テストを弱めた変更、外した要件を、解�
         r.press("enter")
         let id = r.a.s.clauses[0].id.clone()
         let key = r.a.s.selected.clone()
-        r.a.act(.Tie { id: id.clone(), path: "src/log_tests.blood", name: "連絡先を伏せて記録する", on: true })
+        r.a.act(.Tie { id: id.clone(), path: "src/log_tests.blood", name: "masks contacts in log output", on: true })
         r.a.act(.CheckContract)
         // 走り出した直後に止める。起動の依頼は、まだ結果を返していない。
         let _ = std.mem.replace(mut r.a.out, [])
         r.a.act(.Stop)
         let _ = r.serve(CHECK_OK, real(), "")
-        assert r.a.s.exam.rows[0].state is .Unrun && r.a.s.findings.is_empty() && r.sees("途中で止めました")
+        assert r.a.s.exam.rows[0].state is .Unrun && r.a.s.findings.is_empty() && r.sees("Stopped")
         r.a.act(.CheckContract)
         let _ = r.serve(CHECK_OK, leak(), "")
         assert r.a.s.exam.rows[0].state is .Violated
@@ -129,7 +129,7 @@ test "止めた検証、テストを弱めた変更、外した要件を、解�
         wait(mut r)
         r.a.act(.CheckContract)
         let _ = r.serve(CHECK_OK, real(), "")
-        assert r.a.s.exam.rows[0].state is .Kept && r.a.s.backing(key) is .Loosened { .. } && r.sees("裏付けなし")
+        assert r.a.s.exam.rows[0].state is .Kept && r.a.s.backing(key) is .Loosened { .. } && r.sees("No proof")
         // 要件を外しただけの指摘は、確認済みにできない。
         r.a.act(.Retire { id })
         r.a.act(.Select { key: key.clone() })
@@ -142,11 +142,11 @@ test "権限の規則は画面から加えられ、禁止した宣言が増え�
         let r = plain(1440.0, 900.0)?
         r.a.act(.PickRule { space: "contacts.log" })
         r.draw()
-        assert r.a.modal is .Pick(_) && r.sees("通信を禁止する")
+        assert r.a.modal is .Pick(_) && r.sees("Forbid network access")
         r.a.act(.Cancel)
         r.a.act(.Forbid { space: "contacts.log", deny: ["std.sys.Net".clone()] })
         r.draw()
-        assert r.a.s.policy.rules.len() == 1 && r.a.s.exam.rows[0].state is .Kept && r.sees("contacts.log は std.sys.Net を要求しない")
+        assert r.a.s.policy.rules.len() == 1 && r.a.s.exam.rows[0].state is .Kept && r.sees("contacts.log must not")
         swap(mut r, "src/log.blood", "pub fn line(e: Entry) -> str {", "pub fn line(e: Entry) -> str needs { std.sys.Net } {")
         wait(mut r)
         assert r.a.s.exam.count(.Violated) == 1 && r.a.s.findings.len() == 1 && r.serve(CHECK_OK, real(), "").is_empty()
@@ -163,7 +163,7 @@ test "権限の規則は画面から加えられ、禁止した宣言が増え�
     }
 }
 
-const CITED: str = "<require symbol=\"contacts.log.line\" check=\"test\"><text>メールと電話番号を伏せる</text><why>w</why><ref path=\"src/log.blood\">pub fn line(e: Entry) -> str {</ref><test>連絡先を伏せて記録する</test><compares>伏せた 1 行</compares><unsure>氏名は不明</unsure></require>"
+const CITED: str = "<require symbol=\"contacts.log.line\" check=\"test\"><text>メールと電話番号を伏せる</text><why>w</why><ref path=\"src/log.blood\">pub fn line(e: Entry) -> str {</ref><test>masks contacts in log output</test><compares>伏せた 1 行</compares><unsure>氏名は不明</unsure></require>"
 const FORGED: str = "<require symbol=\"contacts.log.line\" check=\"open\"><text>架空の要件</text><ref path=\"src/log.blood\">    log_password(e)</ref></require>"
 
 test "AI の要件案は根拠を照合し、採用するまで判定に入れず、古い返答は使わない" {
@@ -174,7 +174,7 @@ test "AI の要件案は根拠を照合し、採用するまで判定に入れ�
         r.a.act(.ShowSide { tab: .Diagnosis })
         r.a.act(.Target { symbol: "contacts.log.line", path: "src/log.blood" })
         r.draw()
-        assert r.serve(CHECK_OK, real(), "x").is_empty() && r.sees("次のファイルだけを") && r.sees("src/log_tests.blood")
+        assert r.serve(CHECK_OK, real(), "x").is_empty() && r.sees("sends only these files") && r.sees("src/log_tests.blood")
         let k = Fake { model: ["${CITED}${FORGED}<done/>"] }
         r.a.act(.Suggest)
         k.serve(mut r)
@@ -190,7 +190,7 @@ test "AI の要件案は根拠を照合し、採用するまで判定に入れ�
         r.a.act(.Suggest)
         swap(mut r, "src/log.blood", "let out = \"\"", "let out = \"x\"")
         late.serve(mut r)
-        assert late.prompts.len() == 1 && r.a.s.drafted_at("contacts.log.report").is_empty() && r.sees("編集されたため")
+        assert late.prompts.len() == 1 && r.a.s.drafted_at("contacts.log.report").is_empty() && r.sees("was edited after the request")
         // モデルが止まっていても、手で書いて進められる。
         let none = Fake { model: [] }
         r.a.act(.Target { symbol: "contacts.log.report", path: "src/log.blood" })
@@ -210,7 +210,7 @@ test "外部の診断が途中で終わっていても、内蔵の診断と混�
         r.a.act(.WriteFor)
         r.typed("メールと電話番号を伏せる")
         r.press("enter")
-        r.a.act(.Tie { id: r.a.s.clauses[0].id.clone(), path: "src/log_tests.blood", name: "連絡先を伏せて記録する", on: true })
+        r.a.act(.Tie { id: r.a.s.clauses[0].id.clone(), path: "src/log_tests.blood", name: "masks contacts in log output", on: true })
         r.a.act(.CheckContract)
         let _ = r.serve(CHECK_OK, leak(), "")
         std.sys.Fs.make_dir_all("/x/strix_runs/r1")?
@@ -218,7 +218,7 @@ test "外部の診断が途中で終わっていても、内蔵の診断と混�
         std.sys.Fs.write("/x/strix_runs/r1/vulnerabilities.json", b"[{\"id\":\"v1\",\"title\":\"Leak of hanako@example.test\"}]")?
         for _ in 0u64..2u64 { r.a.import_from("/x"); r.a.act(.ShowSide { tab: .Diagnosis }); r.draw() }
         assert r.a.s.findings.len() == 2 && r.a.s.exam.count(.Violated) == 1
-        assert r.sees("外部の報告") && r.sees("途中で終了") && r.sees("上の判定には数えていません")
+        assert r.sees("Outside reports") && r.sees("Ended early") && r.sees("Not counted")
         let d = hemo.report.dossier(r.a.s, "2026-01-01T00:00:00Z")
         assert d.outside.len() == 1 && d.exam.rows.len() == 1
         for text in [hemo.report.dossier_markdown(d, false), hemo.report.dossier_markdown(d, true), hemo.report.dossier_json(d)] { assert !text.contains("hanako@") && text.contains("メールと電話番号を伏せる") }

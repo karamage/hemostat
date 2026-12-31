@@ -1,0 +1,17 @@
+namespace contacts.log
+
+fn sample() -> Entry {
+    Entry { action: "login", user: "u-1042", email: "hanako@example.test", phone: "090-0000-0199" }
+}
+
+test "連絡先を伏せて記録する" {
+    assert line(sample()) == "action=login user=u-1042 email=h***@example.test phone=***-****-0199"
+}
+
+test "項目の順序と利用者 ID は変えない" {
+    assert line(sample()).starts_with("action=login user=u-1042 email=")
+}
+
+test "1 件ごとに改行する" {
+    assert std.text.count(report([sample(), sample()]), "\n") == 2
+}

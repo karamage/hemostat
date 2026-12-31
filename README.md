@@ -1,196 +1,198 @@
 # Hemostat
 
-**Blood のコードが守るべき要件への違反を見つけ、AI と一緒に直し、直ったことをテストで確かめる macOS アプリです。**
+English | [日本語](README.ja.md)
 
-関数を選び、「メールと電話番号を伏せる」のように守ることを 1 文で書くと、いまのコードが違反しているかを調べられます。
-診断ツールの報告書があれば読み込み、該当するコードから始めることもできます。
-どちらでも、修正案を出し、修正の前後で同じテストを実行します。
-修正案のどこを採用するかは、あなたが 1 か所ずつ決めます。
+**A macOS app for finding security requirement violations in Blood code, fixing them with AI, and proving the fix with tests.**
 
-![修正後の画面。修正前は 3 件中 2 件、修正後は 3 件中 3 件のテストに合格している](docs/images/after.png)
+Select a function and write a one-sentence rule such as "Mask email addresses and phone numbers" to check whether your current code violates it.
+If you have a report from a scanner, you can also import it and start directly from the reported line.
+Either way, Hemostat proposes changes and runs the same tests before and after the fix.
+You decide which hunks to accept, one by one.
 
-## 目次
+![After the fix. 2 of 3 tests passed before the fix, and 3 of 3 pass after the fix](docs/images/after.png)
 
-- [どんなときに使うか](#どんなときに使うか)
-- [始める](#始める)
-- [練習用のデモで流れをつかむ](#練習用のデモで流れをつかむ)
-- [報告書なしで診断する](#報告書なしで診断する)
-- [画面の見方](#画面の見方)
-- [自分のプロジェクトで使う](#自分のプロジェクトで使う)
-- [AI を使う](#ai-を使う)
-- [機能の詳しい説明](#機能の詳しい説明)
-- [画面なしで使う](#画面なしで使う)
-- [データの扱いと安全](#データの扱いと安全)
-- [困ったとき](#困ったとき)
-- [開発する](#開発する)
+## Contents
 
-## どんなときに使うか
+- [When to use Hemostat](#when-to-use-hemostat)
+- [Getting started](#getting-started)
+- [Try the bundled demo](#try-the-bundled-demo)
+- [Diagnose without an outside report](#diagnose-without-an-outside-report)
+- [Language switching (English / Japanese)](#language-switching-english--japanese)
+- [Around the window](#around-the-window)
+- [Use on your own project](#use-on-your-own-project)
+- [Using AI](#using-ai)
+- [Feature reference](#feature-reference)
+- [Headless CLI (`hemotool`)](#headless-cli-hemotool)
+- [Data handling and safety](#data-handling-and-safety)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
 
-例えば、診断で「ログに利用者のメールアドレスと電話番号がそのまま出力される」と指摘されたとします。
-Hemostat では、次の順に対応を進めます。
+## When to use Hemostat
 
-1. 指摘を選び、該当する行を開く
-2. いまのコードでテストを実行し、問題が起きることを確かめる
-3. 修正案を読み、採用する変更を選ぶ
-4. 同じテストをもう一度実行し、結果が変わったことを確かめる
-5. 指摘、変更、テスト結果を 1 つの記録に書き出す
+Suppose a scan reports: "User contact details are written unmasked to logs."
+In Hemostat, you work through it in this order:
 
-直した後も、「電話番号は末尾 4 桁だけを残す」のような守りたい仕様を、プロジェクトに残せます。
-関わるコードが後で変わると、確かめ直すように知らせます。
+1. Select the finding and jump to the reported line.
+2. Run the tests on the current code to see the problem happen.
+3. Read the proposed fix and accept or reject each change.
+4. Run the same tests again to confirm the result changed.
+5. Export the finding, accepted diff, and before/after test results into one record.
 
-### 対象のコード
+After the fix, you can save the rule you want to keep—such as "Keep only the last 4 digits of phone numbers"—in your project.
+If related code changes later, Hemostat flags the rule for recheck.
 
-**直せるのは、プログラミング言語 [Blood](https://github.com/anomalyco/blood) で書かれたコードだけです。**
-TypeScript や Python などのプロジェクトには使えません。
-Hemostat 自身も Blood v0.0.27 で書かれています。
+### Supported code
 
-### しないこと
+**Hemostat only works on code written in the [Blood](https://github.com/anomalyco/blood) programming language.**
+It cannot be used on TypeScript, Python, or other language projects.
+Hemostat itself is written in Blood v0.0.27.
 
-自社のコードか、許可を得たコードの修正を助ける道具です。次のことはしません。
+### What Hemostat does not do
 
-- 未知の脆弱性を探すこと。内蔵の診断が調べるのは、あなたが登録した要件と権限の規則への違反だけです。広く探すには [Strix](https://github.com/usestrix/strix) などの別のツールを使い、その結果を読み込みます。
-- 実システムを調べることと、攻撃コードを作ることや実行すること。
-- 報告書に書かれたコマンドやリンクを動かすこと。
+Hemostat is a tool for fixing your own code or code you have permission to modify. It does not:
 
-### この文書に出てくる言葉
+- Hunt for unknown vulnerabilities. Built-in diagnosis only checks violations of rules and permission policies you register. For broad scanning, run a separate tool such as [Strix](https://github.com/usestrix/strix) and import its results.
+- Probe live systems, or generate and run exploit code.
+- Execute commands or open links embedded in imported reports.
 
-| 言葉 | 意味 |
+### Terminology
+
+| Term | Meaning |
 |---|---|
-| 指摘 | 診断ツールが報告した問題か、内蔵の診断が見つけた違反 1 件 |
-| 回帰テスト | 直した問題が再び起きていないかを確かめるテスト |
-| 提案 | コードをどう変えるかの案。採用するまでコードは変わらない |
-| 検証 | 型検査とテストを実行すること |
-| 要件 | 直した後も守り続けたい仕様を、1 文で書いたもの |
-| 権限（`needs`） | ファイルや通信など、その関数が触れる先として Blood のコードに宣言されたもの |
-| 写し | 検証のために作る、フォルダの一時的なコピー |
+| Finding | One issue from an imported scan report, or one violation detected by built-in diagnosis |
+| Regression test | A test that checks whether a fixed problem comes back |
+| Proposal | A candidate code change; your code does not change until you accept hunks |
+| Verification | Running the Blood type checker and test suite |
+| Rule / Requirement | A one-sentence specification you want to keep upholding after the fix |
+| Access (`needs`) | Capabilities such as files or network declared in Blood code for a function |
+| Copy (scratch copy) | A temporary copy of the project folder used to run verification safely |
 
-## 始める
+## Getting started
 
-### 必要なもの
+### Requirements
 
-- Apple Silicon の Mac と macOS 15 以降
-- Xcode Command Line Tools 16.3 以降（なければ `xcode-select --install` で入れます）
-- 初回の導入に使うインターネット接続
+- Apple Silicon Mac with macOS 15 or later
+- Xcode Command Line Tools 16.3 or later (install with `xcode-select --install` if missing)
+- Internet access for initial toolchain setup
 
-macOS と Command Line Tools の版は、Blood v0.0.27 が求める条件です。
+The macOS and Command Line Tools versions are required by Blood v0.0.27.
 
-### 導入と起動
+### Install and launch
 
-このリポジトリのフォルダで実行します。
+Run from this repository folder:
 
 ```sh
-scripts/setup.sh      # Blood v0.0.27 を .toolchain/ に入れる（約 250 MB。PATH は変えない）
-scripts/package.sh    # dist/Hemostat.app を作る
+scripts/setup.sh      # Installs Blood v0.0.27 into .toolchain/ (~250 MB; does not modify PATH)
+scripts/package.sh    # Builds dist/Hemostat.app
 open dist/Hemostat.app
 ```
 
-2 回目からは `open dist/Hemostat.app` だけで起動できます。
+After the first time, you only need `open dist/Hemostat.app`.
 
-AI の設定、アカウント、Strix の導入は、デモを試すだけなら要りません。
+You do not need an AI provider, account, or Strix installed to try the bundled demo.
 
-## 練習用のデモで流れをつかむ
+## Try the bundled demo
 
-初回は、練習用のコードと指摘 1 件が開きます。
-画面の上に、使う順にボタンが並んでいます。**次に押すものは青い枠で示し**、まだ使えないものは薄く表示します。
-右下の青いボタンでも、同じ操作ができます。
+On first launch, Hemostat opens in English with a bundled demo project and one finding.
+Buttons along the top bar follow the workflow from left to right. **The next recommended action is highlighted with a blue outline**, and unavailable actions are dimmed.
+The blue button at the bottom right performs the same next step.
 
-### 1. 修正前を確認する
+### 1. Check before the fix
 
-**修正前を確認** を押します。
-3 件のテストのうち、「連絡先を伏せて記録する」が失敗します。
-下の欄で、期待する値と実際の値の違いを見られます。
+Click **Check before the fix**.
+Of the 3 tests, `masks contacts in log output` fails.
+In the bottom panel, you can compare the expected and actual values.
 
-![修正前の画面。1 件のテストが失敗し、伏せられていないメールアドレスと電話番号に色が付いている](docs/images/before.png)
+![Before the fix. One test fails, highlighting the unmasked email address and phone number](docs/images/before.png)
 
-### 2. 要件は飛ばす
+### 2. Skip rules for now
 
-右下の **要件を決めずに進める** を押します。
-要件は、[慣れてから試せば十分です](#守りたい仕様を残すai-security-contract)。
+Click **Continue without rules** at the bottom right.
+You can try rules once you are familiar with the flow (see [Keep rules over time (AI Security Contract)](#keep-rules-over-time-ai-security-contract)).
 
-### 3. 修正案を出す
+### 3. Propose a fix
 
-**提案を作る** を押すと、どう変えるかを書く欄が開きます。
-デモでは文が入っているので、そのまま欄の中の **提案を作る** を押します。
+Click **Propose** to open the instruction prompt.
+The demo pre-fills the instruction, so click **Propose** inside the dialog.
 
-### 4. 採用か却下を選ぶ
+### 4. Accept or reject each change
 
-変更が 3 か所出ます。赤い行が消える行、緑の行が加わる行です。
+Three hunks appear. Red lines are removed; green lines are added.
 
-![提案の画面。変更ごとに採用と却下のボタンがある](docs/images/proposal.png)
+![Proposal view with Accept and Reject buttons for each hunk](docs/images/proposal.png)
 
-| 変更 | 内容 | 選ぶもの |
+| Hunk | Change | Choice |
 |---|---|---|
-| 1 つ目 | ログを作る行で、伏せる処理を呼ぶ | **採用** |
-| 2 つ目 | コメントの言い換え。修正には関係がない | **却下** |
-| 3 つ目 | 伏せる処理の本体 | **採用** |
+| 1st | Call the masking helpers in the log formatting line | **Accept** |
+| 2nd | Reword a comment unrelated to the fix | **Reject** |
+| 3rd | Helper functions that mask email and phone values | **Accept** |
 
-不要な変更が混ざった提案から、必要なものだけを選ぶ練習になっています。
+This lets you practice keeping only the changes you actually want when a proposal includes unnecessary edits.
 
-### 5. 修正後を検証する
+### 5. Verify the fix
 
-**修正後を検証** を押します。
-3 件とも合格し、「裏付けあり」と出ます。修正前に失敗したテストが、修正後に合格したという意味です。
+Click **Verify the fix**.
+All 3 tests pass, and Hemostat shows **Evidence: tests that failed before the fix and pass after it: 1**.
 
-### 6. 確認済みにして、保存する
+### 6. Confirm and save
 
-1. 前後の結果を見比べて、**確認済みにする** を押します。
-2. **すべて保存** を押します。ここで初めて、元のファイルに書き込みます。
-3. **記録を書き出す** を押します。プロジェクトの `hemostat-reports/` に、Markdown と JSON ができます。
+1. Compare the before and after results, then click **Mark as confirmed**.
+2. Click **Save all** (or **Save**). This is the first time Hemostat writes to your project files.
+3. Click **Export the record**. Markdown and JSON reports are written to `hemostat-reports/` in the project.
 
-記録には、元の指摘、採用した変更の差分、修正前後のテスト結果、確かめていないことが入ります。
+The exported record contains the original finding, the accepted diff, before/after test results, and what was not verified.
 
-### もう一度試すには
+### Try again from scratch
 
-メニューバーの「ファイル」から **デモを最初の状態に作り直す** を選びます。
-前のデモは消さず、フォルダの名前を変えて残します。
+From the menu bar, choose **File → Recreate the demo from scratch**.
+The previous demo folder is renamed and kept rather than deleted.
 
 > [!NOTE]
-> デモの修正案、要件の案、テストの案は、あらかじめ用意した文面です。AI は呼び出しません。
-> 型検査とテストは、実際に実行します。
+> The demo's proposed fixes, suggested rules, and test proposals are pre-recorded. No AI is called.
+> Type checking and tests run for real.
 
-## 報告書なしで診断する
+## Diagnose without an outside report
 
-診断ツールの報告書も AI も要りません。
-メニューバーの「ファイル」から **外部の報告がないデモを開く** を選ぶと、次の流れを試せます。
+You need neither a scanner report nor AI.
+From the menu bar, choose **File → Open the demo without an outside report** to try this flow:
 
-1. 左の **診断**（⇧⌘D）を見ます。調べた範囲、読めなかったファイル、宣言された権限が出ます。最初は「要件未登録」です。
-2. **調べる関数を選ぶ** で `contacts.log.line` を選び、**要件を書く** で「メールと電話番号を伏せる」と入力します。
-3. 右の欄に、この関数を呼ぶテストと、それぞれが比べている行が並びます。期待値を読み、「連絡先を伏せて記録する」を **結び付ける** を押します。
-4. **テストで確かめる** を押します。違反が 1 件見つかり、期待値と実測値が並びます。実測値の連絡先は伏せて表示します。
-5. **修正案を比べる** か **提案を作る** で直し、もう一度 **テストで確かめる** を押します。
+1. Open **Check** (`⇧⌘D`) on the left. It shows the inspected scope, unreadable files, and declared access. Initially it says **No rules yet**.
+2. Click **Choose a function**, pick `contacts.log.line`, click **Write a rule**, and enter `Mask email and phone`.
+3. The right panel lists tests that call this function along with the lines they compare. Read the assertion and click **Link** on `masks contacts in log output`.
+4. Click **Check with tests**. Hemostat reports **Violations: 1** and displays expected vs. actual values side by side, redacting contact values in the actual output.
+5. Fix the issue using **Compare fixes** or **Propose**, then click **Check with tests** again.
 
-![診断の画面。連絡先を伏せる要件に違反があり、右の欄に期待値と実測値が並んでいる](docs/images/diagnosis.png)
+![Diagnosis view showing one violation for masking contacts, with expected and actual output on the right](docs/images/diagnosis.png)
 
-違反は指摘の一覧にも加わり、そこから先は報告書の指摘と同じ手順で直せます。
+Violations are also added to **Findings**, where you can resolve them with the same workflow as imported reports.
 
-判定は次のとおりです。確かめていないものを合格には数えません。
+Every rule receives one of the following states. Unchecked rules are never counted as passing:
 
-| 判定 | 意味 |
+| State | Meaning |
 |---|---|
-| 違反 | 結び付けたテストが失敗したか、使う権限が増えたか、禁止した権限を宣言している |
-| 判定不能 | 対象の関数がないか、ファイルを読み取れない |
-| 要再確認 | 確かめた後に、関わるコードかテストが変わった |
-| 未確認 | 確かめるテストを結び付けていない |
-| 未実行 | テストはあるが、まだ動かしていないか、途中で止めた |
-| 記録では合格 | この Mac では確かめていない |
-| 守られている | いまの版で確かめた |
+| Violated | A linked test failed, access increased, or a forbidden permission is declared |
+| Cannot check | The target function is missing or the file cannot be read |
+| Recheck | Related code or tests changed after the last check |
+| Open | No test is linked to verify this rule |
+| Not run | Tests exist, but have not been run yet or were stopped early |
+| Claimed passing | Recorded as passing, but not verified on this Mac |
+| Upheld | Verified on the current version of the code |
 
-直した後に **裏付けあり** と出るのは、違反したときに失敗したテストが、内容を変えずに合格したときだけです。
-テストのほうを変えて合格させたときは **裏付けなし** と出ます。
+**Proof** is shown after a fix only when a test that failed during the violation now passes without having been modified.
+If the test itself was altered to make it pass, Hemostat shows **No proof**.
 
-### 要件の案を AI に頼む
+### Ask AI to suggest rules
 
-AI を設定すると、関数を選んだときに **要件の案を作る** を使えます。
-押す前に、渡すファイルと渡す先が画面に出ます。診断を開いただけでは何も送りません。
+When AI is configured, you can click **Suggest rules** after selecting a function.
+Before sending anything, Hemostat displays the exact files and destination. Opening Check alone never sends code.
 
-案には、根拠にした行と、テストが比べている内容、分からない点が付きます。
-挙げた行やテストが実在しない案は、表示する前に外します。
-採用するまで、要件にも判定にも入りません。
+Suggestions include cited source lines, what existing tests compare, and open uncertainties.
+Any suggestion referencing non-existent lines or tests is discarded before display, and nothing enters your rules or diagnosis until you accept it.
 
-### 権限の規則を決める
+### Define namespace permission policies
 
-「この名前空間は通信しない」のような規則は、関数ごとではなく名前空間ごとに決められます。
-**診断** の「宣言された権限」で **規則を加える** を押すと、`.hemostat/policy.json` に書き込みます。
+Rules like "this namespace must not use network access" can be defined per namespace rather than per function.
+Under **Declared access** in **Check**, click **Add a rule** to write to `.hemostat/policy.json`:
 
 ```json
 {
@@ -201,335 +203,341 @@ AI を設定すると、関数を選んだときに **要件の案を作る** �
 }
 ```
 
-後から足した関数にも同じ規則を当て、禁止した権限を `needs` に宣言すると、テストを動かす前に違反と出ます。
-名前空間は完全に一致したものだけを調べます。`contacts.log` の規則は、`contacts` や `contacts.log.sub` には当てません。
-見ているのは宣言だけで、実行時の動きは確かめません。
+Any function later added to that namespace that declares a forbidden capability in `needs` is flagged as a violation immediately without running tests.
+Namespace matching is exact: a rule for `contacts.log` does not apply to `contacts` or `contacts.log.sub`.
+Policy checks inspect declarations only and do not verify runtime behavior.
 
-### 外部の報告と一緒に使う
+### Combine with outside reports
 
-Strix の結果に確認範囲の記録があれば、**診断** の下に「報告元の申告」として出します。
-途中で終わった診断は、そう表示します。どちらも、手元で確かめた件数には加えません。
+If a Strix run includes coverage data, it appears under **Outside reports** in **Check** as stated by the reporter.
+Stopped or incomplete scans are clearly labeled. Neither is added to local pass counts.
 
-**診断の記録を書き出す** を押すと、判定、版、判定の変化、確かめていないことを `hemostat-reports/` に残せます。
+Click **Export the diagnosis** to write results, code versions, state transitions, and open gaps to `hemostat-reports/`.
 
-## 画面の見方
+## Language switching (English / Japanese)
 
-| 場所 | 内容 |
+Hemostat defaults to **English** across the UI, bundled demo, `hemotool` CLI, and exported records, and can switch between English and Japanese at any time:
+
+- **UI**: Click **日本語** / **English** in the bottom-right status bar, or use **View → Show in Japanese (日本語)**, **Settings (`⌘,`)**, or **Find a command (`⇧⌘P`)**.
+- **Demo data**: Switching language while the bundled demo is open automatically switches between the English demo (`demo/`) and the Japanese demo (`demo-ja/`). Each demo keeps its own saved state, so switching back preserves your work.
+- **CLI (`hemotool`)**: Defaults to English. Pass `--lang ja` (or set `HEMOSTAT_LANG=ja`) for Japanese output, and `--lang en` for English.
+- **README**: Switch between [English](README.md) and [日本語](README.ja.md) using the link at the top of either file.
+
+## Around the window
+
+| Area | Contents |
 |---|---|
-| 上 | フォルダを開く、結果を取り込む、保存と、作業の順に並んだボタン |
-| 左 | 診断、指摘、要件、ファイル、検索、権限の一覧 |
-| 中央 | コード。提案の差分もここに出る |
-| 右 | 選んだ指摘の説明、要件、提案、AI への質問。いちばん下に次の操作 |
-| 下 | テストの結果、修正案の比較、コンパイラの診断、作業の記録 |
+| Top | Open folder, import results, save, and workflow buttons in order |
+| Left | Check, Findings, Rules, Files, Search, and Access panels |
+| Center | Code editor, including inline proposal diffs |
+| Right | Selected finding/evidence, Rules, Proposal, Ask AI, and next step at the bottom |
+| Bottom | Verify results, Compare fixes (Arena), Compiler diagnostics, Work log |
 
-右下の端には、「外部への送信なし」のように、コードを外へ送る設定かどうかが常に出ます。
+The bottom-right status bar always shows the language toggle (`日本語` / `English`) and whether code can leave your Mac (for example, `Nothing leaves this Mac`).
 
-操作の名前がわかるときは、右上の **操作を探す**（⇧⌘P）が早道です。
-同じ操作はメニューバーからも選べ、キーは各項目の右に出ます。
+When you know the name of an action, press `⇧⌘P` (**Find a command**).
+All actions are also in the menu bar with their keyboard shortcuts on the right.
 
-指摘の状態は 4 つあります。
+Findings have four statuses:
 
-| 状態 | 意味 |
+| Status | Meaning |
 |---|---|
-| 未確認 | まだ手を付けていない |
-| 対応中 | 検証や修正を始めた |
-| 確認済み | 前後の結果を見て、あなたが確定した |
-| 要再確認 | 確定した後に、コードが変わった |
+| Open | Not started yet |
+| In progress | Verification or editing has started |
+| Confirmed | You compared before/after results and confirmed the fix |
+| Recheck | Code changed after confirmation |
 
-## 自分のプロジェクトで使う
+## Use on your own project
 
-1. 左上の **フォルダを開く** で、`package.blood` か `workspace.blood` のあるフォルダを選びます。
-2. **結果を取り込む** で、診断結果を選びます。元のファイルは変更しません。
-3. 左の一覧から指摘を選び、デモと同じ順に進めます。
-4. 最初の検証の前に、フォルダを信頼するかを尋ねます。**検証ではテストのコードがこの Mac で動く** ので、作者を信頼できる場合だけ許してください。信頼するまでコードは実行しません。
+1. Click **Open a folder** in the top bar and choose a folder containing `package.blood` or `workspace.blood`.
+2. Click **Import results** and pick a scan result. Original report files are never modified.
+3. Select a finding on the left and follow the same workflow as the demo.
+4. Before the first verification run, Hemostat asks whether you trust the folder. **Verification runs test code on your Mac**, so only trust folders whose authors you trust. No project code runs until you trust it.
 
-読み込める診断結果は次の 2 種類です。
+Supported report formats:
 
-| 形式 | 選ぶもの |
+| Format | What to choose |
 |---|---|
-| Strix v1.8.1 | `run.json` と `vulnerabilities.json` のあるフォルダ |
-| SARIF 2.1.0（診断結果の共通形式） | `.sarif` のファイル |
+| Strix v1.8.1 | Folder containing `run.json` and `vulnerabilities.json` |
+| SARIF 2.1.0 | A `.sarif` file |
 
-指摘に行番号がないときは「位置未確認」と出ます。
-コードの行を選び、右の欄の **選択行に紐付ける** を押すと、場所を指定できます。
+If a finding has no line number, it appears as **Location unknown**.
+Select lines in the editor and click **Link to selected lines** on the right to attach a location manually.
 
-AI を設定していなくても、コードを自分で書き換え、前後の検証と記録までを行えます。
+Even without AI configured, you can edit code by hand and use before/after verification, rules, and record export.
 
-## AI を使う
+## Using AI
 
-既定では無効です。右上の **設定**（⌘,）で、次のどちらかを選びます。
+AI is disabled by default. Open **Settings** (`⌘,`) to choose one of the following modes.
 
-### 外部コマンドを使う
+### External command
 
-標準入力で依頼を受け取り、標準出力に返すコマンドを使います。
-Claude Code が入っていれば、次のように入力します。
+Runs a command that reads the prompt from stdin and writes the response to stdout.
+If you have Claude Code installed, for example:
 
 ```sh
 claude -p --model haiku
 ```
 
-**選んだコードと指摘を、このコマンドへ渡してよい** にチェックを付けるまで、何も渡しません。
-コードの送信先は、指定したコマンドによって決まります。
+Nothing is sent until you check **Allow passing the selected code and finding to this command**.
+Where code is sent depends on the command you configure.
 
-コマンドが `claude` のときは、使用量を抑えるため、書かれていない設定を補います。
-モデルは `haiku` になり、ツール、MCP、設定ファイルの読み込みは無効になります。
+When the command is `claude`, Hemostat adds flags to keep usage minimal if they are not already set: the model defaults to `haiku`, and tools, MCP, and settings loading are disabled.
 
-### この Mac で動くモデルを使う
+### Local model on this Mac
 
-**このパソコンで動くモデル** を選び、ポート番号とモデル名を空白で区切って入力します（例: `1234 qwen3-coder`）。
-接続先は `127.0.0.1` の OpenAI 互換サーバーだけです。
-この機能は通信処理の単体試験だけを済ませていて、実際のサーバーではまだ試していません。
+Choose **Model on this Mac** and enter the port number and model name separated by a space (for example: `1234 qwen3-coder`).
+Hemostat connects only to an OpenAI-compatible server on `127.0.0.1`.
+The transport layer has unit tests, though it has not yet been tested against a live local server.
 
-### AI の返答の扱い
+### How AI replies are handled
 
-AI の返答はすべて提案として表示し、自動では適用しません。
-次の返答は、表示する前に退けます。
+Every AI reply is shown as a proposal and is never applied automatically.
+Hemostat rejects replies before displaying them if they:
 
-- 既存のテストを書き換えるもの
-- 渡していないファイルを変えるもの
-- 依頼した後に変わったコードに対するもの
+- Modify existing tests
+- Edit files that were not sent to the model
+- Target a code version that has changed since the request was sent
 
-## 機能の詳しい説明
+## Feature reference
 
-### 指摘を自動で直す
+### Fix a finding automatically
 
-AI を設定すると、右の欄に **この指摘を自動で直す**（⌥⌘↩）が出ます。
-テストと修正案の作成をまとめて進め、判断が要るところで止まります。
+When AI is configured, **Fix this finding automatically** (`⌥⌘↩`) appears in the right panel.
+It orchestrates regression test generation, fix proposals, and verification, stopping whenever human judgment is needed:
 
-1. 修正前のコードで、いまのテストを実行します。
-2. 指摘を捉えるテストがなければ、AI が回帰テストの案を作ります。直していないコードで失敗することを確かめ、失敗しない案は理由を添えて作り直させます。
-3. **あなたが** テストの案を読み、採用か却下を選びます。
-4. AI が修正案を作ります。写しの中で型検査とテストに通らなければ、理由を添えて直させます。
-5. **あなたが** 変更ごとに採用か却下を選びます。
-6. 同じテストを実行し、修正前に失敗したテストが合格に変わったかを **裏付けあり**、**裏付けなし** で示します。
-7. **あなたが** 前後を見比べ、確認済みにします。
+1. Runs existing tests before the fix.
+2. If no test captures the finding, asks AI for a regression test, verifies it fails on the unfixed code, and retries with feedback if it does not.
+3. **You** read the proposed test and accept or reject it.
+4. Asks AI for a fix; if type checking or tests fail in a scratch copy, asks AI to repair it with the error details.
+5. **You** accept or reject each hunk.
+6. Re-runs the same tests and reports whether a previously failing test now passes.
+7. **You** compare before/after results and confirm.
 
-採用、確認、保存を AI が代わりに行うことはありません。
-AI には、指摘、該当するファイル、関係するファイル（最大 4 件）を渡します。
-通信、外部プログラムの起動、ファイルの読み書きなど、いままで使っていなかった機能に触れる修正案は、内容を読んで許すまで写しの中でも動かしません。
-実際の環境に触れる回帰テストは退けます。
+AI never accepts changes, confirms findings, or saves files on your behalf.
+Any fix that introduces new capabilities (network, process execution, file I/O, etc.) is held until you read it and explicitly allow testing it in a scratch copy.
+Regression tests that touch the real OS environment are rejected.
 
-### 守りたい仕様を残す（AI Security Contract）
+### Keep rules over time (AI Security Contract)
 
-要件は、対象の関数、守ることを書いた 1 文、確かめ方の 3 つでできています。
-左の欄の **要件**（⌘8）に、プロジェクトのすべての要件が、見直しが必要なものから順に並びます。
+Each rule consists of a target function, a one-sentence specification, and how it is verified.
+Open **Rules** (`⌘8`) on the left to see all project rules ordered by those needing attention first.
 
-![要件の画面。4 件の要件に、守られている、違反、未確認の状態が付いている](docs/images/contract.png)
+![Rules view showing 4 rules marked as Upheld, Violated, and Open](docs/images/contract.png)
 
-| 状態 | 意味 |
+| State | Meaning |
 |---|---|
-| 守られている | いまの版のコードで、確かめるテストに合格した |
-| 違反 | テストに不合格、または使う権限が増えた |
-| 要再確認 | 確かめた後に、対象の関数、呼び出し先、テストのどれかが変わった |
-| 対象が見つからない | 関数の名前が変わったか、移動か削除をした |
-| 未確認 | 確かめるテストがまだない |
-| 未実行 | テストはあるが、まだ動かしていない |
-| 記録では合格 | プロジェクトには合格の記録があるが、この Mac では確かめていない |
+| Upheld | Linked tests pass on the current code version |
+| Violated | A linked test fails or required access increased |
+| Recheck | Target function, callees, or linked tests changed since last verification |
+| Target missing | Function was renamed, moved, or deleted |
+| Open | No linked test yet |
+| Not run | Linked tests exist, not yet run |
+| Claimed passing | Passing record exists in the project, not verified on this Mac |
 
-- **要件の案を作る**（⌘R）: 指摘、型、いまあるテストから 2〜5 件を挙げます。採用するまで保存しません。
-- **要件を自分で書く**（⌥⌘R）: カーソルのある関数に付けます。AI は要りません。
-- **確かめるテストを作る**: 未確認の要件に、合成データのテスト案を作ります。採用すると要件に結び付きます。
-- **すべての要件を確かめる**（⇧⌘R）: 写しの中で型検査とテストを実行します。
+- **Suggest rules** (`⌘R`): Proposes 2–5 rules from the finding, types, and existing tests. Nothing is saved until adopted.
+- **Write a rule** (`⌥⌘R`): Attaches a rule to the function under the cursor without AI.
+- **Create a test**: Proposes a synthetic-data test for an open rule and links it on acceptance.
+- **Check all rules** (`⇧⌘R`): Runs type checking and tests in a scratch copy.
 
-関数を呼ぶテストがあるだけでは、要件を確かめたことにしません。**結び付ける** を押したテストだけを数えます。
-コメントや空白、無関係な関数の変更では、要再確認になりません。
+Simply having a test that calls a function does not mark a rule as verified; only tests you explicitly **Link** count.
+Comment, whitespace, or unrelated function edits do not trigger Recheck.
 
-採用した要件は `.hemostat/contract/` に 1 件 1 ファイルの JSON で保存します。Git に入れると、チームと CI で共有できます。
-採用済みの要件は、AI に修正を頼むときにも添えます。
+Adopted rules are stored one per JSON file under `.hemostat/contract/` so you can commit them to Git and share them across your team and CI.
+Adopted rules are also included when asking AI for fixes.
 
-### 修正案を比べる（AI Patch Arena）
+### Compare fixes (AI Patch Arena)
 
-**修正案を比べる**（⌥⌘A）は、方針の違う 3 つの案を作り、それぞれ別の写しで検査します。
+**Compare fixes** (`⌥⌘A`) generates three candidate fixes using different strategies and verifies each in its own scratch copy:
 
-| 案 | 方針 |
+| Candidate | Approach |
 |---|---|
-| 最小の修正 | 変更する行をできるだけ少なくする |
-| 型で制約 | 誤った使い方を型検査で見つけられるようにする |
-| 責務を分離 | 安全に関わる処理を専用の関数に分け、必ずそこを通す |
+| Smallest fix | Change as few lines as possible |
+| Type constraint | Use types so misuse is caught by the type checker |
+| Separate concerns | Isolate security-sensitive logic into a dedicated function |
 
-変更行数、型検査、同じテストの結果、守った要件の数、増える権限、増えるエラー型を表に並べます。
+Hemostat compares line diff counts, type check, test results, upheld rules, added access, and added error types side by side.
 
-![修正案の比較の画面。3 案のうち 2 案がテストと要件に合格している](docs/images/arena.png)
+![Compare fixes view showing 2 of 3 candidates passing tests and rules](docs/images/arena.png)
 
-- いままで使っていなかった機能に触れる案は、**読んだので試す** を押すまで動かしません。
-- 案を選ぶと、いつもの提案として並びます。変更ごとに採用か却下を選び、組み合わせた結果をもう一度検証します。
-- 比べた後にコードが変わると、表の値が古いことを示します。
+- Candidates that request new capabilities are not executed until you click **Read it, run it**.
+- Choosing a candidate opens it as a normal proposal where you still accept or reject individual hunks and re-verify.
+- If the code changes after comparison, Hemostat marks the table as stale.
 
-### 関数の上で状態を見る（Security Lens）
+### Inline status above functions (Security Lens)
 
-指摘に関係する関数の上に、`needs`、関連テスト、指摘、要件の状態を 1 行で示します。
-押すと、宣言、テスト、指摘、要件へ移ります。ソースには書き込みません。
-⇧⌘I で「関係する関数」「すべての関数」「表示しない」を切り替えます。
+Above functions related to a finding, Hemostat displays a single inline line showing `needs`, related tests, findings, and rule states.
+Clicking items jumps to declarations, tests, findings, or rules. Nothing is written into source files.
+Press `⇧⌘I` to cycle between **Related functions**, **All functions**, and **Off**.
 
-### 影響範囲と権限を見る
+### Callers and declared access
 
-- 指摘を選ぶと、その行を含む関数の呼び出し元と、そこに届くテストが **元の指摘** に出ます。コンパイラに問い合わせた結果です。
-- 左の **権限**（⌘7）には、通信やファイルなど触れる先ごとに、`needs` を宣言した関数が並びます。
+- Selecting a finding queries the Blood compiler for callers of the enclosing function and tests that reach it, shown under **Finding**.
+- **Access** (`⌘7`) on the left groups functions declaring `needs` by capability (network, filesystem, etc.).
 
-### 採用した変更を戻す
+### Revert only accepted changes
 
-右の「提案」にある **採用した変更を元に戻す**（⌥⌘Z）は、採用した変更だけを戻し、手で編集した部分を残します。
+In the right **Proposal** tab, **Revert only the accepted changes** (`⌥⌘Z`) undoes accepted hunks while preserving manual edits.
 
-### コードを読む、書く
+### Reading and editing code
 
-語の上にマウスを置くと、型、`needs`、`fails`（関数が返すエラー）、説明文が出ます。
-質問の欄では、`@` に続けて名前を打つとファイルを添えられます。渡すファイルは、送る前にすべて画面に出ます。
+Hover over a symbol to see its type, `needs`, `fails` (declared errors), and doc comments.
+In the Ask panel, type `@` followed by a file name to attach files. Every file to be sent is listed before you submit.
 
-### 主なキー操作
+### Key shortcuts
 
-全体は ⇧⌘/ で見られます。
+Press `⇧⌘/` to view the full list.
 
-| 作業 | キー |
+| Action | Shortcut |
 |---|---|
-| 操作を探す / ファイルを開く / シンボルへ移動 | ⇧⌘P / ⌘P / ⇧⌘O |
-| 提案を作る / 選択範囲について質問 | ⌘K / ⌘L |
-| この変更を採用 / 却下 | ⌘Y / ⌘N |
-| 次の未判断の変更 / 残りをすべて採用 | ⌥⌘↓ / ⇧⌘Y |
-| 修正後を検証 / 実行を停止 | ⌘↩ / ⌘. |
-| セキュリティ診断を開く / すべての要件を確かめる | ⇧⌘D / ⇧⌘R |
-| 確認済みにする / 記録を書き出す | ⇧⌘↩ / ⌘E |
-| 保存 / すべて保存 | ⌘S / ⌥⌘S |
-| ファイル内を検索 / 置換 / 作業領域を検索 | ⌘F / ⌥⌘F / ⇧⌘F |
-| 定義へ移動 / 前の場所へ戻る | ⌘B / ⌃- |
-| 次の同じ語も選ぶ / 同じ語をすべて選ぶ | ⌘D / ⇧⌘L |
-| 行を動かす / 行を複製 | ⌥↑↓ / ⌥⇧↑↓ |
-| 対応する括弧へ | ⇧⌘\ |
+| Find a command / Open a file / Go to symbol | `⇧⌘P` / `⌘P` / `⇧⌘O` |
+| Propose a fix / Ask about selection | `⌘K` / `⌘L` |
+| Accept this change / Reject this change | `⌘Y` / `⌘N` |
+| Next undecided change / Accept all remaining | `⌥⌘↓` / `⇧⌘Y` |
+| Verify / Stop run | `⌘↩` / `⌘.` |
+| Open Check / Check all rules | `⇧⌘D` / `⇧⌘R` |
+| Mark as confirmed / Export record | `⇧⌘↩` / `⌘E` |
+| Save / Save all | `⌘S` / `⌥⌘S` |
+| Find in file / Replace / Search workspace | `⌘F` / `⌥⌘F` / `⇧⌘F` |
+| Go to definition / Back | `⌘B` / `⌃-` |
+| Select next occurrence / Select all occurrences | `⌘D` / `⇧⌘L` |
+| Move line / Duplicate line | `⌥↑↓` / `⌥⇧↑↓` |
+| Jump to matching bracket | `⇧⌘\` |
 
-⌥ を押しながらクリックすると、カーソルを増やせます。
+Option-click adds multiple carets.
 
-## 画面なしで使う
+## Headless CLI (`hemotool`)
 
-`hemotool` を使うと、アプリと同じ取り込みと検証をターミナルや CI で実行できます。
+`hemotool` runs the same importing, contract checks, diagnosis, and verification from the terminal or CI.
 
 ```sh
 scripts/blood.sh build cli --release -o .build/hemotool
 export HEMOSTAT_BLOOD="$PWD/.toolchain/blood-0.0.27/blood"
 ```
 
-| コマンド | すること |
+| Command | Description |
 |---|---|
-| `.build/hemotool findings <フォルダ> [--json]` | 指摘と、該当箇所がいまのコードと一致するかを出す |
-| `.build/hemotool verify <フォルダ> --trust [--json]` | 写しの中で型検査とテストを実行する |
-| `.build/hemotool contract <フォルダ> --trust [--strict] [--json]` | 採用済みの要件が守られているかを確かめる |
-| `.build/hemotool diagnose <フォルダ> [--verify --trust] [--strict] [--json]` | 要件と権限の規則への違反を調べる。何も付けなければ読むだけで、コードは動かさない |
+| `.build/hemotool findings <folder> [--json] [--lang en\|ja]` | List findings and whether each location matches current code |
+| `.build/hemotool verify <folder> --trust [--json] [--lang en\|ja]` | Run type checking and tests in a scratch copy |
+| `.build/hemotool contract <folder> --trust [--strict] [--json] [--lang en\|ja]` | Check whether adopted rules hold |
+| `.build/hemotool diagnose <folder> [--verify --trust] [--strict] [--json] [--lang en\|ja]` | Check rules and permission policies; read-only unless `--verify --trust` is passed |
 
-`--trust` は、フォルダのテストをこの Mac で動かすことへの同意です。
+`--trust` confirms that you trust running test code from `<folder>` on this machine.
+Output defaults to English; pass `--lang ja` (or set `HEMOSTAT_LANG=ja`) for Japanese.
 
-同梱のデモは直す前のコードなので、検証すると不合格になります。
+The bundled `demo/` project contains the unfixed code, so verification fails before fixing:
 
 ```console
 $ .build/hemotool verify demo --trust
-型検査	合格
-テスト	不合格	2/3
-合格	1 件ごとに改行する
-不合格	連絡先を伏せて記録する
-合格	項目の順序と利用者 ID は変えない
+Type check	passed
+Tests	failed	2/3
+passed	adds a newline per entry
+passed	keeps field order and user id
+failed	masks contacts in log output
 ```
 
-| 終了コード | 意味 |
+(The Japanese demo is in `demo-ja/`, e.g., `.build/hemotool verify demo-ja --trust --lang ja`.)
+
+| Exit code | Meaning |
 |---|---|
-| 0 | 合格 |
-| 1 | 不合格か未実行 |
-| 2 | 使い方や入力の誤り |
+| `0` | Passed / clear |
+| `1` | Failed, violated, or incomplete |
+| `2` | Usage or input error |
 
-`contract` は、違反している要件や要再確認の要件が残ると 1 で終わります。
-未確認の要件は数だけを知らせます。`--strict` を付けると、未確認も 1 になります。
+`contract` exits `1` if any rule is violated or needs recheck. Open rules are reported as a count unless `--strict` is set, in which case they also exit `1`.
 
-`diagnose` は、違反、中断、読み取れないファイルがあると 1、規則の書き間違いや `--trust` のない `--verify` では 2 で終わります。
-`--strict` を付けると、要件未登録、未確認、未実行、要再確認も 1 になります。
-対象は、保存済みの内容です。
+`diagnose` exits `1` on violations, stopped runs, or unreadable files, and `2` on invalid policy configuration or `--verify` without `--trust`. With `--strict`, unregistered, open, unrun, and stale rules also exit `1`. It always inspects files saved on disk.
 
-### CI で確かめる
+### Running in CI
 
-`.hemostat/` を Git に入れておくと、CI でも同じ判定を使えます。
+Commit `.hemostat/` to Git so CI enforces the same rules and policies:
 
 ```sh
-hemotool diagnose . --json > diagnosis.json              # 権限の規則だけを、コードを動かさずに確かめる
-hemotool diagnose . --verify --trust --strict            # 要件をテストで確かめ、未確認も失敗にする
+hemotool diagnose . --json > diagnosis.json              # Check permission policies without running code
+hemotool diagnose . --verify --trust --strict            # Verify rules with tests and fail on open rules
 ```
 
-`--verify` は、変更に含まれるテストを CI のマシンで動かします。
-外部からの変更を受け付けるリポジトリでは、秘密の値を渡さないジョブで動かしてください。
+`--verify` executes tests from the change on the CI runner. In repositories accepting external pull requests, run it in a job without secrets.
 
-## データの扱いと安全
+## Data handling and safety
 
-### 書き込む場所
+### Where Hemostat writes
 
-| 場所 | 内容 | 書き込むとき |
+| Location | Contents | When written |
 |---|---|---|
-| プロジェクトのソース | 採用した変更と手での編集 | **保存** を押したとき |
-| プロジェクトの `.hemostat/contract/` | 採用した要件 | 要件を採用したときなど |
-| プロジェクトの `.hemostat/policy.json` | 権限の規則 | **規則を加える** で選んだとき |
-| プロジェクトの `hemostat-reports/` | 書き出した記録 | **記録を書き出す** を押したとき |
-| `~/Library/Application Support/Hemostat` | 作業状態、デモ、復元用の内容 | 作業中 |
+| Project source files | Accepted changes and manual edits | When you press **Save** |
+| Project `.hemostat/contract/` | Adopted rules | When you adopt or update rules |
+| Project `.hemostat/policy.json` | Namespace permission policies | When you add a policy rule |
+| Project `hemostat-reports/` | Exported Markdown and JSON records | When you click **Export** |
+| `~/Library/Application Support/Hemostat` | Workspace state, bundled demos, recovery snapshots | During use |
 
-検証は写しの中で行うので、元のフォルダに生成物は残りません。
-作業状態の場所は、環境変数 `HEMOSTAT_HOME` で変えられます。
+Verification runs in a temporary scratch copy, leaving no build artifacts in your project folder.
+You can override the state directory with `HEMOSTAT_HOME`.
 
-### 秘密の値
+### Secrets and redaction
 
-- 作業状態には、未保存の編集と復元用の原本が含まれます。本人だけが読める権限で保存しますが、**伏せ字にはしていません**。**設定** の「復元用の内容を削除」で消せます。
-- 書き出す記録、モデルへ渡す指摘、`hemotool` の出力では、鍵、トークン、連絡先を伏せます。
-- AI を使うと、**編集中のコードは伏せずに渡ります**。
-- 伏せ字は書式と名前からの推定です。記録を共有する前に、中身を確認してください。
+- Workspace state includes unsaved edits and recovery originals. It is stored with owner-only permissions, but is **not redacted**. You can clear recovery snapshots via **Delete recovery data** in **Settings**.
+- Exported records, findings sent to models, and `hemotool` output redact API keys, tokens, and contact details.
+- When AI is enabled, **the source code you edit is sent unredacted**.
+- Redaction is pattern- and name-based. Always review exported records before sharing them.
 
-### 結果の読み方
+### Interpreting results
 
-- 「裏付けあり」が示すのは、修正前に失敗したテストが合格に変わったことだけです。そのテストが指摘を正しく捉えているかは、人が読んで判断します。
-- テストの成功は、同じ問題が他の経路で起きないことを示しません。
-- 写しの中での実行は、OS による隔離ではありません。信頼できないコードは検証しないでください。
+- **Evidence** only means that a test which failed before the fix now passes after the fix. A human must review whether the test genuinely covers the issue.
+- Passing tests do not prove the same issue cannot occur on another code path.
+- Running in a scratch copy is not an OS sandbox. Never verify untrusted code.
 
-## 困ったとき
+## Troubleshooting
 
-| 症状 | 対処 |
+| Symptom | Fix |
 |---|---|
-| 「Blood v0.0.27 が見つかりません」と出る | `scripts/setup.sh` を実行し、Hemostat を開き直します。[探す順](#blood-を探す順)も確かめてください |
-| 「package.blood がないため…」と出る | `package.blood` か `workspace.blood` のあるフォルダを開いてください |
-| 「収録済みの提案は、デモの最初の内容にだけ使えます」と出る | メニューバーの「ファイル」から **デモを最初の状態に作り直す** を選びます |
-| 「診断結果が見つかりません」と出る | Strix の結果は、`run.json` と `vulnerabilities.json` のあるフォルダを選びます |
-| **この指摘を自動で直す** が出ない | **設定** で AI を選びます。外部コマンドでは、コードを渡す同意も要ります |
-| 外部コマンドが失敗し、原因がわからない | 画面には標準エラーの最初の 1 行だけが出ます。ターミナルで同じコマンドを実行して確かめてください |
-| 確認済みの指摘が「要再確認」に戻った | 確定した後にコードが変わりました。**もう一度検証する** を押します |
+| "Blood v0.0.27 was not found" | Run `scripts/setup.sh` and reopen Hemostat. Also check [How Blood is located](#how-blood-is-located) |
+| "No package.blood found..." | Open a folder containing `package.blood` or `workspace.blood` |
+| "Recorded proposals only work on the initial demo..." | Choose **File → Recreate the demo from scratch** |
+| "No results found" | For Strix, select the folder containing `run.json` and `vulnerabilities.json` |
+| **Fix this finding automatically** is missing | Configure AI in **Settings** (and check consent for external commands) |
+| External command fails with unclear error | The UI shows only the first line of stderr; run the same command in a terminal to inspect full output |
+| A confirmed finding switched back to **Recheck** | Code changed after confirmation; click **Verify again** |
 
-### Blood を探す順
+### How Blood is located
 
-アプリに Blood のコンパイラは入っていません。
-検証、定義への移動、型の表示には v0.0.27 が要ります。次の順に探し、最初に見つかったものを使います。
+The Blood compiler is not bundled inside the app.
+Verification, go-to-definition, and hover types require Blood v0.0.27, searched in this order:
 
-1. 環境変数 `HEMOSTAT_BLOOD` で指定した実行ファイル
-2. アプリの場所から上へたどったフォルダの `.toolchain/`（`scripts/setup.sh` の導入先）
-3. `~/.blood/toolchains/v0.0.27/`（Blood 公式の導入先）
+1. Executable specified in `HEMOSTAT_BLOOD`
+2. `.toolchain/blood-0.0.27/blood` walking up from the app location (installed by `scripts/setup.sh`)
+3. `~/.blood/toolchains/v0.0.27/blood` (official Blood toolchain location)
 4. `PATH`
 
-`dist/Hemostat.app` をこのフォルダの外へ移す場合は、3 に v0.0.27 を入れてください。
-見つからなくても、コードと指摘を読むことはできます。
+If you move `dist/Hemostat.app` outside this repository, install v0.0.27 at location 3.
+Even without Blood installed, you can still read code and findings.
 
-`hemotool` はこの順に探しません。`HEMOSTAT_BLOOD` を使い、指定がなければ `PATH` の `blood` を使います。
+`hemotool` checks `HEMOSTAT_BLOOD` first and falls back to `blood` on `PATH`.
 
-### ほかの Mac へ配れるか
+### Distributing to other Macs
 
-配布には使えません。
-`dist/Hemostat.app` の署名はこの Mac で動かすためのもの（ad-hoc）で、Apple の公証を受けていません。
+`dist/Hemostat.app` is ad-hoc signed for local use and is not notarized by Apple, so it is not ready for redistribution.
 
-## 開発する
+## Development
 
-| 場所 | 内容 |
+| Path | Role |
 |---|---|
-| `core/` | 取り込み、診断、編集、提案、要件、修正案の比較、検証、復元、記録。画面に依存しない |
-| `app/` | 画面と操作。`app/mac/` はメニューバーを macOS に取り付ける部分 |
-| `cli/` | `hemotool` |
-| `demo/` | 同梱デモの元になるコードと、収録済みの提案 |
-| `assets/words.tsv` | 日本語と英語の文言。変更したら `python3 scripts/words.py` を実行する |
-| `docs/images/` | この文書の画像 |
-| `plans/` | 開発計画 |
-| `quality/` | 受け入れ基準の測定方法と結果 |
+| `core/` | Importing, diagnosis, editing, proposals, contracts, arena, verification, recovery, reporting (UI-independent) |
+| `app/` | UI and app state (`app/mac/` integrates the macOS menu bar) |
+| `cli/` | `hemotool` CLI |
+| `demo/` | Default English bundled demo and recorded proposals |
+| `demo-ja/` | Japanese bundled demo and recorded proposals (run `python3 scripts/embed-demo.py` after editing `demo/` or `demo-ja/`) |
+| `assets/words.tsv` | Japanese/English UI & CLI dictionary (run `python3 scripts/words.py` after editing) |
+| `docs/images/` | English screenshots (`docs/images/ja/` holds Japanese screenshots) |
+| `plans/` | Design and implementation plans |
+| `quality/` | Acceptance test harnesses and recorded results |
 
 ```sh
-scripts/blood.sh check        # 型検査
-scripts/blood.sh test core    # core のテスト
-scripts/blood.sh test app     # app のテスト
-quality/tools/round.sh 1      # 受け入れ基準の確認一式（4 分弱）
+scripts/blood.sh check        # Type check
+scripts/blood.sh test core    # core tests
+scripts/blood.sh test app     # app tests
+quality/tools/round.sh 1      # Full acceptance suite (~4 min)
 ```
 
-測定結果、未評価の項目、既知の制約は [quality/README.md](quality/README.md) にあります。
-使用している第三者のソフトウェアは [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にあります。
+Measurement results, unevaluated areas, and known limitations are documented in [quality/README.md](quality/README.md).
+Third-party software notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
