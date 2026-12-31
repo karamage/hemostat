@@ -2,6 +2,10 @@
 namespace hemo.report
 
 @derive(std.Json) pub struct FileDiff { pub path: str, pub before: str, pub after: str, pub is_test: bool, pub diff: str }
+/// 要件 1 件。書き出した時点の状態と、確かめるテスト。
+@derive(std.Json) pub struct Rule { pub text: str, pub symbol: str, pub source: str, pub status: str, pub why: str, pub tests: Vec<str>, pub checked_at: str }
+/// 比べた修正案 1 件の実測。
+@derive(std.Json) pub struct Tried { pub plan: str, pub added: u64, pub removed: u64, pub check: str, pub tests: str, pub kept: u64, pub broken: u64, pub access: Vec<str>, pub errors: Vec<str>, pub note: str }
 @derive(std.Json) pub struct Decision { pub path: str, pub line: u64, pub state: str }
 
 @derive(std.Json) pub struct Record {
@@ -25,13 +29,28 @@ namespace hemo.report
     pub confirmed_at: str = ""
     pub files: Vec<FileDiff> = []
     pub events: Vec<hemo.session.Event> = []
+    pub rules: Vec<Rule> = []
+    pub compared: Vec<Tried> = []
 }
 
 pub fn build(mut s: hemo.session.Session, key: str) -> Option<Record> needs { std.sys.Fs } {
     let .Some(f) = s.finding(key) else { return .None }
     let current = s.fresh(key)
     let r = Record { finding: s.findings[f].clone(), locations: s.locations(key), status: s.status(key).label(), current }
+    for id in s.born(key) {
+        let .Some(c) = s.clause(id) else { continue }
+        let st = s.stands(id)
+        let at: str = if s.seal(id) is .Some(k) { k.at.clone() } else { "" }
+        r.rules.push(Rule { text: c.text.clone(), symbol: c.symbol.clone(), source: hemo.session.clause_source(c.source), status: st.status.label(), why: st.why.clone(), tests: [t.name.clone() for t in c.tests], checked_at: move at })
+    }
     let .Some(w) = s.peek(key) else { return .Some(move r) }
+    for e in s.works[w].arena {
+        let (check, tests) = ("未実行", "未実行")
+        if e.result is .Some(v) { check = v.check.label(); tests = "${v.tests.label()} ${v.count(.Passed)} / ${v.cases.len()}" }
+        let access = e.needs.clone()
+        for h in e.held { access.push(h.clone()) }
+        r.compared.push(Tried { plan: e.plan.label(), added: e.added, removed: e.removed, check: move check, tests: move tests, kept: e.kept.len(), broken: e.broken.len(), access: move access, errors: e.fails.clone(), note: e.failed.clone() })
+    }
     r.before = s.works[w].before.clone()
     r.after = s.works[w].after.clone()
     r.confirmed_at = if s.works[w].status is .Confirmed { s.works[w].confirmed_at.clone() } else { "" }
@@ -144,7 +163,18 @@ pub fn markdown(r: Record, english: bool = false) -> str {
         if !a.note.is_empty() { o.push("- ${w(e, "注記")}: ${inline(w(e, a.note))}\n") }
         o.push("\n")
     }
+    if !r.rules.is_empty() {
+        o.push("## ${w(e, "守り続ける要件")}\n\n| ${w(e, "要件")} | ${w(e, "対象")} | ${w(e, "状態")} | ${w(e, "確かめるテスト")} |\n|---|---|---|---|\n")
+        for c in r.rules { o.push("| ${inline(c.text)} | `${c.symbol}` | ${w(e, c.status)} | ${if c.tests.is_empty() { "–" } else { inline(std.text.join(c.tests, " / ")) }} |\n") }
+        o.push("\n")
+    }
+    if !r.compared.is_empty() {
+        o.push("## ${w(e, "比べた修正案")}\n\n| ${w(e, "案")} | ${w(e, "変更行数")} | ${w(e, "型検査")} | ${w(e, "テスト")} | ${w(e, "増える権限")} | ${w(e, "増えるエラー型")} |\n|---|---|---|---|---|---|\n")
+        for c in r.compared { o.push("| ${w(e, c.plan)} | +${c.added} −${c.removed} | ${w(e, c.check)} | ${w(e, c.tests)} | ${if c.access.is_empty() { w(e, "なし") } else { inline(std.text.join([w(e, x) for x in c.access], ", ")) }} | ${if c.errors.is_empty() { w(e, "なし") } else { inline(std.text.join(c.errors, ", ")) }} |\n") }
+        o.push("\n")
+    }
     o.push("## ${w(e, "確かめていないこと")}\n\n")
+    for c in r.rules { if c.status != "守られている" { o.push("- ${w(e, "要件")}: ${inline(c.text)} (${w(e, c.status)})\n") } }
     for a in r.assumptions { o.push("- ${inline(a)}\n") }
     o.push("- ${w(e, "テストの成功は、この指摘が他の経路で起きないことを示すものではありません")}\n")
     hemo.redact.clean(o)
@@ -175,6 +205,7 @@ pub fn json(r: Record) -> str {
     c.reason = hemo.redact.clean(c.reason)
     c.regression_reason = hemo.redact.clean(c.regression_reason)
     for a in mut c.assumptions { a = hemo.redact.clean(a) }
+    for x in mut c.rules { x.text = hemo.redact.clean(x.text); x.why = hemo.redact.clean(x.why) }
     for f in mut c.files { f.diff = hemo.redact.clean(f.diff) }
     c.before = scrubbed(r.before)
     c.after = scrubbed(r.after)

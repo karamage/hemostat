@@ -17,16 +17,25 @@ pub fn Change.is_empty(c: Change) -> bool {
 
 @derive(Copy) pub struct Unreadable { pub line: u64 }
 
-priv struct Tok { text: str, line: u64 }
+/// 識別子か記号の 1 つ。文字列は `"` で始まる 1 つの字句にし、埋め込まれた式の中身はその直後に並べる。
+pub struct Tok { pub text: str, pub line: u64 }
 
-priv fn ident(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b >= 128 }
+fn ident(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b >= 128 }
 
-/// 文字列とコメントを飛ばし、識別子と記号の列にする。
-priv fn tokens(src: str) -> Vec<Tok> fails { Unreadable } {
-    let out: Vec<Tok> = []
+/// コメントを飛ばし、識別子と記号の列にする。`"${mask(x)}"` の中の呼び出しも落とさない。
+pub fn tokens(src: str) -> Vec<Tok> fails { Unreadable } {
+    let out: Vec<Tok> = Vec.with_capacity(src.len() / 5 + 8)
     let i: u64 = 0
     let line: u64 = 0
+    scan(src, mut i, mut line, mut out, false)?
+    move out
+}
+
+/// `inner` のときは文字列に埋め込まれた式で、対応する `}` を読んだところで終わる。
+priv fn scan(src: str, mut i: u64, mut line: u64, mut out: Vec<Tok>, inner: bool) fails { Unreadable } {
     let n = src.len()
+    let depth: u64 = 0
+    let first = line
     while i < n {
         let b = src.byte(i)
         if b == '\n' { line += 1; i += 1; continue }
@@ -35,29 +44,24 @@ priv fn tokens(src: str) -> Vec<Tok> fails { Unreadable } {
             while i < n && src.byte(i) != '\n' { i += 1 }
             continue
         }
-        if b == '"' {
+        if b == '"' { quoted(src, mut i, mut line, mut out)?; continue }
+        // 式を埋め込めない文字列。
+        if b == 'r' && std.text.matches_at(src, i, "r#\"") {
+            let from = i
             let open = line
-            let triple = i + 2 < n && src.byte(i + 1) == '"' && src.byte(i + 2) == '"'
-            i += if triple { 3 } else { 1 }
-            let closed = false
-            while i < n {
-                let c = src.byte(i)
-                if c == '\n' { line += 1 }
-                if c == '\\' && !triple { i += 2; continue }
-                if c == '"' {
-                    if !triple { i += 1; closed = true; break }
-                    if i + 2 < n && src.byte(i + 1) == '"' && src.byte(i + 2) == '"' { i += 3; closed = true; break }
-                }
-                i += 1
-            }
-            if !closed { fail Unreadable { line: open } }
-            out.push(Tok { text: "\"", line: open })
+            i += 3
+            while i < n && !std.text.matches_at(src, i, "\"#") { if src.byte(i) == '\n' { line += 1 }; i += 1 }
+            if i >= n { fail Unreadable { line: open } }
+            i += 2
+            out.push(Tok { text: "\"${src[from..i]}", line: open })
             continue
         }
         if b == '\'' {
+            let from = i
             i += 1
             while i < n && src.byte(i) != '\'' { i += if src.byte(i) == '\\' { 2 } else { 1 } }
-            i += 1
+            i = std.num.min(i + 1, n)
+            out.push(Tok { text: src[from..i].clone(), line })
             continue
         }
         if ident(b) {
@@ -67,10 +71,60 @@ priv fn tokens(src: str) -> Vec<Tok> fails { Unreadable } {
             continue
         }
         if b == '-' && i + 1 < n && src.byte(i + 1) == '>' { out.push(Tok { text: "->", line }); i += 2; continue }
+        if inner {
+            if b == '{' { depth += 1 }
+            if b == '}' { if depth == 0 { i += 1; return }; depth -= 1 }
+        }
         out.push(Tok { text: src[i..i + 1].clone(), line })
         i += 1
     }
-    move out
+    if inner { fail Unreadable { line: first } }
+}
+
+priv fn quoted(src: str, mut i: u64, mut line: u64, mut out: Vec<Tok>) fails { Unreadable } {
+    let n = src.len()
+    let open = line
+    let triple = i + 2 < n && src.byte(i + 1) == '"' && src.byte(i + 2) == '"'
+    // 空の文字列 `""` は、直後が `"` でない限り 3 つ組ではない。
+    i += if triple { 3 } else { 1 }
+    let body = "\""
+    let from = i
+    let inside: Vec<Tok> = []
+    while i < n {
+        let c = src.byte(i)
+        if c == '\n' { line += 1 }
+        if c == '\\' && !triple { i = std.num.min(i + 2, n); continue }
+        if c == '$' && i + 1 < n {
+            let d = src.byte(i + 1)
+            if d == '$' { i += 2; continue }
+            if d == '{' {
+                body.push(src[from..i])
+                body.push("\u{1}")
+                i += 2
+                scan(src, mut i, mut line, mut inside, true)?
+                from = i
+                continue
+            }
+            if d == '_' || std.text.is_ascii_alnum(d) && !std.text.is_ascii_digit(d) {
+                let k = i + 1
+                while k < n && (src.byte(k) == '_' || std.text.is_ascii_alnum(src.byte(k))) { k += 1 }
+                inside.push(Tok { text: src[i + 1..k].clone(), line })
+                i = k
+                continue
+            }
+        }
+        if c == '"' {
+            if !triple || i + 2 < n && src.byte(i + 1) == '"' && src.byte(i + 2) == '"' || i + 3 == n && src.ends_with("\"\"\"") {
+                body.push(src[from..i])
+                i += if triple { 3 } else { 1 }
+                out.push(Tok { text: move body, line: open })
+                for t in move inside { out.push(move t) }
+                return
+            }
+        }
+        i += 1
+    }
+    fail Unreadable { line: open }
 }
 
 priv fn skip_balanced(ts: Vec<Tok>, at: u64, open: str, close: str) -> u64 fails { Unreadable } {
@@ -104,8 +158,8 @@ priv fn names(ts: Vec<Tok>, mut at: u64) -> Vec<str> fails { Unreadable } {
     move out
 }
 
-pub fn read(src: str) -> Vec<Sig> fails { Unreadable } {
-    let ts = tokens(src)?
+pub fn read(src: str) -> Vec<Sig> fails { Unreadable } { signatures(tokens(src)?)? }
+pub fn signatures(ts: Vec<Tok>) -> Vec<Sig> fails { Unreadable } {
     let braces: i64 = 0
     for t in ts { if t.text == "{" { braces += 1 } else if t.text == "}" { braces -= 1 }; if braces < 0 { fail Unreadable { line: t.line } } }
     if braces != 0 { fail Unreadable { line: if ts.len() > 0 { ts[ts.len() - 1].line } else { 0 } } }

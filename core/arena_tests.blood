@@ -1,0 +1,58 @@
+namespace hemo.arena
+
+fn entry(plan: Plan, old: str, new: str) -> Entry { let e = Entry { id: 1, plan, source: .Recorded }; e.weigh("a.blood", old, new); move e }
+fn passed() -> Option<hemo.verify.Result> { .Some(hemo.verify.Result { check: .Passed, tests: .Passed }) }
+
+test "変更行数、増える権限、増えるエラー型を、実行せずに数える" {
+    let old = "namespace a\nfn f() -> u8 { 1 }\n"
+    let e = entry(.Smallest, old, "namespace a\nfn f() -> u8 needs { std.sys.Net } fails { E } { 1 }\nfn g() { }\n")
+    assert e.added == 2 && e.removed == 1
+    assert e.needs == ["std.sys.Net"] && e.fails == ["E"] && e.held == ["通信"]
+    assert e.stopped() && !e.waiting()
+    e.allowed = true
+    assert e.waiting()
+    e.result = passed()
+    assert !e.clean()
+    assert entry(.Typed, old, "namespace a\nfn f( {").unread
+}
+
+test "条件を満たした案のうち、変更が最小のものだけに印を付ける" {
+    let old = "fn f() -> u8 { 1 }\n"
+    let a = entry(.Typed, old, "fn f() -> u8 { 2 }\nfn g() { }\nfn h() { }\n")
+    a.id = 7
+    a.result = passed()
+    let b = entry(.Smallest, old, "fn f() -> u8 { 2 }\n")
+    b.result = passed()
+    b.broken = ["r-1".clone()]
+    assert least([a.clone(), b.clone()]) == .Some(7)
+    b.broken.clear()
+    assert least([a.clone(), b.clone()]) == .Some(1)
+    b.result = .Some(hemo.verify.Result { check: .Passed, tests: .Failed })
+    a.result = .None
+    assert least([a.clone(), b.clone()]) is .None
+}
+
+test "収録済みの 3 案を比べ、選んだ案だけが提案になる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = hemo.session.start("/state", hemo.demo.install("/state")?)?
+        hemo.demo.setup(mut s)?
+        let key = s.selected.clone()
+        let before = s.open[0].doc.text()
+        let ids: Vec<u64> = []
+        for c in hemo.demo.candidates(s)? { ids.push(s.enter(key, c.plan, .Recorded, c.reason, c.assumptions, [hemo.session.NewFile { path: "src/log.blood", text: c.text.clone() }])?) }
+        assert ids.len() == 3 && s.open[0].doc.text() == before && s.current(key) is .None
+        let p = s.stage(key, ids[1])?
+        assert std.sys.Fs.read_text("${p.dir}/src/log.blood")?.contains("struct Masked") && p.db.ends_with("db-arena")
+        s.measured(key, ids[1], p, hemo.verify.Result { check: .Passed, tests: .Passed })
+        let .Some(e) = s.entry(key, ids[1]) else { assert false; return }
+        assert s.works[e.0].arena[e.1].seen == s.now_seen()
+        s.pick_entry(key, ids[1])?
+        let .Some(c) = s.current(key) else { assert false; return }
+        assert s.works[c.0].proposals[c.1].instruction == "型で制約" && s.open[0].doc.text() == before
+        let _ = s.open[0].doc.replace(hemo.text.Range { start: hemo.text.Pos {}, end: hemo.text.Pos {} }, "// x\n", .Other, 0)
+        assert (try s.pick_entry(key, ids[0])) is .Err(_) && s.works[e.0].arena[e.1].seen != s.now_seen()
+        // 作業状態と一緒に残る。
+        s.persist()?
+        assert hemo.session.start("/state", s.root)?.works[0].arena.len() == 3
+    }
+}

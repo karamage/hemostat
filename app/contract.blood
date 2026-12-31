@@ -1,0 +1,287 @@
+/// 要件（守りたい仕様）の操作。案を受け取り、採否を選び、テストに結び付け、確かめ直す。
+/// 案は、人が採用するまでプロジェクトに書かない。
+namespace hemostat.app
+
+/// 要件の案を作れる状態か。AI がなくても、同梱デモでは収録済みの案を使える。
+pub fn App.can_suggest(a: App) -> bool {
+    !a.s.selected.is_empty() && a.talk is .None && a.reported_file() is .Some(_) && (a.model_ready() || a.set.engine is .Off && a.demo_ready())
+}
+
+fn App.request_clauses(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    if a.s.selected.is_empty() { a.say("要件の元にする指摘を選んでください", .Info); return }
+    if a.talk is .Some(_) { a.say("前の依頼を処理しています。「停止」で止められます", .Info); return }
+    let key = a.s.selected.clone()
+    if a.set.engine is .Off {
+        if !a.demo_ready() { a.say("要件の案を作るには AI の設定が必要です。「要件を自分で書く」なら、AI なしで使えます", .Info); return }
+        let n = hemo.demo.suggest(mut a.s, key)
+        a.suggested(n)
+        return
+    }
+    if !a.face() { return }
+    let text = if a.english() { "Propose the requirements to keep for this finding" } else { "この指摘から、守り続けたい要件を挙げる" }
+    let .Some(k) = a.ask_for(text, .Related) else { return }
+    k.goal = .Clauses
+    k.problems.clear()
+    k.symbols = a.symbols(k.parts)
+    let p = hemo.ai.prompt(k)
+    if a.send(p, .Edit, move k, 0) { a.show_contract() }
+}
+/// 要件の対象に選べる関数。渡すファイルにあるものだけ。
+priv fn App.symbols(a: App, parts: Vec<hemo.ai.Part>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in parts {
+        let .Some(f) = a.s.index.file(p.path) else { continue }
+        for i in a.s.index.files[f].items { if i.kind is .Fn && out.len() < 80 { out.push(i.name.clone()) } }
+    }
+    move out
+}
+fn App.suggested(mut a: App, n: u64) {
+    a.derived = false
+    a.show_contract()
+    a.say(if n > 0 { "要件の案が ${n} 件あります。1 件ずつ採用か却下を選んでください" } else { "新しい要件の案はありませんでした。採用済みの要件と重なっています" }, if n > 0 { .Good } else { .Info })
+    a.later()
+}
+fn App.show_contract(mut a: App) {
+    a.insp = .Contract
+    a.scroll[2] = 0.0
+    if !a.narrow() { a.insp_open = true } else { a.insp_open = true; a.side_open = false }
+    a.dirty = true
+}
+
+/// カーソルのある関数。
+pub fn App.here_symbol(a: App) -> Option<(str, str)> {
+    let .Some(b) = a.buf() else { return .None }
+    let path = a.s.open[b].path.clone()
+    if !path.ends_with(".blood") || hemo.verify.is_test(path) { return .None }
+    let f = hemo.scope.read(path, a.s.open[b].doc.text())
+    let .Some(i) = f.at(a.s.open[b].doc.sel.caret.line) else { return .None }
+    if f.items[i].kind is .Fn { .Some((path, f.items[i].name.clone())) } else { .None }
+}
+
+/// 自分の言葉で書いた要件を、カーソルのある関数に付ける。本人が書いたものなので、そのまま採用する。
+fn App.keep_clause(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let text = a.field.text().trim()
+    if text.is_empty() { return }
+    let .Some(h) = a.here_symbol() else { a.close_modal(); a.say("要件を付ける関数の中にカーソルを置いてください", .Info); return }
+    a.close_modal()
+    let key = a.s.selected.clone()
+    let id = a.s.write_clause(key, h.1, text) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    a.clause = move id
+    a.derived = false
+    a.show_contract()
+    a.say("要件に加えました。確かめるテストを結び付けると、変更のたびに守られているかが分かります", .Good)
+    a.later()
+}
+
+fn App.on_clause(mut a: App, id: str, what: u64) needs { std.sys.Fs, std.sys.Clock } {
+    a.derived = false
+    let r: Result<(), hemo.session.Failed> = if what == 0 { try a.s.adopt_clause(id) } else { try a.s.retire(id) }
+    if r is .Err(e) { a.say(e.message.clone(), .Bad); return }
+    a.say(if what == 0 { "要件を採用しました。${hemo.contract.DIR} に保存しています" } else { "要件を外しました。案に戻したので、もう一度採用できます" }, .Good)
+    a.persist()
+}
+fn App.adopt_all(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let n: u64 = 0
+    for id in a.s.drafted(a.s.selected) {
+        a.s.adopt_clause(id) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+        n += 1
+    }
+    a.derived = false
+    if n > 0 { a.say("要件を ${n} 件採用しました。${hemo.contract.DIR} に保存しています", .Good) }
+    a.persist()
+}
+
+/// 要件を選び、対象の関数を開く。
+fn App.go_clause(mut a: App, id: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(c) = a.s.clause(id) else { return }
+    if a.s.finding(c.finding) is .Some(_) && c.finding != a.s.selected { a.go_finding(c.finding) }
+    a.clause = id.clone()
+    a.show_contract()
+    a.go_symbol(c.symbol, c.path)
+}
+fn App.go_symbol(mut a: App, symbol: str, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(f) = a.s.index.function(symbol, path) else { return }
+    let to: str = a.s.index.path(f).to_owned()
+    let line = a.s.index.item(f).line
+    if a.goto(to, line, 0) { a.focus = .Editor }
+}
+
+/// 要件を確かめるテストの案を作る。
+fn App.request_clause_test(mut a: App, id: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(c) = a.s.clause(id) else { return }
+    if a.talk is .Some(_) { a.say("前の依頼を処理しています。「停止」で止められます", .Info); return }
+    if a.s.is_draft(id) { a.say("先に要件を採用してください", .Info); return }
+    let key = if a.s.finding(c.finding) is .Some(_) { c.finding.clone() } else { a.s.selected.clone() }
+    if key.is_empty() { a.say("テストの案を結びつける指摘を選んでください", .Info); return }
+    if key != a.s.selected { a.go_finding(key) }
+    a.clause = id.clone()
+    if a.set.engine is .Off {
+        if !a.demo_ready() { a.say("テストの案を作るには AI の設定が必要です。自分で書いたテストは、要件に結び付けられます", .Info); return }
+        hemo.demo.propose_test(mut a.s, key, id) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Info); return } }
+        a.proposed()
+        return
+    }
+    a.go_symbol(c.symbol, c.path)
+    let text = if a.english() { "Write a test that checks this requirement" } else { "この要件を確かめるテストを書く" }
+    let .Some(k) = a.ask_for(text, .File) else { return }
+    if k.path != c.path { return }
+    k.goal = .Test
+    k.tests = test_path(k.path)
+    k.clause = "${c.symbol}: ${c.text}"
+    k.clause_id = id.clone()
+    k.problems.clear()
+    let p = hemo.ai.prompt(k)
+    if a.send(p, .Edit, move k, 0) { a.insp = .Proposal }
+}
+
+/// プロジェクトのすべての要件を、いまのコードで確かめる。
+fn App.check_contract(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    if a.job is .Some(_) { a.say("検証を実行中です。「停止」で止められます", .Info); return }
+    if a.s.clauses.is_empty() { a.say("採用した要件がまだありません", .Info); return }
+    if !a.s.trusted { a.open_modal(.Trust); return }
+    if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。scripts/setup.sh で導入してから、Hemostat を開き直してください", .Bad); return }
+    let plan = a.s.prepare("", .Contract) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    a.stop_trial()
+    a.job = .Some(a.start_check(move plan))
+    a.dirty = true
+}
+/// 要件ごとの状態の数。守られている数と、人が見るべき数。
+pub fn App.tally(a: App) -> (u64, u64) {
+    let (held, bad) = (0u64, 0u64)
+    for c in a.s.clauses { match a.s.stands(c.id).status { .Held => held += 1, .Broken => bad += 1, .Lost => bad += 1, .Stale => bad += 1, _ => {} } }
+    (held, bad)
+}
+fn App.contract_done(mut a: App, r: hemo.verify.Result) {
+    a.derived = false
+    if !(r.check is .Passed) { a.say("型検査が${r.check.label()}だったため、要件を確かめられませんでした", .Bad); return }
+    let broken = a.s.clauses.count { c => a.s.stands(c.id).status is .Broken }
+    let n = a.tally()
+    a.say(if broken > 0 { "要件 ${broken} 件が破れています。左の一覧で確かめてください" } else { "要件 ${a.s.clauses.len()} 件のうち ${n.0} 件が、いまのコードで守られています" }, if broken > 0 { .Bad } else if n.0 == a.s.clauses.len() { .Good } else { .Info })
+}
+fn App.write_proofs(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let n: u64 = a.s.inscribe("") catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    a.say(if n > 0 { "要件 ${n} 件の合格を、プロジェクトの記録に残しました" } else { "新しく記録する合格はありません" }, if n > 0 { .Good } else { .Info })
+    a.later()
+}
+
+/// 編集の後に要件の状態を計算し直し、変わったことだけを知らせる。
+fn App.relearn(mut a: App) needs { std.sys.Fs } {
+    let was: Vec<(str, hemo.contract.Status)> = [(c.id.clone(), a.s.stands(c.id).status) for c in a.s.clauses]
+    if !a.s.learn() { return }
+    a.derived = false
+    a.dirty = true
+    let (stale, broken) = (0u64, 0u64)
+    let first = ""
+    for w in was {
+        let now = a.s.stands(w.0)
+        if w.1 is .Held && now.status is .Stale { stale += 1 }
+        if !(w.1 is .Broken) && now.status is .Broken { broken += 1; if first.is_empty() { first = now.why.clone() } }
+    }
+    if broken > 0 { a.say("要件 ${broken} 件が破れました。${first}", .Bad) }
+    else if stale > 0 { a.say("関わるコードが変わったため、要件 ${stale} 件を要再確認に戻しました", .Info) }
+}
+
+// ---- Security Lens ----
+
+/// 注釈の元。構文の読み取りと指摘の位置は重いので、入力が止まってから 1 回だけ作り、選択の変更では使い回す。
+pub struct Lens {
+    pub path: str = ""
+    pub rev: u64 = 0
+    pub stamp: str = ""
+    pub key: str = ""
+    pub items: hemo.scope.File
+    pub marks: Vec<hemo.lens.Mark> = []
+    /// 作ったときの注釈と本文、いま注釈を合わせてある行数
+    pub base: Vec<hemo.lens.Note> = []
+    pub text: Vec<str> = []
+    pub lines: u64 = 0
+}
+
+/// 見ているファイルの注釈を、必要なときだけ作り直す。入力の途中は、行の増減に合わせて動かすだけにする。
+fn App.relens(mut a: App) needs { std.sys.Fs } {
+    let .Some(b) = a.buf() else { a.lens.clear(); a.glass = .None; return }
+    let path = a.s.open[b].path.clone()
+    if !path.ends_with(".blood") || a.set.lens is .Off { a.lens.clear(); a.glass = .None; return }
+    let rev = a.s.open[b].doc.rev
+    let g0 = a.glass.take()
+    let same = if g0 is .Some(g) { g.path == path } else { false }
+    if g0 is .Some(g1) && same {
+        let g = move g1
+        if g.rev != rev && a.recheck_at is .Some(_) {
+            let n = a.s.open[b].doc.lines.len()
+            if n != g.lines { g.lines = n; a.lens = hemo.lens.follow(g.base, g.text, a.s.open[b].doc.lines) }
+            a.glass = .Some(move g)
+            return
+        }
+        if g.rev == rev { a.refocus(mut g, b); a.glass = .Some(move g); return }
+        let f = a.parsed(path, b)
+        if !f.ok {
+            // 構文を読めない間は、最後に読めたときの注釈を保つ。
+            g.rev = rev
+            g.lines = a.s.open[b].doc.lines.len()
+            a.lens = hemo.lens.follow(g.base, g.text, a.s.open[b].doc.lines)
+            a.glass = .Some(move g)
+            return
+        }
+        let z = Lens { path, rev, items: move f }
+        a.refocus(mut z, b)
+        a.glass = .Some(move z)
+        return
+    }
+    let z = Lens { path: path.clone(), rev, items: a.parsed(path, b) }
+    a.refocus(mut z, b)
+    a.glass = .Some(move z)
+}
+/// 索引がいまの本文と同じ版なら、それを使う。
+priv fn App.parsed(a: App, path: str, b: u64) -> hemo.scope.File {
+    let text = a.s.open[b].doc.text()
+    if a.s.index.file(path) is .Some(i) { if a.s.index.files[i].ok && a.s.index.files[i].hash == hemo.digest(text) { return a.s.index.files[i].clone() } }
+    hemo.scope.read(path, text)
+}
+/// 指摘の位置と、選択に応じた注釈を合わせる。構文は読み直さない。
+priv fn App.refocus(mut a: App, mut g: Lens, b: u64) {
+    if !g.items.ok { if !a.lens.is_empty() { a.lens.clear() }; return }
+    let stamp = "${a.s.findings.len()}|${a.s.works.len()}|${a.s.works.count { w => w.status is .Confirmed }}|${a.s.works.count { w => w.manual is .Some(_) }}"
+    let fresh = g.stamp != stamp
+    if fresh {
+        g.stamp = move stamp
+        g.marks.clear()
+        for l in a.marked(g.path, b) { g.marks.push(hemo.lens.Mark { key: l.key.clone(), line: l.line, end: l.end }) }
+    }
+    let key = "${a.s.learned}|${a.s.selected}|${a.reach_name}|${a.reach is .Some(_)}|${a.set.lens is .All}"
+    if !fresh && g.key == key { return }
+    g.key = move key
+    let near: Vec<str> = if a.reach_name.is_empty() { [] } else { [a.reach_name.clone()] }
+    if a.reach is .Some(z) { for c in z.callers { if !c.is_test { near.push(c.name.clone()) } } }
+    g.base = hemo.lens.notes(a.s, g.items, g.marks, near, a.set.lens)
+    if g.text.is_empty() { g.text = a.s.open[b].doc.lines.clone() }
+    g.lines = a.s.open[b].doc.lines.len()
+    a.lens = g.base.clone()
+}
+priv fn App.marked(a: App, path: str, b: u64) -> Vec<hemo.lens.Mark> {
+    let out: Vec<hemo.lens.Mark> = []
+    let done = [w.key.clone() for w in a.s.works if w.status is .Confirmed]
+    let hand = [w.key.clone() for w in a.s.works if w.manual is .Some(_)]
+    for f in a.s.findings {
+        if !(hand.contains(f.key) || f.locations.any({ l => l.file == path })) || done.contains(f.key) { continue }
+        for l in a.s.locations(f.key) {
+            if l.file != path { continue }
+            match hemo.finding.place(a.s.open[b].doc, l) {
+                .Exact { line, end } => out.push(hemo.lens.Mark { key: f.key.clone(), line, end }), .Moved { line, end } => out.push(hemo.lens.Mark { key: f.key.clone(), line, end })
+                .Changed { line, end } => out.push(hemo.lens.Mark { key: f.key.clone(), line, end }), _ => {}
+            }
+        }
+    }
+    move out
+}
+
+/// 関数を呼ぶテストを開く。複数あれば選ばせる。
+fn App.go_tests(mut a: App, name: str) needs { std.sys.Fs, std.sys.Clock } {
+    let all: Vec<Choice> = []
+    for n in a.lens { if n.name == name { for t in n.tests { all.push(Choice { title: a.s.index.item(t).name.clone(), detail: "${a.s.index.path(t)}:${a.s.index.item(t).line + 1}", act: .Jump { path: a.s.index.path(t).to_owned(), line: a.s.index.item(t).line, col: 0 } }) } } }
+    if all.is_empty() { a.say("この関数を呼ぶテストはありません", .Info); return }
+    if all.len() == 1 { let x = all[0].act.clone(); a.act(x); return }
+    a.open_modal(.Pick { list: .Tests })
+    a.listing = all.clone()
+    a.choices = move all
+}

@@ -1,0 +1,50 @@
+namespace hemo.scope
+
+const SRC: str = "/// 説明\nnamespace a.b\n\n/// 型\n@derive(Copy)\npub struct P { x: u64 }\n\n/// 伏せる\npub fn line(p: P) -> str {\n    \"x=$${mask(\"$${p.x}\")} }\"\n}\n\nfn mask(s: str) -> str { s.clone() }\npub fn P.up(p: P) -> u64 needs { std.sys.Fs } fails { E } { p.x }\nfn wild() { provide { std.sys.Host } { } }\nconst N: u64 = 3\n"
+const TESTS: str = "namespace a.b\nfn sample() -> P { P { x: 1 } }\ntest \"伏せる\" { assert line(sample()) == \"\" }\ntest \"上げる\" {\n    let q = sample()\n    assert q.up() == 1\n}\n"
+
+fn ix(src: str, tests: str) -> Index { index([read("src/a.blood", src), read("src/a_tests.blood", tests)]) }
+fn names(x: Index, at: Vec<(u64, u64)>) -> Vec<str> { let v = [x.item(p).name.clone() for p in at]; v.sort(); move v }
+
+test "宣言の範囲、要件、直接触れる環境を読む" {
+    let f = read("src/a.blood", SRC)
+    assert f.ok
+    let got = [i.name.clone() for i in f.items]
+    assert got == ["a.b.P", "a.b.line", "a.b.mask", "a.b.P.up", "a.b.wild", "a.b.N"]
+    assert f.items[0].top == 3 && f.items[0].line == 5 && f.items[0].end == 5
+    assert f.items[1].top == 7 && f.items[1].line == 8 && f.items[1].end == 10
+    assert f.items[3].needs == ["std.sys.Fs"] && f.items[3].fails == ["E"]
+    assert f.items[4].touch == ["OS の機能すべて"] && f.items[1].touch.is_empty()
+    assert f.at(9) == .Some(1) && f.at(2) is .None
+    assert !read("x.blood", "fn a() {").ok && read("x.blood", "fn a() {").items.is_empty()
+}
+
+test "文字列に埋め込まれた呼び出しと、メソッドの先までたどる" {
+    let x = ix(SRC, TESTS)
+    let .Some(a) = x.test("src/a_tests.blood", "伏せる") else { assert false; return }
+    assert names(x, x.closure([a])) == ["a.b.P", "a.b.line", "a.b.mask", "a.b.sample", "伏せる"]
+    let .Some(b) = x.test("src/a_tests.blood", "上げる") else { assert false; return }
+    assert names(x, x.closure([b])) == ["a.b.P", "a.b.P.up", "a.b.sample", "上げる"]
+}
+
+test "指紋は、空白とコメントでは変わらず、文字列の中身では変わる" {
+    let a = read("a", "fn f() -> str { \"x\" }").items[0].hash.clone()
+    assert read("a", "// メモ\nfn f() -> str {\n    \"x\" // y\n}\n").items[0].hash == a
+    assert read("a", "fn f() -> str { \"y\" }").items[0].hash != a
+    assert read("a", "fn f() -> u8 { '\"' }\nfn g() { }").items.len() == 2
+}
+
+test "別の名前空間の同じ名前は、混ぜない" {
+    let x = index([read("a", "namespace a\nfn go() { b.read() }\nfn read() { }"), read("b", "namespace b\npub fn read() { deep() }\nfn deep() { }")])
+    let .Some(g) = x.function("a.go", "a") else { assert false; return }
+    assert names(x, x.closure([g])) == ["a.go", "b.deep", "b.read"]
+}
+
+test "書きかけの宣言や閉じていない括弧があれば、残りを推測せず読めないとする" {
+    let good = "namespace a\n\nfn b() { }\n"
+    assert read("a.blood", good).ok
+    for s in ["namespace a\nfn (\n\nfn b() { }\n", "namespace a\nfn\n", "namespace a\nfn c(x: u64\n\nfn b() { }\n", "namespace a\nconst X: u64 = (1\nfn b() { }\n"] {
+        let f = read("a.blood", s)
+        assert !f.ok && f.items.is_empty()
+    }
+}

@@ -1,0 +1,176 @@
+namespace hemo.contract
+
+const HOME: str = "/state"
+
+fn demo() -> hemo.session.Session needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed, hemo.demo.Failed } {
+    let s = hemo.session.start(HOME, hemo.demo.install(HOME)?)?
+    hemo.demo.setup(mut s)?
+    move s
+}
+/// 実際の検証の代わりに、指定した名前だけを不合格にした結果。
+fn result(s: hemo.session.Session, bad: Vec<str>) -> hemo.verify.Result needs { std.sys.Fs } {
+    let r = hemo.verify.Result { check: .Passed, tests: if bad.is_empty() { .Passed } else { .Failed }, toolchain: "Blood v0.0.27" }
+    let path = "src/log_tests.blood"
+    for n in hemo.verify.test_names(s.text_of(path) ?? "") { r.cases.push(hemo.verify.Case { name: n.clone(), path: path.clone(), outcome: if bad.contains(n) { .Failed } else { .Passed } }) }
+    move r
+}
+fn state(s: hemo.session.Session, i: u64) -> Status { s.stands(s.clauses[i].id).status }
+fn edit(mut s: hemo.session.Session, find: str, put: str) needs { std.sys.Fs } {
+    let .Some(i) = s.find("src/log.blood") else { return }
+    let t = s.open[i].doc.text().replace(find, put)
+    let _ = s.open[i].doc.replace(hemo.text.Range { start: hemo.text.Pos {}, end: s.open[i].doc.end() }, t, .Other, 0)
+    let _ = s.learn()
+}
+
+test "指摘から生まれた要件が、直した後も残り、関わるコードの編集だけで要再確認に戻る" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = demo()?
+        let key = s.selected.clone()
+        assert hemo.demo.suggest(mut s, key) == 4
+        assert s.drafts[3].way is .Open && s.drafts[2].way is .Powers && s.drafts[0].tests.len() == 1
+        // 案の段階では、プロジェクトに何も書かない。
+        assert !hemo.paths.exists("${s.root}/${DIR}")
+        for id in [d.id.clone() for d in s.drafts] { s.adopt_clause(id)? }
+        assert s.drafts.is_empty() && s.clauses.len() == 4 && load(s.root).clauses.len() == 4
+        assert state(s, 0) is .Unrun && state(s, 2) is .Unrun && state(s, 3) is .Open
+
+        // 直す前。結び付けたテストの失敗は「破れている」で、違反を捉えられる裏付けにもなる。
+        let p = s.prepare(key, .Before)?
+        let before = result(s, ["連絡先を伏せて記録する"])
+        s.record(p, before)
+        assert state(s, 0) is .Broken && state(s, 1) is .Held && state(s, 2) is .Held && state(s, 3) is .Open
+
+        // 要件のためのテストを採用すると、要件に結び付く。
+        let last = s.clauses[3].id.clone()
+        hemo.demo.propose_test(mut s, key, last)?
+        assert s.act(key, 0, 0, .Accept)?
+        assert s.clauses[3].way is .Test && s.clauses[3].tests[0].name == "日次レポートの全行で連絡先を伏せる"
+        assert state(s, 3) is .Unrun
+        let p1 = s.prepare(key, .Before)?
+        let b2 = result(s, ["連絡先を伏せて記録する", "日次レポートの全行で連絡先を伏せる"])
+        s.record(p1, b2)
+        assert state(s, 3) is .Broken
+
+        // 直して検証し、確認すると、プロジェクトの記録に残る。
+        hemo.demo.propose(mut s, key)?
+        for h in 0..3 { let _ = s.act(key, 0, h, .Accept)? }
+        let _ = s.learn()
+        assert state(s, 0) is .Stale && state(s, 1) is .Stale
+        assert s.stands(s.clauses[1].id).changed.contains("contacts.log.line")
+        let q = s.prepare(key, .After)?
+        let after = result(s, [])
+        s.record(q, after)
+        for i in 0..4 { assert state(s, i) is .Held }
+        s.confirm(key)?
+        let saved = load(s.root).clauses
+        assert saved.all { c => c.proof is .Some(_) }
+        assert saved[3].tests[0].caught && !saved[1].tests[0].caught
+        for i in 0..s.open.len() { let _ = s.save(i)? }
+
+        // report だけを変えると、report に関わる要件だけが要再確認になる。
+        edit(mut s, "out.push(\"\\n\")", "out.push(\"\\n\\n\")")
+        assert state(s, 0) is .Held && state(s, 1) is .Held && state(s, 2) is .Held && state(s, 3) is .Stale
+        assert s.stands(s.clauses[3].id).changed == ["contacts.log.report"]
+        // コメントだけの変更と、元に戻す編集では、確かめた結果を失わない。
+        edit(mut s, "out.push(\"\\n\\n\")", "out.push(\"\\n\") // 改行")
+        assert state(s, 3) is .Held
+
+        // 指摘を消しても、要件は残る。別の Mac では「記録では合格」に留める。
+        s.findings.clear()
+        s.persist()?
+        let t = hemo.session.start("/other", s.root)?
+        assert t.clauses.len() == 4 && t.clauses.all { c => t.stands(c.id).status is .Claimed }
+        let u = hemo.session.start(HOME, s.root)?
+        assert u.clauses.all { c => u.stands(c.id).status is .Held }
+    }
+}
+
+test "権限を増やさない要件は、宣言でも provide でも、増えたとたんに破れる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = demo()?
+        let key = s.selected.clone()
+        let _ = hemo.demo.suggest(mut s, key)
+        let id = s.drafts[2].id.clone()
+        s.adopt_clause(id)?
+        edit(mut s, "pub fn line(e: Entry) -> str {", "pub fn line(e: Entry) -> str needs { std.sys.Fs } {")
+        assert s.stands(id).status is .Broken && s.stands(id).gained == ["std.sys.Fs"]
+        edit(mut s, " needs { std.sys.Fs } {", " {\n    note()")
+        edit(mut s, "/// 1 日分", "fn note() { provide { std.sys.Host } { } }\n/// 1 日分")
+        assert s.stands(id).status is .Broken && s.stands(id).gained == ["OS の機能すべて"]
+        edit(mut s, "pub fn line(", "pub fn row(")
+        assert s.stands(id).status is .Lost
+        edit(mut s, "pub fn row(", "pub fn line(e: Entry { ")
+        assert s.stands(id).status is .Stale
+    }
+}
+
+test "実行されなかったテストと、対象を呼ばないテストは、合格に数えない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = demo()?
+        let key = s.selected.clone()
+        let _ = hemo.demo.suggest(mut s, key)
+        let id = s.drafts[1].id.clone()
+        s.adopt_clause(id)?
+        let p = s.prepare("", .Contract)?
+        let r = result(s, [])
+        for c in mut r.cases { if c.name.starts_with("項目の順序") { c.outcome = .NotRun } }
+        s.record(p, r)
+        assert s.stands(id).status is .Unrun && s.works.all { w => !w.key.is_empty() }
+        let q = s.prepare("", .Contract)?
+        let bad = result(s, [])
+        bad.check = .Failed
+        s.record(q, bad)
+        assert s.stands(id).status is .Unrun
+        // report の要件に、line しか呼ばないテストを結び付けても、確かめたことにしない。
+        let rep = (s.drafts.find_index { d => d.symbol == "contacts.log.report" }) ?? 0
+        let rid = s.drafts[rep].id.clone()
+        s.tie(rid, "src/log_tests.blood", "連絡先を伏せて記録する", true)?
+        assert s.stands(rid).status is .Open && s.stands(rid).why.contains("呼んでいません")
+    }
+}
+
+test "壊れた要件、名前の違う要件、外を指すリンクは使わない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = demo()?
+        let key = s.selected.clone()
+        let _ = hemo.demo.suggest(mut s, key)
+        let id = s.drafts[0].id.clone()
+        s.adopt_clause(id)?
+        let dir = "${s.root}/${DIR}"
+        let good = std.sys.Fs.read_text("${dir}/${id}.json")?
+        assert good.contains("\"text\"") && good.ends_with("}\n") && std.text.count(good, "\n") > 10
+        std.sys.Fs.write("${dir}/r-broken.json", std.bytes.of_str("{"))?
+        std.sys.Fs.write("${dir}/r-other.json", std.bytes.of_str(good))?
+        std.sys.Fs.write("${dir}/r-path.json", std.bytes.of_str(good.replace(id, "r-path").replace("src/log.blood", "../x")))?
+        let got = load(s.root)
+        assert got.clauses.len() == 1 && got.bad == ["r-broken.json", "r-other.json", "r-path.json"]
+        // 外部での変更に気づき、上書きしない。
+        std.sys.Fs.remove("${dir}/${id}.json")?
+        assert (try s.tie(id, "src/log_tests.blood", "1 件ごとに改行する", true)) is .Err(_)
+        assert s.clauses.is_empty() && !hemo.paths.exists("${dir}/${id}.json")
+    }
+}
+
+test "外した要件は案に戻り、もう一度採用できる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = demo()?
+        let key = s.selected.clone()
+        let _ = hemo.demo.suggest(mut s, key)
+        let id = s.drafts[0].id.clone()
+        s.adopt_clause(id)?
+        s.retire(id)?
+        assert s.clauses.is_empty() && s.is_draft(id) && load(s.root).clauses.is_empty()
+        s.adopt_clause(id)?
+        assert load(s.root).clauses[0].id == id
+        // 採用済みと同じ要件は、もう一度は提案しない。
+        assert hemo.demo.suggest(mut s, key) == 3
+    }
+}
+
+test "要件の文は 1 行に整え、連絡先と鍵を残さない" {
+    assert tidy("  a\n b\t hanako@example.test ", 100) == "a b [REDACTED:email]"
+    assert tidy("あいうえお", 2) == "あい"
+    assert !sound(Clause { id: "r-1/2", text: "x", path: "a.blood", symbol: "a" })
+    assert !sound(Clause { id: "r-12", text: "x\ny", path: "a.blood", symbol: "a" })
+    assert sound(Clause { id: "r-12", text: "x", path: "a.blood", symbol: "a" })
+}

@@ -1,0 +1,134 @@
+/// 修正案の比較表。測った値だけを並べ、選ぶのは人に任せる。
+namespace hemostat.view
+
+fn arena(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+    let y = y0
+    let key = a.s.selected.clone()
+    let es: Vec<hemo.arena.Entry> = if a.s.peek(key) is .Some(k) { a.s.works[k].arena.clone() } else { [] }
+    let mine = if a.race is .Some(z) { z.key == key } else { false }
+    if es.is_empty() && !mine {
+        y = prose(mut f, x, y, w, "方針の違う 3 つの修正案を、それぞれ別の写しで動かして比べます。型検査、同じテスト、採用済みの要件、増える権限を実測で並べるので、読む前に違いが分かります。", 12.0, .Regular, t.soft) + 10.0
+        if a.can(.Compare) { let _ = button(mut f, a, t, x, y, 28.0, "修正案を比べる", "", "bot/compare", .Compare, .Solid); y += 36.0 }
+        else if a.set.engine is .Off { y = prose(mut f, x, y, w, "修正案を比べるには AI の設定が必要です。「設定」で選べます", 12.0, .Regular, t.faint) }
+        return y
+    }
+    let ran = es.any { e => e.result is .Some(_) }
+    if ran && !mine { if es.any({ e => e.result is .Some(_) && e.seen != a.seen }) { y = prose(mut f, x, y, w, "比べた後にコードが変わりました。下の値は、変わる前のコードでの結果です。", 12.0, .Medium, t.report) + 8.0 } }
+    // 列の幅。残りは案の名前に使う。
+    let heads = ["案", "変更行数", "型検査", "テスト", "要件", "増える権限", "増えるエラー型"]
+    let last = std.num.max(button_width(f.m, "この案を選ぶ", ""), if es.any({ e => e.stopped() }) { button_width(f.m, "読んだので試す", "") } else { 0.0 }) + 4.0
+    // 測った値の列は、見出しと値が収まる幅にする。余りは、案の名前と、増えるものの列で分ける。
+    let need: Vec<f32> = [0.0, f.m.width("+000 −000", 12.0, .Mono), 0.0, f.m.width("✓ 00 / 00", 12.0, .Medium), f.m.width("✓ 00 / 00", 12.0, .Medium), 0.0, 0.0]
+    for o in [hemo.verify.Outcome.Passed, .Failed, .NotRun, .Stopped] { need[2] = std.num.max(need[2], f.m.width("✓ ${o.label()}", 12.0, .Medium)) }
+    for p in hemo.arena.PLANS { need[0] = std.num.max(need[0], f.m.width(p.label(), 13.0, .Bold)) }
+    need[0] = std.num.max(need[0], f.m.width("合格した最小の案", 11.0, .Regular))
+    let cols: Vec<f32> = []
+    let used = last
+    for i in 0..7 { let v = std.num.max(need[i], f.m.width(heads[i], 11.0, .Bold)) + 12.0; used += v; cols.push(v) }
+    let spare = std.num.max(w - used, 0.0)
+    cols[0] += spare * 0.3
+    cols[1] += spare * 0.05
+    cols[2] += spare * 0.05
+    cols[3] += spare * 0.05
+    cols[4] += spare * 0.05
+    cols[5] += spare * 0.25
+    cols[6] += spare * 0.25
+    let cx = x
+    for i in 0..7 { let _ = f.text_in(cx, y, 18.0, cols[i] - 8.0, heads[i], 11.0, .Bold, t.faint); cx += cols[i] }
+    y += 20.0
+    f.fill(r4(x, y, w, 1.0), t.line)
+    y += 3.0
+    let least = hemo.arena.least(es)
+    let total = a.s.clauses.len()
+    let i: u64 = 0
+    for e in es {
+        let q = r4(x - 8.0, y, w + 16.0, 38.0)
+        let on = a.entrant == e.id
+        if on { f.round(q, t.select, 5.0) } else if over(f, a) { f.round(q, t.hover, 5.0) }
+        ring(mut f, a, t, q, "bot/e${i}", 5.0)
+        f.hit(q, .Entrant { id: e.id }, "bot/e${i}", e.plan.label())
+        let _ = f.text_in(x, y + 1.0, 20.0, cols[0] - 8.0, e.plan.label(), 13.0, .Bold, t.text)
+        let tag = if least == .Some(e.id) { "合格した最小の案" } else if e.source is .Recorded { "収録済みの案" } else { "AI の案" }
+        let _ = f.text_in(x, y + 19.0, 16.0, cols[0] - 8.0, tag, 11.0, .Regular, if least == .Some(e.id) { t.good } else { t.faint })
+        cx = x + cols[0]
+        if !e.failed.is_empty() { let _ = f.text_in(cx, y, 38.0, w - cols[0], "案を作れませんでした: ${e.failed}", 12.0, .Regular, t.bad); y += 40.0; i += 1; continue }
+        let aw = f.text(cx, y, 38.0, "+${e.added}", 12.0, .Mono, t.good) + 6.0
+        let _ = f.text(cx + aw, y, 38.0, "−${e.removed}", 12.0, .Mono, t.bad)
+        cx += cols[1]
+        if e.result is .Some(v) {
+            let _ = f.text_in(cx, y, 38.0, cols[2] - 8.0, "${mark_of(v.check)} ${v.check.label()}", 12.0, .Medium, outcome_ink(t, v.check))
+            let _ = f.text_in(cx + cols[2], y, 38.0, cols[3] - 8.0, if v.cases.is_empty() { "–" } else { "${mark_of(v.tests)} ${v.count(.Passed)} / ${v.cases.len()}" }, 12.0, .Medium, outcome_ink(t, v.tests))
+            let ck = if total == 0 { "–" } else if e.broken.len() > 0 { "✕ ${e.kept.len()} / ${total}" } else { "${if e.kept.len() == total { "✓" } else { "–" }} ${e.kept.len()} / ${total}" }
+            let _ = f.text_in(cx + cols[2] + cols[3], y, 38.0, cols[4] - 8.0, ck, 12.0, .Medium, if e.broken.len() > 0 { t.bad } else if total > 0 && e.kept.len() == total { t.good } else { t.faint })
+        } else {
+            let now = if a.race is .Some(z) { mine && z.running == e.id && z.job is .Some(_) } else { false }
+            let s = if e.stopped() { "まだ動かしていません" } else if now { "写しで検査しています…" } else { "順番を待っています" }
+            let _ = f.text_in(cx, y, 38.0, cols[2] + cols[3] + cols[4] - 8.0, s, 12.0, .Medium, if e.stopped() { t.report } else { t.compiler })
+        }
+        cx += cols[2] + cols[3] + cols[4]
+        let more: Vec<str> = e.needs.clone()
+        for h in e.held { more.push(f.m.say(h, .Regular)) }
+        let _ = f.text_in(cx, y, 38.0, cols[5] - 8.0, if e.unread { "解析不可" } else if more.is_empty() { "なし" } else { raw(std.text.join(more, ", ")) }, 12.0, .Regular, if more.is_empty() && !e.unread { t.soft } else { t.report })
+        let _ = f.text_in(cx + cols[5], y, 38.0, cols[6] - 8.0, if e.unread { "解析不可" } else if e.fails.is_empty() { "なし" } else { raw(std.text.join(e.fails, ", ")) }, 12.0, .Regular, if e.fails.is_empty() && !e.unread { t.soft } else { t.report })
+        let bx = x + w - last + 4.0
+        if e.stopped() { let _ = button(mut f, a, t, x + w - button_width(f.m, "読んだので試す", ""), y + 6.0, 26.0, "読んだので試す", "", "bot/allow${i}", .AllowEntrant { id: e.id }, .Plain) }
+        else if e.result is .Some(_) && !mine { let _ = button(mut f, a, t, bx, y + 6.0, 26.0, "この案を選ぶ", "", "bot/pick${i}", .PickEntrant { id: e.id }, if least == .Some(e.id) { .Mark } else { .Plain }); named(mut f, raw("${f.m.say("この案を選ぶ", .Regular)} ${f.m.say(e.plan.label(), .Regular)}")) }
+        y += 40.0
+        i += 1
+    }
+    if a.race is .Some(z) { if mine && (z.left.len() > 0 || z.plan is .Some(_)) {
+        let left = z.left.len() + if z.plan is .Some(_) { 1 } else { 0 }
+        let sec = if a.talk is .Some(k) { (a.now - std.num.min(k.since, a.now)) / 1000 } else { 0 }
+        let _ = f.text_in(x, y, 28.0, w, if z.plan is .Some(p) { "「${p.label()}」の案を待っています　${sec} 秒（残り ${left} 案）" } else { "残り ${left} 案" }, 12.0, .Medium, t.model)
+        y += 30.0
+    } }
+    y += 6.0
+    for e in es { if e.id == a.entrant { y = entrant(mut f, a, t, x, y, w, e) } }
+    y
+}
+
+/// 選んでいる案の中身。落ちた理由、破った要件、差分。
+priv fn entrant(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32, e: hemo.arena.Entry) -> f32 {
+    let y = y0
+    f.fill(r4(x, y, w, 1.0), t.line)
+    y = prose(mut f, x, y + 10.0, w, e.plan.label(), 13.0, .Bold, t.text) + 2.0
+    if !e.reason.is_empty() {
+        y = origin(mut f, x, y, hemo.session.source_name(e.source), t.model)
+        y = prose(mut f, x, y, w, raw(e.reason), 12.0, .Regular, t.text) + 4.0
+    }
+    for s in e.assumptions { y = prose(mut f, x, y, w, raw("${f.m.say("未検証の仮定", .Regular)}: ${s}"), 12.0, .Regular, t.soft) + 2.0 }
+    y += 6.0
+    if e.stopped() { y = prose(mut f, x, y, w, "この案は、いままで使っていなかった機能に触れます。下の差分を読んでから、試すかどうかを選んでください。", 12.0, .Medium, t.report) + 6.0 }
+    if e.result is .Some(v) {
+        if e.proven.len() > 0 { y = prose(mut f, x, y, w, "修正前に失敗した ${e.proven.len()} 件のテストが、この案で合格に変わりました。", 12.0, .Medium, t.good) + 4.0 }
+        for id in e.broken { if a.s.clause(id) is .Some(c) { y = prose(mut f, x, y, w, raw("✕ ${f.m.say("破れる要件", .Regular)}: ${c.text}"), 12.0, .Medium, t.bad) + 2.0 } }
+        for p in v.problems { y = prose(mut f, x, y, w, "${p.path}:${p.line} ${p.message}", 11.0, .Mono, t.soft) + 2.0 }
+        for c in v.cases {
+            if !(c.outcome is .Failed) { continue }
+            y = prose(mut f, x, y + 2.0, w, raw("✕ ${c.name}"), 12.0, .Medium, t.bad)
+            if !c.actual.is_empty() {
+                let vx = x + std.num.max(f.m.width("期待値", 11.0, .Regular), f.m.width("この案の値", 11.0, .Regular)) + 26.0
+                y = value(mut f, t, x + 14.0, vx, y, x + w - vx, "期待値", c.expected, c.expected, t.text)
+                y = value(mut f, t, x + 14.0, vx, y, x + w - vx, "この案の値", c.actual, c.expected, t.bad)
+            }
+        }
+        if !v.note.is_empty() { y = prose(mut f, x, y, w, v.note, 11.0, .Regular, t.soft) }
+        y += 8.0
+    }
+    // 差分は、いまの内容と比べて示す。
+    for g in e.files {
+        y = label(mut f, t, x, y, "差分")
+        let _ = f.text_in(x, y - 1.0, 18.0, w, g.path, 11.0, .Mono, t.soft)
+        y += 20.0
+        let .Some(b) = a.s.find(g.path) else { continue }
+        let next: u64 = 0
+        for h in hemo.propose.build(a.s.open[b].doc, g.text, mut next) {
+            let _ = f.text(x, y, 18.0, "${h.shown_line() + 1} 行", 11.0, .Medium, t.faint)
+            y += 18.0
+            for l in h.old_lines() { f.fill(r4(x, y, w, 18.0), t.bad.fade(0.12)); let _ = f.text_in(x + 6.0, y, 18.0, w - 12.0, "− ${l}", 11.0, .Mono, t.text); y += 18.0 }
+            for l in h.new_lines() { f.fill(r4(x, y, w, 18.0), t.good.fade(0.12)); let _ = f.text_in(x + 6.0, y, 18.0, w - 12.0, "+ ${l}", 11.0, .Mono, t.text); y += 18.0 }
+            y += 6.0
+        }
+    }
+    y
+}

@@ -294,7 +294,7 @@ fn Loop.settle(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, limit: u
         k.effects(mut sh)
         let _ = k.app.tick(ms())
         k.effects(mut sh)
-        let waiting = k.app.job is .Some(_) || k.app.trial is .Some(_) || k.app.talk is .Some(_) || k.app.look is .Some(_) || k.app.recheck_at is .Some(_)
+        let waiting = k.app.job is .Some(_) || k.app.trial is .Some(_) || k.app.talk is .Some(_) || k.app.look is .Some(_) || k.app.race is .Some(_) || k.app.recheck_at is .Some(_)
         if !waiting || ms() - from > limit { break }
         std.sys.Clock.sleep(std.time.millis(4))
     }
@@ -354,6 +354,13 @@ fn Loop.script(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, path: st
             "code" => { let t = if k.app.buf() is .Some(b) { k.app.s.open[b].doc.text() } else { "" }; if !t.contains(arg) { std.sys.Stdio.eprintln("${n}: コードにありません: ${arg}"); return 1 } }
             "absent" => { if k.frame.words().contains(arg) { std.sys.Stdio.eprintln("${n}: 画面に残っています: ${arg}"); return 1 } }
             "trust" => k.app.act(.Trust)
+            // 比較で選ばれている案（条件を満たした最小の案）を使う。
+            "pick" => { let id = k.app.entrant; k.app.act(.PickEntrant { id }) }
+            "goto" => {
+                let p = arg.split(" ")
+                if p.len() != 2 || !k.app.goto(p[0], std.num.max(std.text.parse_u64(p[1]) catch { _ => 1 }, 1) - 1, 0) { std.sys.Stdio.eprintln("${n}: 開いているファイルがありません"); return 1 }
+                k.app.focus = .Editor
+            }
             // 強制終了の試験用: 画面の外でファイルが書き換わった状況と、いまの内容の書き出し。
             "outside" => {
                 if k.app.buf() is .Some(b) {
@@ -402,6 +409,16 @@ fn Loop.bench(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, path: str
         typed.push(std.sys.Clock.now() - from)
         std.sys.Clock.sleep(std.time.millis(4))
     }
+    // 手を止めた直後の 1 回。索引、注釈、要件の状態をまとめて作り直す。
+    let paused: Vec<u64> = []
+    for _ in 0u64..20u64 {
+        k.app.now = ms()
+        k.app.text("a")
+        let from = std.sys.Clock.now()
+        let _ = k.app.tick(k.app.now + 300)
+        k.draw(mut sh, mut scene, true)
+        paused.push(std.sys.Clock.now() - from)
+    }
     let picked: Vec<u64> = []
     let n = k.app.s.findings.len()
     if n > 1 {
@@ -414,7 +431,7 @@ fn Loop.bench(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, path: str
             picked.push(std.sys.Clock.now() - from)
         }
     }
-    let out = "{\"lines\":${lines},\"findings\":${n},\"typing_us\":${micros(typed)},\"select_us\":${micros(picked)}}\n"
+    let out = "{\"lines\":${lines},\"findings\":${n},\"typing_us\":${micros(typed)},\"select_us\":${micros(picked)},\"pause_us\":${micros(paused)}}\n"
     std.sys.Fs.write_atomic(path, out) catch { std.sys.IoError { .. } => { return 1 } }
     0
 }

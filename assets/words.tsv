@@ -240,7 +240,7 @@ AI を設定	Set up AI
 型検査 {}	Type check {}
 型検査 合格、テスト {}	Type check passed, tests {}
 テスト {} / {} 件合格	{} / {} tests passed
-要再確認（検証後に変更あり）	Recheck (changed after verification)
+要再確認（検証後に変更あり）	Recheck (code changed)
 {}　{}.{} 秒　{}	{}   {}.{} s   {}
 指摘を選ぶと、修正前後の検証結果をここで見比べられます。	Select a finding to compare the results before and after the fix.
 まだ検証していません。「修正前を確認」を押すと、いまのコードの型検査とテストを写しの中で実行します。元のフォルダには何も書き込みません。	Not verified yet. “Check before the fix” runs the type check and tests of the current code in a copy. Nothing is written to your folder.
@@ -591,3 +591,190 @@ OS の機能に触れる関数はありません。	No function touches the OS.
 （{} か所を編集中）	 ({} cursors)
 案を写しで確かめています。結果が出たら、採用か却下を選べます	Checking the draft in a copy. You can accept or reject it once the result is in
 {} は大きすぎるため、渡していません	{} is too large, so it was not sent
+比較を止めました。終わった案の結果は残っています	Comparison stopped. Finished results are kept
+要件の案を作る	Suggest rules
+要件を自分で書く	Write a rule
+すべての要件を確かめる	Check all rules
+要件の合格をプロジェクトに記録	Record passing rules in the project
+要件の一覧	All rules
+この指摘の要件を表示	Show rules for this finding
+修正案を比べる	Compare fixes
+修正案の比較を表示	Show fix comparison
+関数の上の注釈を切り替える	Switch notes above functions
+確認済みにしました。要件 {} 件は残り、関わるコードが変わると知らせます	Marked as confirmed. {} rules stay, and you will be told when related code changes
+要件を付ける関数の中にカーソルを置いてください	Put the cursor inside the function the rule is about
+関数の上の注釈: {}	Notes above functions: {}
+修正案を比べています。案ごとに、同じ型検査とテストを写しで実行します	Comparing fixes. Each one runs the same type check and tests in its own copy
+要件の案を待っています	Waiting for suggested rules
+要件の案を見る	Review suggested rules
+要件の案が {} 件あります。残したいものだけを採用します	{} suggested rules. Accept only the ones you want to keep
+確認済みです。この指摘から守りたい仕様を残すと、後の変更で破れたときに気づけます	Confirmed. Keep rules from this finding to notice when a later change breaks them
+直す前に、守りたい仕様を要件として決めます。直した後もプロジェクトに残り、破れると知らせます	Before fixing, decide which rules must hold. They stay in the project and warn you when broken
+要件のテストを作る	Write a test for the rule
+「{}」を確かめるテストがまだありません	No test checks “{}” yet
+別の指摘への要件の案が届きました	Suggested rules for another finding have arrived
+要件の元にする指摘を選んでください	Select the finding to base rules on
+要件の案を作るには AI の設定が必要です。「要件を自分で書く」なら、AI なしで使えます	Suggesting rules needs an AI engine. “Write a rule” works without one
+この指摘から、守り続けたい要件を挙げる	List the rules to keep from this finding
+要件の案が {} 件あります。1 件ずつ採用か却下を選んでください	{} suggested rules. Accept or reject each one
+新しい要件の案はありませんでした。採用済みの要件と重なっています	No new rules. They repeat ones you already have
+要件に加えました。確かめるテストを結び付けると、変更のたびに守られているかが分かります	Rule added. Link a test to know whether each change still upholds it
+要件を採用しました。{} に保存しています	Rule accepted and saved in {}
+要件を外しました。案に戻したので、もう一度採用できます	Rule removed. It is a suggestion again, so you can accept it later
+要件を {} 件採用しました。{} に保存しています	{} rules accepted and saved in {}
+先に要件を採用してください	Accept the rule first
+テストの案を結びつける指摘を選んでください	Select the finding this test belongs to
+テストの案を作るには AI の設定が必要です。自分で書いたテストは、要件に結び付けられます	Drafting a test needs an AI engine. You can link a test you wrote yourself
+この要件を確かめるテストを書く	Write a test that checks this rule
+採用した要件がまだありません	No accepted rules yet
+型検査が{}だったため、要件を確かめられませんでした	Could not check the rules: type check {}
+要件 {} 件が破れています。左の一覧で確かめてください	{} rules are broken. See the list on the left
+要件 {} 件のうち {} 件が、いまのコードで守られています	Of {} rules, {} hold in the current code
+要件 {} 件の合格を、プロジェクトの記録に残しました	Recorded {} passing rules in the project
+新しく記録する合格はありません	No new passes to record
+要件 {} 件が破れました。{}	{} rules broke. {}
+関わるコードが変わったため、要件 {} 件を要再確認に戻しました	Related code changed, so {} rules need a recheck
+この関数を呼ぶテストはありません	No test calls this function
+修正案を比べるには AI の設定が必要です。「設定」で選べます	Comparing fixes needs an AI engine. Choose one in Settings
+{} 案のうち {} 案は、新しい権限を求めるため動かしていません。中身を読んで選んでください	Of {} fixes, {} ask for new access and were not run. Read them and decide
+{} 案を比べました。{} 案が検査に通り、要件を破りませんでした	Compared {} fixes. {} passed the checks and broke no rule
+回帰テストが通るように、この指摘を直す	Repair this finding and pass the regression tests
+報告された位置を開けませんでした	Could not open the reported location
+応答が 5 分以内に終わりませんでした	No complete reply within 5 minutes
+依頼した後に {} が編集されました	{} was edited after the request
+別の指摘の案を比べています。終わるまで待ってください	Fixes for another finding are being compared. Wait until that finishes
+要件を決める	Set rules
+修正案を写しで比較中	Comparing fixes in copies
+修正案を待っています	Waiting for fixes
+要件 {} / {}　見直し {}	Rules {} / {}  Review {}
+要件 {} / {}	Rules {} / {}
+要件	Rules
+要件を決めずに進める	Continue without rules
+テストを作らずに進める	Continue without the test
+いまのコードは、この要件をすでに満たしています。破ったときに失敗することは、まだ確かめていません。	The current code already meets this rule. It is not yet shown that the test fails when the rule is broken.
+破れる要件	Breaks rule
+要件 {} / {} 件を守ることを確かめました	Upholds {} / {} rules
+修正案の比較	Compare fixes
+比べ直す	Compare again
+テストの名前	Test name
+まだ要件がありません。	No rules yet.
+要件は、このプロジェクトが守り続ける仕様です。指摘を直した後も {} に残り、関わるコードが変わると要再確認になります。	Rules are what this project must keep true. They stay in {} after the fix and ask for a recheck when related code changes.
+守られている {} / {}	Upheld {} / {}
+見直しが必要 {}	{} to review
+すべて確かめる	Check all
+確かめています…	Checking…
+自分で書く	Write one
+合格 {} 件を記録に残す	Record passes: {}
+守りたい要件の案を考えています…	Working out which rules to keep…
+要件の案（未判断 {}）	Suggested rules ({} undecided)
+残りの案をすべて採用	Accept all remaining
+この指摘から生まれた要件	Rules from this finding
+この関数のほかの要件	Other rules for this function
+この指摘の要件はまだありません。	No rules for this finding yet.
+直した後も守り続けたい仕様を、短い文で残します。テストと結び付けると、後の変更で破れたときに気づけます。	Keep what must stay true after the fix, in one short sentence each. Link a test to notice when a later change breaks it.
+ほかの案を作る	Suggest more
+{} を開く	Open {}
+確かめ方: 触れる先がないままであること	Checked by: it keeps touching nothing outside
+確かめ方: 触れる先が増えないこと（基準: {}{}{}）	Checked by: no new access (baseline: {}{}{})
+この関数を呼ぶテスト（要件を確かめるとは、まだ認めていません）	Tests that call this function (not yet accepted as checking the rule)
+確かめるテストを作る	Write a test
+確かめる	Check
+要件から外す	Remove rule
+外す	Unlink
+結び付ける	Link
+直す前のコードで、失敗することを確かめました	Seen to fail on the code before the fix
+この関数が守ることを 1 文で（例: 失敗しても鍵をログに残さない）	What this function must keep true, in one sentence
+要件に加える	Add rule
+{} に保存します。ソースには書き込みません	Saved in {}. Your source is not touched
+needs 宣言なし	no needs declared
+関連テスト {} 件	tests {}
+指摘 {} 件	findings {}
+要件 {} 件: {}	rules {}: {}
+要件なし	no rules
+方針の違う 3 つの修正案を、それぞれ別の写しで動かして比べます。型検査、同じテスト、採用済みの要件、増える権限を実測で並べるので、読む前に違いが分かります。	Runs three fixes with different approaches, each in its own copy. Type check, the same tests, your rules and added access are measured side by side, so you see how they differ before reading them.
+比べた後にコードが変わりました。下の値は、変わる前のコードでの結果です。	The code changed after this comparison. The values below are from the earlier code.
+案	Fix
+変更行数	Lines
+増える権限	Added access
+増えるエラー型	Added errors
+この案を選ぶ	Choose
+合格した最小の案	Smallest that passes
+収録済みの案	Recorded
+AI の案	From AI
+案を作れませんでした: {}	No fix produced: {}
+写しで検査しています…	Checking in a copy…
+順番を待っています	Waiting its turn
+解析不可	Unreadable
+読んだので試す	Read it, run it
+「{}」の案を待っています　{} 秒（残り {} 案）	Waiting for “{}”  {} s ({} left)
+残り {} 案	{} left
+この案は、いままで使っていなかった機能に触れます。下の差分を読んでから、試すかどうかを選んでください。	This fix reaches something the code did not use before. Read the diff below, then decide whether to run it.
+修正前に失敗した {} 件のテストが、この案で合格に変わりました。	{} tests that failed before the fix now pass.
+この案の値	This fix
+差分	Diff
+この要件には、収録済みのテストがありません。「設定」で AI を選ぶと、テストの案を作れます	There is no recorded test for this rule. Choose an AI engine in Settings to draft one
+同じ名前のテストがすでにあります	A test with this name already exists
+守られている	Upheld
+記録では合格	Passed on record
+対象が見つからない	Target missing
+破れている	Broken
+パッケージの構成	package setup
+{} の構文を読み取れないため、判定できません	Cannot judge: {} does not parse
+対象の関数がありません。名前を変えたか、移動か削除をしています	The function is gone. It was renamed, moved or deleted
+この要件を確かめるテストが、まだありません	No test checks this rule yet
+確かめるテストがなくなっています: {}	The test that checks it is gone: {}
+結び付けたテストが、対象の関数を呼んでいません: {}	The linked test does not call the function: {}
+触れる先が増えています: {}	Access was added: {}
+いまのコードで確かめました	Checked against the current code
+検証で破れているのを確かめました	A run showed that it is broken
+いまの版の合格がプロジェクトに記録されています。この Mac ではまだ確かめていません	The project records a pass for this version. Not yet checked on this Mac
+確かめた後に、関わるコードが変わりました	Related code changed after the check
+確かめた後に {} が変わりました	{} changed after the check
+確かめた後に {} など {} か所が変わりました	{} and others ({} places) changed after the check
+テストが不合格です: {}	Test failed: {}
+{} 以降（{} 件を超えています）	{} and later (more than {})
+要件の形が正しくないため、保存していません	Not saved: the rule is malformed
+{} が作業領域の外を指しているため、書き込みません	Not written: {} points outside the workspace
+{} を作れません	Cannot create {}
+要件を保存できません	Cannot save the rule
+要件のファイルを消せません	Cannot remove the rule file
+最小の修正	Smallest fix
+型で制約	Enforce by type
+責務を分離	Split duties
+関係する関数	related functions
+すべての関数	all functions
+表示しない	hidden
+応答が途中で終わっています。要件の案は使っていません	The reply was cut off. No suggestion was used
+要件以外を含む返答だったため、退けました	Rejected: the reply contained more than rules
+渡していない関数を対象にした要件だったため、退けました: {}	Rejected: a rule targets a function that was not provided: {}
+要件が空か、長すぎるため、退けました	Rejected: a rule is empty or too long
+要件が多すぎるため、退けました	Rejected: too many rules
+応答に要件がありません	The reply has no rules
+要件の記録を書けませんでした: {}	Could not write the rule record: {}
+読み取れない要件があります: {}	Some rules cannot be read: {}
+要件の案を {} 件受け取りました（{}）	Received {} suggested rules ({})
+利用者が記入	Written by you
+AI の案: {}	From AI: {}
+同じ要件がすでにあるか、対象の関数が見つかりません	The rule already exists, or its function was not found
+要件は {} 件までです	Up to {} rules
+要件を採用しました	Rule accepted
+要件の案を却下しました	Suggested rule rejected
+要件を外しました	Rule removed
+要件が外部で変わったため読み直しました。内容を確かめて、もう一度操作してください	The rule changed on disk and was reloaded. Check it and try again
+テスト「{}」を要件に結び付けました	Linked test “{}” to the rule
+テスト「{}」を要件から外しました	Unlinked test “{}” from the rule
+{} を読み取れません	Cannot read {}
+比べる案がありません	There are no fixes to compare
+比べた後に {} が編集されています。もう一度比べてください	{} was edited after the comparison. Compare again
+比べた {} 案から「{}」を選びました	Of {} compared fixes, chose “{}”
+守り続ける要件	Rules to keep
+確かめるテスト	Checked by
+比べた修正案	Compared fixes
+外部でも変更されているため、保存していません: {}	Not saved, also changed outside: {}
+{} 件のファイルを保存しました	Saved {} files
+すべて保存	Save all
+確認済みです。採用した変更は、保存するとプロジェクトのファイルに書き込まれます	Confirmed. Saving writes the accepted changes to your project files
+要件 {} 件のうち {} 件: {}	rules {}, {} {}
+合格した最小の案を選ぶ	Choose the smallest passing fix
+選ぶと提案として並びます。採用は、変更ごとに決めます	It becomes a proposal. You still accept or reject each change
+比較の表を見る	See the comparison

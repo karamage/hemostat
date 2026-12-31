@@ -25,6 +25,8 @@ namespace hemo.propose
     pub id: u64
     pub finding: str = ""
     pub kind: Kind = .Fix
+    /// 要件を確かめるために作ったテストなら、その要件
+    pub clause: str = ""
     pub source: Source
     pub instruction: str = ""
     pub reason: str = ""

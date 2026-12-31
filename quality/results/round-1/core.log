@@ -9,4 +9,4 @@ hemo.session.no manual edit is lost, overwritten or written outside the workspac
   pass cases=8
 hemo.text.random edits undo back to the original (depth 0, Direct) vm
   pass cases=8
-ok listed=0 picked=77 executed=77 passed=77 failed=0 skipped=0 refused=0
+ok listed=0 picked=96 executed=96 passed=96 failed=0 skipped=0 refused=0

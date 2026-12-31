@@ -59,14 +59,14 @@ fn button(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: he
 }
 fn button_width(m: hemostat.gfx.Metrics, label: str, hint: str) -> f32 { m.width(label, 12.0, .Medium) + 20.0 + if hint.is_empty() { 0.0 } else { m.width(hint, 11.0, .Regular) + 7.0 } }
 
-fn tab(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y: f32, h: f32, label: str, count: u64, on: bool, key: str, act: hemostat.app.Do) -> f32 {
+fn tab(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y: f32, h: f32, label: str, count: u64, on: bool, key: str, act: hemostat.app.Do, pad: f32) -> f32 {
     let c: str = if count > 0 { "${count}" } else { "" }
-    let w = f.m.width(label, 12.0, .Medium) + 20.0 + if count > 0 { f.m.width(c, 11.0, .Regular) + 6.0 } else { 0.0 }
+    let w = f.m.width(label, 12.0, .Medium) + pad + if count > 0 { f.m.width(c, 11.0, .Regular) + 6.0 } else { 0.0 }
     let r = r4(x, y, w, h)
     if over(f, a) && !on { f.fill(r, t.hover) }
-    let tw = f.text(x + 10.0, y, h, label, 12.0, .Medium, if on { t.text } else { t.soft })
-    if count > 0 { let _ = f.text(x + 16.0 + tw, y, h, c, 11.0, .Regular, t.faint) }
-    if on { f.fill(r4(x + 10.0, y + h - 2.0, w - 20.0, 2.0), t.text) }
+    let tw = f.text(x + pad / 2.0, y, h, label, 12.0, .Medium, if on { t.text } else { t.soft })
+    if count > 0 { let _ = f.text(x + pad / 2.0 + 6.0 + tw, y, h, c, 11.0, .Regular, t.faint) }
+    if on { f.fill(r4(x + pad / 2.0, y + h - 2.0, w - pad, 2.0), t.text) }
     ring(mut f, a, t, r.inset(3.0, 5.0), key, 4.0)
     f.hit(r, act.clone(), key, label)
     w
@@ -183,27 +183,32 @@ fn tools(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hem
     f.fill(r4(0.0, y, a.w, h), t.panel)
     f.fill(r4(0.0, y + h - 1.0, a.w, 1.0), t.line)
     let next: hemostat.app.Do = if a.step() is .Some(s) { s.act.clone() } else { .Nothing }
-    let items: Vec<(str, str, hemostat.app.Do)> = [
+    let base: Vec<(str, str, hemostat.app.Do)> = [
         ("フォルダを開く", "folder", .OpenFolder), ("結果を取り込む", "import", .Import), ("保存", "save", .Save)
-        ("修正前を確認", "before", .VerifyBefore), ("回帰テストを作る", "test", .MakeTest), ("提案を作る", "edit", .Edit), ("修正後を検証", "after", .Verify), ("確認済みにする", "confirm", .Confirm), ("記録を書き出す", "export", .Export)
+        ("修正前を確認", "before", .VerifyBefore), ("要件を決める", "clauses", .Suggest), ("回帰テストを作る", "test", .MakeTest), ("修正案を比べる", "compare", .Compare), ("提案を作る", "edit", .Edit), ("修正後を検証", "after", .Verify), ("確認済みにする", "confirm", .Confirm), ("記録を書き出す", "export", .Export)
     ]
     let x: f32 = 10.0
     let i: u64 = 0
-    // 回帰テストの段は、使える状態で、ほかの段がすべて収まるときだけ並べる。
-    let all: f32 = 10.0 + 6.0 * 2.0 + 21.0 + 20.0 * 5.0
-    for b in items { all += button_width(f.m, b.0, "") }
-    let wide = (a.model_ready() || a.s.has_tests(a.s.selected)) && all <= a.w - 8.0
-    for b in items {
-        if b.2 == .MakeTest && !wide { continue }
+    // なくても進められる段は、ほかの段がすべて収まるときだけ、大事な順に加える。
+    let all: f32 = 10.0 + 6.0 * 2.0 + 22.0 + 20.0 * 4.0
+    for b in base { if !(b.2 is .Suggest || b.2 is .MakeTest || b.2 is .Compare) { all += button_width(f.m, b.0, "") } }
+    let keep: Vec<hemostat.app.Do> = []
+    for b in [base[4].clone(), base[6].clone(), base[5].clone()] {
+        if b.2 is .MakeTest && !(a.model_ready() || a.s.has_tests(a.s.selected)) { continue }
+        let w = button_width(f.m, b.0, "") + 20.0
+        if all + w <= a.w - 8.0 { all += w; keep.push(b.2.clone()) }
+    }
+    for b in base {
+        if (b.2 is .Suggest || b.2 is .MakeTest || b.2 is .Compare) && !keep.contains(b.2) { continue }
         // 4 つ目からは作業の順番。矢印でつなぐ。
-        let gap: f32 = if i == 0 { 0.0 } else if i < 3 { 6.0 } else if i == 3 { 21.0 } else { 20.0 }
+        let gap: f32 = if i == 0 { 0.0 } else if i < 3 { 6.0 } else if i == 3 { 22.0 } else { 20.0 }
         let w = button_width(f.m, b.0, "")
         // 狭い画面で入らないものは、メニューバーから使う。
         if x + gap + w > a.w - 8.0 { break }
-        if i == 3 { f.fill(r4(x + 10.0, y + 10.0, 1.0, h - 21.0), t.line) }
+        if i == 3 { f.fill(r4(x + 8.0, y + 10.0, 1.0, h - 21.0), t.line) }
         // 済んだ段は、矢印の代わりに印を付ける。
         let ok = i >= 3 && done(a, b.2)
-        if ok { let _ = f.text(x + if i == 3 { 14.0 } else { 6.0 }, y, h - 1.0, "✓", 11.0, .Bold, t.good) }
+        if ok { let _ = f.text(x + if i == 3 { 16.0 } else { 6.0 }, y, h - 1.0, "✓", 11.0, .Bold, t.good) }
         else if i > 3 { let _ = f.text(x + 4.0, y, h - 1.0, "→", 11.0, .Regular, t.faint) }
         x += gap
         if a.can(b.2) { let _ = button(mut f, a, t, x, y + 6.0, 27.0, b.0, "", "top/do-${b.1}", b.2, if b.2 == next { .Mark } else if i < 3 { .Plain } else { .Ghost }) }
@@ -212,6 +217,8 @@ fn tools(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hem
         i += 1
     }
 }
+/// 比較から選んだ案の指示は方針の名前なので、表示する言語に直す。利用者が書いた指示はそのまま出す。
+fn wish(a: hemostat.app.App, s: str) -> str { for p in hemo.arena.PLANS { if p.label() == s { return hemo.words.say(s, a.english()) } }; s.clone() }
 /// 作業の段が、いまのコードに対して済んでいるか。
 fn done(a: hemostat.app.App, d: hemostat.app.Do) -> bool {
     let key = a.s.selected.clone()
@@ -220,6 +227,8 @@ fn done(a: hemostat.app.App, d: hemostat.app.Do) -> bool {
     match d {
         .VerifyBefore => a.s.works[w].before is .Some(_) && a.s.before_covers(key)
         .MakeTest => a.s.has_tests(key)
+        .Suggest => !a.s.born(key).is_empty() && a.s.drafted(key).is_empty()
+        .Compare => a.s.works[w].arena.any { e => e.result is .Some(_) }
         .Edit => a.s.works[w].proposals.any { p => p.kind is .Fix && p.count(.Accepted) > 0 && p.count(.Pending) == 0 }
         .Verify => if a.s.works[w].after is .Some(r) { fresh && r.passed() } else { false }
         .Confirm => a.s.works[w].status is .Confirmed
@@ -297,6 +306,15 @@ fn status(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: he
     if a.talk is .Some(k) { x += f.text(x, y, h, "AI の応答を待っています ${(a.now - std.num.min(k.since, a.now)) / 1000} 秒", 11.0, .Medium, t.model) + 16.0 }
     if a.comp is .Some(_) { x += f.text(x, y, h, "続きを考えています", 11.0, .Regular, t.model) + 16.0 }
     if a.trial is .Some(_) { x += f.text(x, y, h, "提案を写しで確認中", 11.0, .Regular, t.compiler) + 16.0 }
+    if a.race is .Some(z) { x += f.text(x, y, h, if z.job is .Some(_) { "修正案を写しで比較中" } else { "修正案を待っています" }, 11.0, .Medium, t.compiler) + 16.0 }
+    if !a.s.clauses.is_empty() {
+        let (held, bad) = a.tally()
+        let s = if bad > 0 { "要件 ${held} / ${a.s.clauses.len()}　見直し ${bad}" } else { "要件 ${held} / ${a.s.clauses.len()}" }
+        let q = r4(x - 6.0, y + 2.0, f.m.width(s, 11.0, .Medium) + 12.0, h - 4.0)
+        if over(f, a) { f.round(q, t.hover, 4.0) }
+        x += f.text(x, y, h, s, 11.0, .Medium, if bad > 0 { t.report } else if held == a.s.clauses.len() { t.good } else { t.soft }) + 16.0
+        f.hit(q, .ShowSide { tab: .Contract }, "top/contract", "要件の一覧")
+    }
     let lsp = if !a.s.trusted { "制限モード（コードは実行しません）" } else if !a.lsp.note.is_empty() { a.lsp.note.clone() } else if a.lsp.ready { "Blood v0.0.27" } else if a.lsp.id != 0 { "解析サーバーを準備中" } else { "解析なし" }
     x += f.text(x, y, h, lsp, 11.0, .Regular, t.faint) + 16.0
     let ex = a.w - 12.0
@@ -345,13 +363,15 @@ fn side(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemo
     f.fill(r, t.panel)
     f.layer(2)
     head(mut f, t, r4(0.0, y, w, hemostat.app.HEAD))
-    let x = 4.0
-    x += tab(mut f, a, t, x, y, hemostat.app.HEAD, "指摘", a.s.findings.len(), a.side is .Findings, "side/t1", .ShowSide { tab: .Findings })
-    x += tab(mut f, a, t, x, y, hemostat.app.HEAD, "ファイル", 0, a.side is .Files, "side/t2", .ShowSide { tab: .Files })
-    x += tab(mut f, a, t, x, y, hemostat.app.HEAD, "検索", 0, a.side is .Search, "side/t3", .ShowSide { tab: .Search })
-    let _ = tab(mut f, a, t, x, y, hemostat.app.HEAD, "権限", 0, a.side is .Powers, "side/t4", .ShowSide { tab: .Powers })
+    let _ = tab_row(mut f, a, t, 2.0, y, w - 4.0, [
+        TabItem { label: "指摘", count: a.s.findings.len(), on: a.side is .Findings, key: "side/t1", act: .ShowSide { tab: .Findings } }
+        TabItem { label: "要件", count: a.s.clauses.len(), on: a.side is .Contract, key: "side/t5", act: .ShowSide { tab: .Contract } }
+        TabItem { label: "ファイル", on: a.side is .Files, key: "side/t2", act: .ShowSide { tab: .Files } }
+        TabItem { label: "検索", on: a.side is .Search, key: "side/t3", act: .ShowSide { tab: .Search } }
+        TabItem { label: "権限", on: a.side is .Powers, key: "side/t4", act: .ShowSide { tab: .Powers } }
+    ])
     let body = r4(0.0, y + hemostat.app.HEAD, w, r.h - hemostat.app.HEAD)
-    match a.side { .Findings => findings(mut f, a, t, body), .Files => files(mut f, a, t, body), .Search => search(mut f, a, t, body), .Powers => powers(mut f, a, t, body) }
+    match a.side { .Findings => findings(mut f, a, t, body), .Contract => contract(mut f, a, t, body), .Files => files(mut f, a, t, body), .Search => search(mut f, a, t, body), .Powers => powers(mut f, a, t, body) }
 }
 
 fn findings(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R) {
@@ -800,6 +820,7 @@ fn accepted_mark(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App
 
 fn gap_row(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R, g: hemostat.app.Gap, k: u64, c: (u64, u64, u64), y: f32, x0: f32, blood: bool) {
     let lh = hemostat.app.LINE
+    if g.lens is .Some(i) { lens_row(mut f, a, t, r, i, y, x0); return }
     if g.hunk == std.u64.MAX {
         let ls = a.ghost_lines()
         if k + 1 < ls.len() { let _ = f.text(x0, y, lh, ls[k + 1], hemostat.app.CODE, .Mono, t.model.fade(0.75)) }
@@ -857,15 +878,18 @@ fn inspector(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t:
     head(mut f, t, r4(x, y, w, hemostat.app.HEAD))
     let tx = x + 4.0
     let pending = if a.s.current(a.s.selected) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Pending) } else { 0 }
-    tx += tab(mut f, a, t, tx, y, hemostat.app.HEAD, "元の指摘", 0, a.insp is .Finding, "insp/t1", .ShowInsp { tab: .Finding })
-    tx += tab(mut f, a, t, tx, y, hemostat.app.HEAD, "提案", pending, a.insp is .Proposal, "insp/t2", .ShowInsp { tab: .Proposal })
-    let _ = tab(mut f, a, t, tx, y, hemostat.app.HEAD, "質問", 0, a.insp is .Ask, "insp/t3", .ShowInsp { tab: .Ask })
+    let _ = tab_row(mut f, a, t, tx, y, w - 8.0, [
+        TabItem { label: "元の指摘", on: a.insp is .Finding, key: "insp/t1", act: .ShowInsp { tab: .Finding } }
+        TabItem { label: "要件", count: a.s.drafted(a.s.selected).len() + a.s.born(a.s.selected).len(), on: a.insp is .Contract, key: "insp/t4", act: .ShowInsp { tab: .Contract } }
+        TabItem { label: "提案", count: pending, on: a.insp is .Proposal, key: "insp/t2", act: .ShowInsp { tab: .Proposal } }
+        TabItem { label: "質問", on: a.insp is .Ask, key: "insp/t3", act: .ShowInsp { tab: .Ask } }
+    ])
     let foot = if a.insp is .Ask { ask_box(mut f, a, t, r) } else { next_card(mut f, a, t, r) }
     let body = r4(x, y + hemostat.app.HEAD, w, foot - y - hemostat.app.HEAD)
     f.layer(1)
     f.clip = .Some(body)
     let top = body.y + 14.0 - if a.insp is .Ask { std.num.min(a.scroll[2], a.limit[2]) } else { a.scroll[2] }
-    let end = match a.insp { .Finding => finding(mut f, a, t, x + 16.0, top, w - 32.0), .Proposal => proposal(mut f, a, t, x + 16.0, top, w - 32.0), .Ask => talk(mut f, a, t, x + 16.0, top, w - 32.0) }
+    let end = match a.insp { .Finding => finding(mut f, a, t, x + 16.0, top, w - 32.0), .Contract => clauses(mut f, a, t, x + 16.0, top, w - 32.0), .Proposal => proposal(mut f, a, t, x + 16.0, top, w - 32.0), .Ask => talk(mut f, a, t, x + 16.0, top, w - 32.0) }
     let tall = end - top + 30.0
     f.limits[2] = std.num.max(tall - body.h, 0.0)
     bar(mut f, t, body, a.scroll[2], tall)
@@ -877,7 +901,12 @@ fn next_card(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t:
     let auto = a.can_auto()
     let why = if a.auto is .Some(_) { "${f.m.say("自動で進めています。採用と確認は、必ずあなたが選びます。", .Regular)}\n${f.m.say(s.why, .Regular)}" } else if auto { "${f.m.say(s.why, .Regular)}\n${f.m.say("自動で進めると、この指摘、該当するファイル、関係するファイル（最大 4 件）を AI に渡します。", .Regular)}" } else { f.m.say(s.why, .Regular) }
     let ls = f.m.wrap(raw(why), 12.0, .Regular, r.w - 32.0)
-    let h = ls.len().to_f32() * 19.0 + 62.0 + if auto { 38.0 } else { 0.0 }
+    let aside: Option<(str, hemostat.app.Do)> = match s.act {
+        .PickEntrant(_) => .Some(("比較の表を見る", .ShowBottom { tab: .Arena }))
+        .Suggest => .Some(("要件を決めずに進める", .SkipContract)), .TestFor(_) => .Some(("テストを作らずに進める", .SkipContract))
+        .Edit => if a.can(.Compare) { .Some(("修正案を比べる", .Compare)) } else { .None }, _ => .None
+    }
+    let h = ls.len().to_f32() * 19.0 + 62.0 + if auto { 38.0 } else { 0.0 } + if aside is .Some(_) { 34.0 } else { 0.0 }
     let y = r.bottom() - h
     f.fill(r4(r.x, y, r.w, h), t.panel)
     f.fill(r4(r.x, y, r.w, 1.0), t.line)
@@ -892,8 +921,15 @@ fn next_card(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t:
         z += 38.0
     }
     let q = r4(r.x + 16.0, z + 7.0, r.w - 32.0, 32.0)
-    // 判断を待つ変更が見えているときは、どちらも同じ重みで選べるようにする。
-    if s.act is .NextHunk && a.can(.AcceptHere) {
+    if aside is .Some(b) {
+        let u = r4(r.x + 16.0, z + 43.0, r.w - 32.0, 28.0)
+        f.boxed(u, if over(f, a) { t.hover } else { t.panel }, 6.0, t.line, 1.0)
+        ring(mut f, a, t, u, "insp/aside", 6.0)
+        let _ = f.text(u.x + 12.0, u.y, u.h, b.0, 12.0, .Medium, t.soft)
+        f.hit(u, b.1.clone(), "insp/aside", b.0)
+    }
+    // 判断を待つ変更や要件の案が見えているときは、どちらも同じ重みで選べるようにする。
+    if (s.act is .NextHunk || s.act is .ShowInsp(_) && a.insp is .Contract) && a.can(.AcceptHere) {
         let half = (q.w - 8.0) / 2.0
         let both: Vec<(str, str, str, hemostat.app.Do)> = [("採用", "⌘Y", "insp/yes", .AcceptHere), ("却下", "⌘N", "insp/no", .RejectHere)]
         for i in 0..both.len() {
@@ -1028,7 +1064,7 @@ fn proposal(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: 
     if is_test { y = prose(mut f, x, y, w, "回帰テストの案", 15.0, .Bold, t.text) + 4.0 }
     y = origin(mut f, x, y, hemo.session.source_name(a.s.works[c.0].proposals[c.1].source), t.model)
     if recorded { y = prose(mut f, x, y, w, "デモ用に収録した文面です。AI の応答ではありません。", 11.0, .Regular, t.faint) + 4.0 }
-    y = prose(mut f, x, y, w, raw(if a.english() { "“${a.s.works[c.0].proposals[c.1].instruction}”" } else { "「${a.s.works[c.0].proposals[c.1].instruction}」" }), 13.0, .Medium, t.text) + 10.0
+    y = prose(mut f, x, y, w, raw(if a.english() { "“${wish(a, a.s.works[c.0].proposals[c.1].instruction)}”" } else { "「${a.s.works[c.0].proposals[c.1].instruction}」" }), 13.0, .Medium, t.text) + 10.0
     // 変更箇所
     let left = a.s.works[c.0].proposals[c.1].count(.Pending)
     let taken = a.s.works[c.0].proposals[c.1].count(.Accepted)
@@ -1101,6 +1137,7 @@ fn proposal(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: 
                     for s in names { y = prose(mut f, x, y, w, raw(if a.english() { "– ${s}" } else { "・${s}" }), 12.0, .Regular, t.text) }
                     for k in v.cases { if names.contains(k.name) && !k.actual.is_empty() { y = prose(mut f, x, y + 2.0, w, raw("${f.m.say("期待", .Regular)}  ${k.expected}\n${f.m.say("実際", .Regular)}  ${k.actual}"), 11.0, .Mono, t.soft) } }
                 }
+                .Passes if !a.s.works[c.0].proposals[c.1].clause.is_empty() => y = prose(mut f, x, y, w, "いまのコードは、この要件をすでに満たしています。破ったときに失敗することは、まだ確かめていません。", 12.0, .Medium, t.report)
                 .Passes => y = prose(mut f, x, y, w, "指摘を再現できていません。直していないコードでも、このテストは合格します。", 12.0, .Medium, t.bad)
                 .Broken => y = prose(mut f, x, y, w, "このテストは実行できません。", 12.0, .Medium, t.bad)
             }
@@ -1110,6 +1147,8 @@ fn proposal(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: 
         let s = if !(v.check is .Passed) { "型検査が${v.check.label()}でした" } else { "型検査 合格、テスト ${v.count(.Passed)} / ${v.cases.len()} 件合格" }
         y = prose(mut f, x, y, w, s, 12.0, .Medium, if a.verdict is .Some(.Reproduced(_)) { t.soft } else { outcome_ink(t, o) })
         for p in v.problems { y = prose(mut f, x, y, w, "${p.path}:${p.line} ${p.message}", 11.0, .Mono, t.soft) }
+        for k in a.trial_kept { if k.1 is .Broken && !is_test { if a.s.clause(k.0) is .Some(q) { y = prose(mut f, x, y + 2.0, w, raw("✕ ${f.m.say("破れる要件", .Regular)}: ${q.text}"), 12.0, .Medium, t.bad) } } }
+        if !a.trial_kept.is_empty() && !is_test { y = prose(mut f, x, y + 2.0, w, "要件 ${a.trial_kept.count { k => k.1 is .Held }} / ${a.trial_kept.len()} 件を守ることを確かめました", 12.0, .Medium, if a.trial_kept.all({ k => k.1 is .Held }) { t.good } else { t.soft }) }
         y = prose(mut f, x, y + 2.0, w, "修正後の検証としては記録しません。", 11.0, .Regular, t.faint) + 12.0
     }
     // 要件の増減
@@ -1285,23 +1324,30 @@ fn bottom(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: he
     let x = r.x + 4.0
     let n: u64 = 0
     for d in a.lsp.diags { n += d.items.len() }
-    x += tab(mut f, a, t, x, r.y, hemostat.app.HEAD, "検証", 0, a.bottom is .Verify, "bot/t1", .ShowBottom { tab: .Verify })
-    x += tab(mut f, a, t, x, r.y, hemostat.app.HEAD, "コンパイラの診断", n, a.bottom is .Problems, "bot/t2", .ShowBottom { tab: .Problems })
-    x += tab(mut f, a, t, x, r.y, hemostat.app.HEAD, "記録", 0, a.bottom is .History, "bot/t3", .ShowBottom { tab: .History })
+    let entries = if a.s.peek(a.s.selected) is .Some(w) { a.s.works[w].arena.len() } else { 0 }
+    x = tab_row(mut f, a, t, x, r.y, r.w - 120.0, [
+        TabItem { label: "検証", on: a.bottom is .Verify, key: "bot/t1", act: .ShowBottom { tab: .Verify } }
+        TabItem { label: "修正案の比較", count: entries, on: a.bottom is .Arena, key: "bot/t4", act: .ShowBottom { tab: .Arena } }
+        TabItem { label: "コンパイラの診断", count: n, on: a.bottom is .Problems, key: "bot/t2", act: .ShowBottom { tab: .Problems } }
+        TabItem { label: "記録", on: a.bottom is .History, key: "bot/t3", act: .ShowBottom { tab: .History } }
+    ])
     let bx = r.right() - 10.0
-    if a.job is .Some(_) { let w = button_width(f.m, "停止", ""); bx -= w; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "停止", "", "bot/stop", .Stop, .Plain) } }
+    if a.job is .Some(_) || a.race is .Some(_) { let w = button_width(f.m, "停止", ""); bx -= w; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "停止", "", "bot/stop", .Stop, .Plain) } }
     else if !a.s.selected.is_empty() && a.bottom is .Verify {
         let had = if a.s.peek(a.s.selected) is .Some(w) { a.s.works[w].before is .Some(_) } else { false }
         let s = if had { "修正後を検証" } else { "修正前を確認" }
         bx -= button_width(f.m, s, "")
         if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, s, "", "bot/run", .Verify, .Plain) }
         if had { bx -= button_width(f.m, "修正前を測り直す", "") + 6.0; if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "修正前を測り直す", "", "bot/before", .VerifyBefore, .Ghost) } }
+    } else if a.bottom is .Arena && entries > 0 && a.can(.Compare) {
+        bx -= button_width(f.m, "比べ直す", "")
+        if bx > x { let _ = button(mut f, a, t, bx, r.y + 7.0, 24.0, "比べ直す", "", "bot/again", .Compare, .Plain) }
     }
     let body = r4(r.x, r.y + hemostat.app.HEAD, r.w, r.h - hemostat.app.HEAD)
     f.layer(1)
     f.clip = .Some(body)
     let top = body.y + 12.0 - a.scroll[3]
-    let end = match a.bottom { .Verify => checks(mut f, a, t, r.x + 16.0, top, r.w - 32.0), .Problems => problems(mut f, a, t, r.x + 16.0, top, r.w - 32.0), .History => history(mut f, a, t, r.x + 16.0, top, r.w - 32.0) }
+    let end = match a.bottom { .Verify => checks(mut f, a, t, r.x + 16.0, top, r.w - 32.0), .Arena => arena(mut f, a, t, r.x + 16.0, top, r.w - 32.0), .Problems => problems(mut f, a, t, r.x + 16.0, top, r.w - 32.0), .History => history(mut f, a, t, r.x + 16.0, top, r.w - 32.0) }
     let tall = end - top + 26.0
     f.limits[3] = std.num.max(tall - body.h, 0.0)
     bar(mut f, t, body, a.scroll[3], tall)
@@ -1539,6 +1585,7 @@ fn modal(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hem
         .None => {}
         .Pick { list } => picker(mut f, a, t, list)
         .Prompt => prompt(mut f, a, t)
+        .Clause => clause_prompt(mut f, a, t)
         .Find => find(mut f, a, t)
         .Trust => trust(mut f, a, t)
         .Settings => settings(mut f, a, t)
@@ -1553,7 +1600,7 @@ fn picker(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: he
     let w = std.num.min(620.0, a.w - 40.0)
     let r = r4((a.w - w) / 2.0, 70.0, w, 58.0 + std.num.max(shown, 1).to_f32() * 34.0)
     sheet(mut f, t, r)
-    let hint = match list { .Files => "ファイル名、または :行番号", .Commands => "操作を探す", .Symbols => "関数や型の名前" }
+    let hint = match list { .Files => "ファイル名、または :行番号", .Commands => "操作を探す", .Symbols => "関数や型の名前", .Tests => "テストの名前" }
     field(mut f, a, t, r4(r.x + 8.0, r.y + 8.0, r.w - 16.0, 34.0), a.field, hint, "modal/field", true, t.ring)
     let body = r4(r.x, r.y + 50.0, r.w, shown.to_f32() * 34.0)
     if a.choices.is_empty() { let _ = f.text(r.x + 18.0, body.y, 34.0, if list is .Symbols && !a.lsp.ready { "解析サーバーの準備ができると使えます" } else { "一致するものはありません" }, 12.0, .Regular, t.soft); return }

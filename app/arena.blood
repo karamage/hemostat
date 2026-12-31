@@ -1,0 +1,162 @@
+/// 修正案の比較。方針ごとに案を受け取り、それぞれを別の写しで検査する。文書は、案を選ぶまで変えない。
+namespace hemostat.app
+
+/// 依頼と返答の控え。型検査に通らなかった案を、1 回だけ直させるために使う。
+pub struct Tried { pub id: u64, pub ask: hemo.ai.Ask, pub raw: str, pub round: u64 }
+pub struct Race { pub key: str, pub left: Vec<hemo.arena.Plan> = [], pub job: Option<Job> = .None, pub running: u64 = 0, pub tried: Vec<Tried> = [], pub plan: Option<hemo.arena.Plan> = .None }
+
+pub fn App.can_compare(a: App) -> bool {
+    a.race is .None && a.talk is .None && !a.s.selected.is_empty() && a.reported_file() is .Some(_) && (a.model_ready() || a.set.engine is .Off && a.demo_ready())
+}
+
+fn App.compare(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    if a.race is .Some(_) { a.act(.ShowBottom { tab: .Arena }); return }
+    if a.s.selected.is_empty() { a.say("直す指摘を選んでください", .Info); return }
+    if a.talk is .Some(_) { a.say("前の依頼を処理しています。「停止」で止められます", .Info); return }
+    if !a.s.trusted { a.open_modal(.Trust); return }
+    if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。scripts/setup.sh で導入してから、Hemostat を開き直してください", .Bad); return }
+    let key = a.s.selected.clone()
+    if a.set.engine is .Off {
+        if !a.demo_ready() { a.say("修正案を比べるには AI の設定が必要です。「設定」で選べます", .Info); return }
+        let cs = hemo.demo.candidates(a.s) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+        a.s.clear_arena(key)
+        for c in cs {
+            let _: u64 = a.s.enter(key, c.plan, .Recorded, c.reason, c.assumptions, [hemo.session.NewFile { path: "src/log.blood", text: c.text.clone() }]) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+        }
+        a.race = .Some(Race { key: key.clone() })
+    } else {
+        if !a.face() { return }
+        a.s.clear_arena(key)
+        a.race = .Some(Race { key: key.clone(), left: [p for p in hemo.arena.PLANS] })
+    }
+    a.entrant = 0
+    a.bottom = .Arena
+    a.bottom_open = true
+    a.scroll[3] = 0.0
+    a.run_race()
+    a.later()
+}
+
+/// 待っているものがなければ、次の依頼と次の検査を始める。依頼と検査は並行して進む。
+fn App.run_race(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(r) = a.race else { return }
+    let key = r.key.clone()
+    a.dirty = true
+    if r.left.len() > 0 && a.talk is .None {
+        let plan = r.left[0]
+        if a.race.take() is .Some(q0) { let q = move q0; let _ = q.left.try_remove(0); a.race = .Some(move q) }
+        a.request_entry(key, plan)
+    }
+    let busy = if a.race is .Some(q) { q.job is .Some(_) } else { true }
+    if !busy {
+        let next: Option<u64> = .None
+        if a.s.peek(key) is .Some(w) { for e in a.s.works[w].arena { if e.waiting() { next = .Some(e.id); break } } }
+        if next is .Some(id) {
+            let plan = a.s.stage(key, id) catch { hemo.session.Failed { message } => { a.race = .None; a.say(message.clone(), .Bad); return } }
+            let j = a.start_check(move plan)
+            if a.race.take() is .Some(q0) { let q = move q0; q.job = .Some(move j); q.running = id; a.race = .Some(move q) }
+            return
+        }
+        let done = if a.race is .Some(q) { q.left.is_empty() && q.plan is .None } else { false }
+        if done { a.race = .None; a.race_done(key) }
+    }
+}
+priv fn App.race_done(mut a: App, key: str) needs { std.sys.Fs } {
+    a.mark_race(key)
+    let .Some(w) = a.s.peek(key) else { return }
+    let n = a.s.works[w].arena.len()
+    let ok = a.s.works[w].arena.count { e => e.clean() }
+    let wait = a.s.works[w].arena.count { e => e.stopped() }
+    if a.entrant == 0 { if hemo.arena.least(a.s.works[w].arena) is .Some(id) { a.entrant = id } else if n > 0 { a.entrant = a.s.works[w].arena[0].id } }
+    a.say(if wait > 0 { "${n} 案のうち ${wait} 案は、新しい権限を求めるため動かしていません。中身を読んで選んでください" } else { "${n} 案を比べました。${ok} 案が検査に通り、要件を破りませんでした" }, if ok > 0 { .Good } else { .Info })
+    a.later()
+}
+/// 比べた後にコードが変わったかを控える。描画のたびに全ファイルを読まないため。
+fn App.mark_race(mut a: App, key: str) needs { std.sys.Fs } {
+    let any = if a.s.peek(key) is .Some(w) { !a.s.works[w].arena.is_empty() } else { false }
+    a.seen = if any { a.s.now_seen() } else { "" }
+}
+
+priv fn App.request_entry(mut a: App, key: str, plan: hemo.arena.Plan) needs { std.sys.Fs, std.sys.Clock } {
+    let text = if a.english() { "Repair this finding and pass the regression tests" } else { "回帰テストが通るように、この指摘を直す" }
+    let from: Option<hemo.finding.Location> = if a.reported_file() is .Some(k) { .Some(a.s.locations(key)[k].clone()) } else { .None }
+    let ask: Option<hemo.ai.Ask> = if from is .Some(l) { if a.face_of(l.file) { a.ask_for(text, .Related) } else { .None } } else { .None }
+    let .Some(k0) = ask else { a.s.enter_failed(key, plan, .Model { name: a.model_name() }, "報告された位置を開けませんでした"); return }
+    let k = k0.clone()
+    k.plan = plan.brief()
+    let p = hemo.ai.prompt(k)
+    if a.send(p, .Race, move k, 0) { if a.race.take() is .Some(q0) { let q = move q0; q.plan = .Some(plan); a.race = .Some(move q) } }
+    else { a.race = .None }
+}
+pub fn App.model_name(a: App) -> str { if a.set.engine is .Local { a.set.model.clone() } else { a.set.command.split(" ")[0].clone() } }
+
+/// 案の返答を検査して、比較に加える。
+fn App.entered(mut a: App, move t: Talk, end: hemo.verify.End) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(r) = a.race else { return }
+    let key = r.key.clone()
+    let plan = r.plan ?? .Smallest
+    if a.race.take() is .Some(q0) { let q = move q0; q.plan = .None; a.race = .Some(move q) }
+    let raw = std.text.from_utf8_lossy(t.out.view_of())
+    let source: hemo.propose.Source = .Model { name: a.model_name() }
+    let ok = if end is .Exit { code } { code == 0u8 } else { false }
+    let why = ""
+    if !ok { why = if end is .TimedOut { "応答が 5 分以内に終わりませんでした" } else { "モデルが途中で終了しました" } }
+    else {
+        let now: Vec<hemo.ai.Part> = []
+        for p in t.ask.parts { if a.s.text_of(p.path) is .Some(x) { now.push(hemo.ai.Part { path: p.path.clone(), text: x.replace("\r\n", "\n") }) } }
+        if hemo.ai.moved(t.ask, now) is .Some(path) { why = "依頼した後に ${path} が編集されました" }
+        else {
+            let got = try hemo.ai.resolve(t.ask, raw)
+            match got {
+                .Ok(g) => {
+                    let files = [hemo.session.NewFile { path: f.path.clone(), text: f.text.clone() } for f in g.files]
+                    let id: Result<u64, hemo.session.Failed> = try a.s.enter(key, plan, source, g.reason, g.assumptions, files)
+                    match id { .Ok(n) => { if a.race.take() is .Some(q0) { let q = move q0; q.tried.push(Tried { id: n, ask: t.ask.clone(), raw: raw.clone(), round: t.round }); a.race = .Some(move q) } }, .Err(e) => why = e.message.clone() }
+                }
+                .Err(e) => why = e.message.clone()
+            }
+        }
+    }
+    if !why.is_empty() { a.s.enter_failed(key, plan, source, why) }
+    a.run_race()
+}
+
+/// 1 案の検査が終わった。型検査に通らなかった案だけは、エラーを添えて 1 回直させる。
+fn App.raced(mut a: App, move j: Job) needs { std.sys.Fs, std.sys.Clock } {
+    j.result.ms = a.now - std.num.min(j.since, a.now)
+    let .Some(r) = a.race else { hemo.session.drop_dir(j.plan.dir); return }
+    let key = r.key.clone()
+    let id = r.running
+    a.s.measured(key, id, j.plan, j.result.clone())
+    hemo.session.drop_dir(j.plan.dir)
+    let again: Option<(hemo.ai.Ask, str)> = .None
+    for t in r.tried { if t.id == id && t.round == 0 && j.result.check is .Failed { again = .Some((t.ask.clone(), t.raw.clone())) } }
+    if again is .Some(x) && a.talk is .None {
+        let plan: hemo.arena.Plan = .Smallest
+        if a.s.entry(key, id) is .Some(e) { plan = a.s.works[e.0].arena[e.1].plan }
+        let p = hemo.ai.repair_prompt(hemo.ai.prompt(x.0), x.1, hemo.ai.explain(j.result))
+        if a.send(p, .Race, x.0.clone(), 1) {
+            if a.s.entry(key, id) is .Some(e) { let _ = a.s.works[e.0].arena.try_remove(e.1) }
+            if a.race.take() is .Some(q0) { let q = move q0; q.plan = .Some(plan); a.race = .Some(move q) }
+        }
+    }
+    a.run_race()
+}
+
+/// 新しい権限を求める案を、人が中身を読んだうえで動かす。
+fn App.allow_entry(mut a: App, id: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let key = a.s.selected.clone()
+    let .Some(e) = a.s.entry(key, id) else { return }
+    if a.race is .Some(r) { if r.key != key { a.say("別の指摘の案を比べています。終わるまで待ってください", .Info); return } }
+    a.s.works[e.0].arena[e.1].allowed = true
+    if a.race is .None { a.race = .Some(Race { key: move key }) }
+    a.run_race()
+}
+fn App.pick_entry(mut a: App, id: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let key = a.s.selected.clone()
+    a.s.pick_entry(key, id) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    a.proposed()
+}
+fn App.stop_race(mut a: App) needs { std.sys.Fs } {
+    if a.race.take() is .Some(r0) { let r = move r0; if r.job.take() is .Some(j) { a.out.push(.Stop { id: j.id }); hemo.session.drop_dir(j.plan.dir) } }
+}

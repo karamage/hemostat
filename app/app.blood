@@ -1,13 +1,13 @@
 /// アプリの状態と、すべての操作。ウィンドウ、子プロセス、クリップボードには直接触れず、`Effect` として依頼する。
 namespace hemostat.app
 
-@derive(Copy, Eq, Show) pub enum Side { Findings, Files, Search, Powers }
-@derive(Copy, Eq, Show) pub enum Insp { Finding, Proposal, Ask }
-@derive(Copy, Eq, Show) pub enum Bottom { Verify, Problems, History }
+@derive(Copy, Eq, Show) pub enum Side { Findings, Contract, Files, Search, Powers }
+@derive(Copy, Eq, Show) pub enum Insp { Finding, Contract, Proposal, Ask }
+@derive(Copy, Eq, Show) pub enum Bottom { Verify, Arena, Problems, History }
 /// 文字とキーを受け取る場所。
 @derive(Copy, Eq, Show) pub enum Focus { Editor, Side, Inspector, Bottom, Search, Ask, Modal }
-@derive(Copy, Eq, Show) pub enum List { Files, Commands, Symbols }
-@derive(Copy, Eq, Show) pub enum Modal { None, Pick { list: List }, Prompt, Find, Trust, Settings, Similar, Keys }
+@derive(Copy, Eq, Show) pub enum List { Files, Commands, Symbols, Tests }
+@derive(Copy, Eq, Show) pub enum Modal { None, Pick { list: List }, Prompt, Clause, Find, Trust, Settings, Similar, Keys }
 @derive(Copy, Eq, Show) pub enum Tone { Info, Good, Bad }
 @derive(Copy, Eq, Show, std.Json) pub enum Engine { Off, Local, Command }
 
@@ -45,6 +45,7 @@ namespace hemostat.app
     Confirm
     Export
     Save
+    SaveAll
     Edit
     Ask
     Send
@@ -55,6 +56,30 @@ namespace hemostat.app
     Auto
     MakeTest
     TryOut
+    /// 要件の案を作る、自分で書く、書いたものを加える
+    Suggest
+    WriteClause
+    KeepClause
+    /// 要件の案の採否
+    Adopt { id: str }
+    Drop { id: str }
+    AdoptAll
+    Retire { id: str }
+    Clause { id: str }
+    TestFor { id: str }
+    Tie { id: str, path: str, name: str, on: bool }
+    CheckContract
+    Inscribe
+    SkipContract
+    /// 修正案の比較
+    Compare
+    Entrant { id: u64 }
+    PickEntrant { id: u64 }
+    AllowEntrant { id: u64 }
+    /// 関数の上の注釈
+    LensRange
+    TestsOf { name: str }
+    Reported { key: str }
     UseAnswer { index: u64 }
     PickFile
     PickCommand
@@ -128,10 +153,12 @@ pub struct Pre { pub text: str = "", pub from: u64 = 0, pub to: u64 = 0 }
     pub command: str = ""
     /// 外部コマンドへコードを渡すことへの明示的な同意
     pub consent: bool = false
+    /// 関数の上に、権限、テスト、指摘、要件を示す範囲
+    pub lens: hemo.lens.Range = .Related
 }
 
 pub struct Job { pub id: u64, pub plan: hemo.session.Plan, pub result: hemo.verify.Result, pub testing: bool = false, pub since: u64, pub out: Vec<u8> = [], pub err: Vec<u8> = [] }
-@derive(Copy, Eq, Show) pub enum Purpose { Edit, Ask, Complete }
+@derive(Copy, Eq, Show) pub enum Purpose { Edit, Ask, Complete, Race }
 pub struct Talk { pub id: u64, pub purpose: Purpose, pub key: str, pub ask: hemo.ai.Ask, pub out: Vec<u8> = [], pub err: Vec<u8> = [], pub since: u64, pub round: u64 = 0 }
 pub struct Ghost { pub path: str, pub rev: u64, pub at: hemo.text.Pos, pub lines: Vec<str> }
 pub struct Last { pub ask: hemo.ai.Ask, pub raw: str, pub round: u64, pub proposal: u64 }
@@ -223,6 +250,18 @@ pub struct App {
     /// 提案が新しく触れようとしている先。空でなければ、人が許すまで試さない
     pub held: Vec<str> = []
     pub auto: Option<Auto> = .None
+    /// 選んでいる要件と、提案を写しで試したときの要件ごとの判定
+    pub clause: str = ""
+    pub trial_kept: Vec<(str, hemo.contract.Verdict)> = []
+    /// 修正案の比較。`entrant` は中身を見ている案、`seen` は比べた後のコード全体の指紋
+    pub race: Option<Race> = .None
+    pub entrant: u64 = 0
+    pub seen: str = ""
+    /// 関数の上の注釈と、作ったときの内容
+    pub lens: Vec<hemo.lens.Note> = []
+    pub glass: Option<Lens> = .None
+    /// 一覧から選ばせるときの、絞り込む前の候補
+    pub listing: Vec<Choice> = []
     /// 選択中の指摘を含む関数と、その呼び出し元。`None` は「まだ分からない」
     pub reach_name: str = ""
     pub reach: Option<hemo.map.Reach> = .None
@@ -346,7 +385,7 @@ pub fn App.banner(a: App) -> Option<u64> {
 }
 
 /// 提案の新しい行など、文書にない行を差し込む場所。
-@derive(Copy) pub struct Gap { pub at: u64, pub rows: u64, pub hunk: u64, pub bar: bool }
+@derive(Copy) pub struct Gap { pub at: u64, pub rows: u64, pub hunk: u64, pub bar: bool, pub lens: Option<u64> = .None }
 
 pub fn App.file_change(a: App, path: str) -> Option<(u64, u64, u64)> {
     let .Some(c) = a.s.current(a.s.selected) else { return .None }
@@ -360,7 +399,7 @@ pub fn App.gaps(a: App) -> Vec<Gap> {
     let .Some(i) = a.buf() else { return move out }
     let ghost = a.ghost_lines()
     if ghost.len() > 1 { out.push(Gap { at: a.s.open[i].doc.sel.caret.line + 1, rows: ghost.len() - 1, hunk: std.u64.MAX, bar: false }) }
-    let .Some(f) = a.file_change(a.s.open[i].path) else { return move out }
+    let .Some(f) = a.file_change(a.s.open[i].path) else { a.lens_rows(mut out); return move out }
     let k: u64 = 0
     for h in a.s.works[f.0].proposals[f.1].files[f.2].hunks {
         if h.state is .Pending {
@@ -374,7 +413,20 @@ pub fn App.gaps(a: App) -> Vec<Gap> {
         k += 1
     }
     if ghost.len() > 1 { out.sort_by { x, y => if x.at < y.at { .Less } else if x.at > y.at { .Greater } else { .Equal } } }
+    a.lens_rows(mut out)
     move out
+}
+/// 関数の注釈を、宣言の行の上に差し込む。同じ場所に変更の見出しがあれば、その手前に置く。
+priv fn App.lens_rows(a: App, mut out: Vec<Gap>) {
+    let n = a.lens.len()
+    while n > 0 {
+        n -= 1
+        let at = a.lens[n].line
+        let i = out.len()
+        while i > 0 && (out[i - 1].at > at || out[i - 1].at == at && out[i - 1].bar && !(i < out.len() && out[i].at == at && !out[i].bar && out[i].hunk == out[i - 1].hunk)) { i -= 1 }
+        // 位置は 0 から長さまでなので、失敗しない。
+        out.insert(i, Gap { at, rows: 1, hunk: 0, bar: false, lens: .Some(n) }) catch { _ => {} }
+    }
 }
 
 /// 行の上端（文書座標）。`after` のときは、その行の前に差し込んだ行も数える。
@@ -460,13 +512,14 @@ pub fn App.goto(mut a: App, path: str, line: u64, col: u64) -> bool needs { std.
 /// 指摘を選び、報告された行を選択する。
 pub fn App.go_finding(mut a: App, key: str) needs { std.sys.Fs, std.sys.Clock } {
     if a.s.finding(key) is .None { return }
-    if a.s.selected != key { a.scroll[1] = 0.0; a.scroll[2] = 0.0; a.trial_result = .None; a.verdict = .None; a.held.clear() }
+    if a.s.selected != key { a.scroll[1] = 0.0; a.scroll[2] = 0.0; a.clause = ""; a.trial_kept.clear(); a.entrant = 0; a.trial_result = .None; a.verdict = .None; a.held.clear() }
     a.s.selected = key.clone()
     a.hunk = (0, 0)
     a.derived = false
     a.go_location(0)
     a.look_up()
     a.refresh_fresh()
+    a.mark_race(key)
     a.later()
 }
 
@@ -518,6 +571,7 @@ pub fn App.prepare(mut a: App) needs { std.sys.Fs } {
         let c = a.s.open[i].doc.sel.caret
         if a.braces.rev != rev + 1 || a.braces.at != c { a.braces = Braces { rev: rev + 1, at: c, both: hemostat.input.partner(a.s.open[i].doc, a.inside.2, a.s.open[i].path.ends_with(".blood")) } }
     }
+    a.relens()
     if a.derived { return }
     a.derived = true
     a.effect = a.effects()
@@ -544,7 +598,7 @@ pub fn App.tick(mut a: App, now: u64) -> u64 needs { std.sys.Fs, std.sys.Clock }
     let wait: u64 = 1000
     if a.toast is .Some(t) { if now >= t.until { a.toast = .None; a.dirty = true } else { wait = std.num.min(wait, t.until - now) } }
     if a.recheck_at is .Some(t) {
-        if now >= t { a.recheck_at = .None; if a.s.recheck() { a.say("検証後にコードが変わったため、確認済みの指摘を要再確認に戻しました", .Info) }; a.refresh_fresh(); if a.side is .Powers && a.side_open && a.s.files.len() <= 300 { a.survey() }; a.dirty = true }
+        if now >= t { a.recheck_at = .None; if a.s.recheck() { a.say("検証後にコードが変わったため、確認済みの指摘を要再確認に戻しました", .Info) }; a.refresh_fresh(); a.relearn(); a.mark_race(a.s.selected.clone()); if a.side is .Powers && a.side_open && a.s.files.len() <= 300 { a.survey() }; a.dirty = true }
         else { wait = std.num.min(wait, t - now) }
     }
     if a.sync_at is .Some(t) { if now >= t { a.sync_at = .None; a.sync_lsp() } else { wait = std.num.min(wait, t - now) } }
@@ -556,11 +610,11 @@ pub fn App.tick(mut a: App, now: u64) -> u64 needs { std.sys.Fs, std.sys.Clock }
         if now >= a.blink_at { a.blink = !a.blink; a.blink_at = now + 530; a.dirty = true }
         wait = std.num.min(wait, a.blink_at - now)
     }
-    if a.job is .Some(_) || a.talk is .Some(_) || a.trial is .Some(_) { wait = std.num.min(wait, 100); a.dirty = true }
+    if a.job is .Some(_) || a.talk is .Some(_) || a.trial is .Some(_) || a.race is .Some(_) { wait = std.num.min(wait, 100); a.dirty = true }
     std.num.max(wait, 1)
 }
 pub fn App.typing(a: App) -> bool { match a.focus { .Editor => a.buf() is .Some(_), .Search => true, .Ask => true, .Modal => a.has_field(), _ => false } }
-pub fn App.has_field(a: App) -> bool { match a.modal { .Pick(_) => true, .Prompt => true, .Find => true, .Settings => !(a.set.engine is .Off), _ => false } }
+pub fn App.has_field(a: App) -> bool { match a.modal { .Pick(_) => true, .Prompt => true, .Clause => true, .Find => true, .Settings => !(a.set.engine is .Off), _ => false } }
 priv fn App.awake(mut a: App) { a.blink = true; a.blink_at = a.now + 530; a.dirty = true }
 
 pub fn App.persist(mut a: App) needs { std.sys.Fs } {
@@ -578,6 +632,7 @@ pub fn App.can(a: App, d: Do) -> bool {
     let work = a.s.peek(key)
     let file = a.buf()
     match d {
+        .SaveAll => a.s.open.any { b => b.dirty() }
         .Save => if file is .Some(i) { a.s.open[i].dirty() || a.s.open[i].missing } else { false }
         .CloseHere => file is .Some(_), .Edit => file is .Some(_) && a.talk is .None, .Find => file is .Some(_), .FindNext => file is .Some(_) && !a.query_find().is_empty()
         .Replace => file is .Some(_), .NextSame => file is .Some(_), .AllSame => file is .Some(_), .LineUp => file is .Some(_), .LineDown => file is .Some(_), .CopyUp => file is .Some(_), .CopyDown => file is .Some(_), .DropLine => file is .Some(_)
@@ -585,7 +640,9 @@ pub fn App.can(a: App, d: Do) -> bool {
         .Definition => file is .Some(_), .Explain => file is .Some(_), .Continue => file is .Some(_)
         .VerifyBefore => picked && a.job is .None
         .Verify => if work is .Some(w) { picked && a.job is .None && a.s.works[w].before is .Some(_) } else { false }
-        .Stop => a.job is .Some(_) || a.talk is .Some(_) || a.trial is .Some(_)
+        .Stop => a.job is .Some(_) || a.talk is .Some(_) || a.trial is .Some(_) || a.race is .Some(_)
+        .Suggest => a.can_suggest(), .WriteClause => file is .Some(_), .CheckContract => !a.s.clauses.is_empty() && a.job is .None, .Compare => a.can_compare()
+        .Inscribe => !a.s.unwritten("").is_empty()
         .Confirm => {
             let ok = if work is .Some(w) { if a.s.works[w].after is .Some(r) { r.passed() } else { false } } else { false }
             let fresh = if a.fresh is .Some(f) { f.0 == key && f.1 } else { false }
@@ -596,7 +653,7 @@ pub fn App.can(a: App, d: Do) -> bool {
         .MakeTest => picked && a.model_ready() && a.talk is .None && a.reported_file() is .Some(_)
         .TryOut => !a.held.is_empty()
         .Export => picked
-        .AcceptHere => a.here() is .Some(_), .RejectHere => a.here() is .Some(_), .AcceptAll => a.here() is .Some(_)
+        .AcceptHere => a.here() is .Some(_) || a.next_draft() is .Some(_), .RejectHere => a.here() is .Some(_) || a.next_draft() is .Some(_), .AcceptAll => a.here() is .Some(_)
         .NextHunk => !a.hunks().is_empty(), .PrevHunk => !a.hunks().is_empty()
         .RevertAll => if a.s.current(key) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Accepted) > 0 } else { false }
         .Link => picked && file is .Some(_), .Similar => picked
@@ -698,6 +755,13 @@ priv fn App.here(a: App) -> Option<(u64, u64)> {
     .None
 }
 
+/// 要件の案を見ているとき、次に採否を決めるもの。
+pub fn App.next_draft(a: App) -> Option<str> {
+    if !(a.insp is .Contract && a.insp_open) { return .None }
+    let ds = a.s.drafted(a.s.selected)
+    if ds.is_empty() { .None } else { .Some(ds[0].clone()) }
+}
+
 // ---- 検証 ----
 
 fn App.verify(mut a: App, phase0: hemo.session.Phase) needs { std.sys.Fs, std.sys.Clock } {
@@ -745,6 +809,7 @@ priv fn App.advance(mut a: App, mut j: Job, end: hemo.verify.End) -> bool {
 
 priv fn App.finish_job(mut a: App, move j: Job) needs { std.sys.Fs, std.sys.Clock } {
     j.result.ms = a.now - std.num.min(j.since, a.now)
+    if j.plan.phase is .Contract { a.s.record(j.plan, j.result.clone()); if !(j.result.outcome() is .Stopped) { a.contract_done(j.result) }; a.later(); return }
     let o = j.result.outcome()
     let label = if j.plan.phase is .Before { "修正前" } else { "修正後" }
     let failed = j.result.count(.Failed)
@@ -760,10 +825,13 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { std.sys.Fs, std.sys.Cloc
 }
 
 /// 台本から読む、いまの指摘の要約。評価に使う。
-@derive(std.Json) pub struct Summary { pub is_test: bool = false, pub verdict: str = "", pub proven: u64 = 0, pub auto: bool = false, pub proposed: bool, pub round: u64, pub trial: str, pub after: str, pub note: str, pub problems: Vec<str>, pub code: str }
+@derive(std.Json) pub struct Summary { pub clauses: Vec<str> = [], pub arena: Vec<str> = [], pub lens: Vec<str> = [], pub is_test: bool = false, pub verdict: str = "", pub proven: u64 = 0, pub auto: bool = false, pub proposed: bool, pub round: u64, pub trial: str, pub after: str, pub note: str, pub problems: Vec<str>, pub code: str }
 priv fn state_name(r: Option<hemo.verify.Result>) -> str { if r is .Some(x) { if x.passed() { "Passed" } else { x.outcome().label() } } else { "NotRun" } }
 pub fn App.sum_up(a: App) -> Summary {
     let out = Summary { proposed: a.s.current(a.s.selected) is .Some(_), round: 0, trial: state_name(a.trial_result), after: "NotRun", note: "", problems: [], code: "" }
+    for c in a.s.clauses { out.clauses.push("${a.s.stands(c.id).status.label()} ${c.text}") }
+    for n in a.lens { out.lens.push("${n.name}:${n.tests.len()}:${n.findings.len()}:${n.clauses.len()}") }
+    if a.s.peek(a.s.selected) is .Some(w) { for e in a.s.works[w].arena { out.arena.push("${e.plan.label()}:${state_name(e.result)}:+${e.added}-${e.removed}:${e.kept.len()}/${e.broken.len()}${if e.stopped() { ":Held" } else { "" }}${if e.failed.is_empty() { "" } else { ":${e.failed}" }}") } }
     if a.last is .Some(l) { out.round = l.round }
     out.auto = a.auto is .Some(_)
     out.proven = a.s.proven(a.s.selected).len()
@@ -782,6 +850,8 @@ pub fn App.output(mut a: App, id: u64, bytes: [u8], err: bool) needs { std.sys.F
     if a.lsp.id == id && id != 0 { if !err { a.read_lsp(bytes) }; return }
     if a.job is .Some(j) { if j.id == id { let x = a.job.take(); if move x is .Some(k) { keep(mut k.out, mut k.err, bytes, err); a.job = .Some(move k) }; return } }
     if a.trial is .Some(j) { if j.id == id { let x = a.trial.take(); if move x is .Some(k) { keep(mut k.out, mut k.err, bytes, err); a.trial = .Some(move k) }; return } }
+    let racing = if a.race is .Some(z) { if z.job is .Some(j) { j.id == id } else { false } } else { false }
+    if racing { if a.race.take() is .Some(z0) { let z = move z0; if z.job.take() is .Some(k0) { let k = move k0; keep(mut k.out, mut k.err, bytes, err); z.job = .Some(move k) }; a.race = .Some(move z) }; return }
     if a.look is .Some(j) { if j.id == id { let x = a.look.take(); if move x is .Some(k) { let junk: Vec<u8> = []; keep(mut k.out, mut junk, bytes, err); a.look = .Some(move k) }; return } }
     if a.comp is .Some(j) { if j.id == id { let x = a.comp.take(); if move x is .Some(k) { keep(mut k.out, mut k.err, bytes, err); a.comp = .Some(move k) }; return } }
     if a.talk is .Some(j) { if j.id == id { let x = a.talk.take(); if move x is .Some(k) { keep(mut k.out, mut k.err, bytes, err); a.talk = .Some(move k) }; a.dirty = true } }
@@ -802,7 +872,17 @@ pub fn App.exited(mut a: App, id: u64, end: hemo.verify.End) needs { std.sys.Fs,
     if trial {
         if a.trial.take() is .Some(j0) {
             let j = move j0
-            if a.advance(mut j, end) { hemo.session.drop_dir(j.plan.dir); a.trial_done(j.result); a.drive() } else { a.trial = .Some(move j) }
+            if a.advance(mut j, end) { hemo.session.drop_dir(j.plan.dir); a.trial_kept = a.s.judged(j.plan, j.result); a.trial_done(j.result); a.drive() } else { a.trial = .Some(move j) }
+        }
+        return
+    }
+    let racing = if a.race is .Some(z) { if z.job is .Some(j) { j.id == id } else { false } } else { false }
+    if racing {
+        let got: Option<Job> = .None
+        if a.race.take() is .Some(z0) { let z = move z0; got = z.job.take(); a.race = .Some(move z) }
+        if move got is .Some(j0) {
+            let j = move j0
+            if a.advance(mut j, end) { a.raced(move j) } else if a.race.take() is .Some(z0) { let z = move z0; z.job = .Some(move j); a.race = .Some(move z) }
         }
         return
     }
@@ -811,12 +891,18 @@ pub fn App.exited(mut a: App, id: u64, end: hemo.verify.End) needs { std.sys.Fs,
     let comp = if a.comp is .Some(t) { t.id == id } else { false }
     if comp { if a.comp.take() is .Some(t) { a.completed(move t, end) }; return }
     let talk = if a.talk is .Some(t) { t.id == id } else { false }
-    if talk { if a.talk.take() is .Some(t) { a.answered(move t, end); a.drive() } }
+    if talk { if a.talk.take() is .Some(t) { if t.purpose is .Race { a.entered(move t, end) } else { a.answered(move t, end); a.drive() } } }
 }
 
 priv fn App.stop(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
     a.auto = .None
     if a.job is .Some(j) { a.out.push(.Stop { id: j.id }); return }
+    if a.race is .Some(_) {
+        a.stop_race()
+        if a.talk.take() is .Some(t) { a.out.push(.Stop { id: t.id }) }
+        a.say("比較を止めました。終わった案の結果は残っています", .Info)
+        return
+    }
     if a.talk.take() is .Some(t) { a.out.push(.Stop { id: t.id }); a.say("依頼を取り消しました。コードは変えていません", .Info); return }
     a.stop_trial()
 }
@@ -830,7 +916,7 @@ pub fn App.engine_name(a: App) -> str {
         .Command => "外部コマンド: ${a.set.command.split(" ")[0]}"
     }
 }
-priv fn App.demo_ready(a: App) -> bool { hemo.demo.is_demo(a.s) }
+pub fn App.demo_ready(a: App) -> bool { hemo.demo.is_demo(a.s) }
 
 /// AI に渡す内容。画面の「渡す範囲」と必ず同じものを使う。
 pub fn App.ask_for(a: App, instruction: str, scope: hemo.ai.Scope) -> Option<hemo.ai.Ask> needs { std.sys.Fs } {
@@ -860,6 +946,7 @@ pub fn App.ask_for(a: App, instruction: str, scope: hemo.ai.Scope) -> Option<hem
         let r = if a.s.works[w].after is .Some(_) { a.s.works[w].after.clone() } else { a.s.works[w].before.clone() }
         if r is .Some(v) { k.problems = hemo.ai.explain(v) }
     }
+    for c in a.s.clauses { if k.contract.len() < 20 && k.parts.any({ p => p.path == c.path }) { k.contract.push("${c.symbol}: ${c.text}") } }
     .Some(move k)
 }
 
@@ -1005,7 +1092,7 @@ pub fn App.start_lsp(mut a: App) {
     a.out.push(.Run { id, program: a.blood.clone(), args: ["--db".clone(), std.path.join(a.s.area, "lsp-db"), "lsp".clone()], dir: a.s.root.clone(), input: hemo.lsp.initialize(a.s.root), limit_ms: 0, open: true })
 }
 /// 子プロセスの出力をこまめに読むべきか。
-pub fn App.busy(a: App) -> bool { a.job is .Some(_) || a.trial is .Some(_) || a.talk is .Some(_) || a.comp is .Some(_) || a.look is .Some(_) || a.lsp.want_def != 0 || a.now < a.lsp.hot }
+pub fn App.busy(a: App) -> bool { a.job is .Some(_) || a.trial is .Some(_) || a.talk is .Some(_) || a.comp is .Some(_) || a.look is .Some(_) || a.race is .Some(_) || a.lsp.want_def != 0 || a.now < a.lsp.hot }
 priv fn App.lsp_gone(mut a: App) { a.lsp = Lsp { tries: a.lsp.tries, note: "解析サーバーが終了しました" }; a.start_lsp(); a.sync_at = .Some(a.now + 200) }
 priv fn App.tell(mut a: App, text: str) { if a.lsp.id != 0 { a.out.push(.Write { id: a.lsp.id, text: text.clone() }) } }
 
@@ -1207,18 +1294,20 @@ pub fn commands() -> Vec<Cmd> {
         c("修正前を確認", "", .VerifyBefore), c("修正後を検証", "⌘↩", .Verify), c("実行を停止", "⌘.", .Stop)
         c("確認済みにする", "⇧⌘↩", .Confirm), c("記録を書き出す（Markdown と JSON）", "⌘E", .Export)
         c("この指摘を自動で直す", "⌥⌘↩", .Auto), c("回帰テストを作る", "⌥⌘T", .MakeTest)
+        c("要件の案を作る", "⌘R", .Suggest), c("要件を自分で書く", "⌥⌘R", .WriteClause), c("すべての要件を確かめる", "⇧⌘R", .CheckContract), c("要件の合格をプロジェクトに記録", "", .Inscribe), c("要件の一覧", "⌘8", .ShowSide { tab: .Contract }), c("この指摘の要件を表示", "", .ShowInsp { tab: .Contract })
+        c("修正案を比べる", "⌥⌘A", .Compare), c("修正案の比較を表示", "⌘9", .ShowBottom { tab: .Arena })
         c("提案を作る", "⌘K", .Edit), c("選択範囲について質問", "⌘L", .Ask), c("続きを AI に書かせる", "⌥⌘K", .Continue)
         c("次の未判断の変更へ", "⌥⌘↓", .NextHunk), c("前の変更へ", "⌥⌘↑", .PrevHunk), c("この変更を採用", "⌘Y", .AcceptHere), c("この変更を却下", "⌘N", .RejectHere)
         c("残りの変更をすべて採用", "⇧⌘Y", .AcceptAll), c("採用した変更だけを元に戻す", "⌥⌘Z", .RevertAll)
         c("指摘の一覧", "⌘1", .ShowSide { tab: .Findings }), c("ファイルの一覧", "⌘2", .ShowSide { tab: .Files }), c("作業領域を検索", "⇧⌘F", .SearchAll), c("権限の一覧", "⌘7", .ShowSide { tab: .Powers })
         c("元の指摘を表示", "⌘3", .ShowInsp { tab: .Finding }), c("提案を表示", "⌘4", .ShowInsp { tab: .Proposal })
         c("検証結果を表示", "⌘5", .ShowBottom { tab: .Verify }), c("コンパイラの診断を表示", "⌘6", .ShowBottom { tab: .Problems }), c("作業の記録を表示", "", .ShowBottom { tab: .History })
-        c("ファイルを開く", "⌘P", .PickFile), c("シンボルへ移動", "⇧⌘O", .PickSymbol), c("定義へ移動", "⌘B", .Definition), c("型と説明を表示", "⇧⌘B", .Explain), c("このファイル内を検索", "⌘F", .Find), c("次を検索", "⌘G", .FindNext), c("このファイル内を置換", "⌥⌘F", .Replace), c("保存", "⌘S", .Save), c("タブを閉じる", "⌘W", .CloseHere), c("操作を探す", "⇧⌘P", .PickCommand)
+        c("ファイルを開く", "⌘P", .PickFile), c("シンボルへ移動", "⇧⌘O", .PickSymbol), c("定義へ移動", "⌘B", .Definition), c("型と説明を表示", "⇧⌘B", .Explain), c("このファイル内を検索", "⌘F", .Find), c("次を検索", "⌘G", .FindNext), c("このファイル内を置換", "⌥⌘F", .Replace), c("保存", "⌘S", .Save), c("すべて保存", "⌥⌘S", .SaveAll), c("タブを閉じる", "⌘W", .CloseHere), c("操作を探す", "⇧⌘P", .PickCommand)
         c("次の同じ語も選ぶ", "⌘D", .NextSame), c("同じ語をすべて選ぶ", "⇧⌘L", .AllSame), c("行を上へ動かす", "⌥↑", .LineUp), c("行を下へ動かす", "⌥↓", .LineDown), c("行を上に複製", "⌥⇧↑", .CopyUp), c("行を下に複製", "⌥⇧↓", .CopyDown), c("行を削除", "⇧⌘K", .DropLine)
         c("対応する括弧へ", "⇧⌘\\", .Bracket), c("前の場所へ戻る", "⌃-", .Back), c("次の場所へ進む", "⌃⇧-", .Forward)
         c("指摘の位置をいまの選択行に紐付ける", "", .Link), c("位置の紐付けを解除", "", .Unlink), c("似ている指摘を確認", "", .Similar), c("指摘の統合を解除", "", .Split)
         c("診断結果を取り込む（Strix、SARIF）", "⌘I", .Import), c("フォルダを開く", "⌘O", .OpenFolder), c("同梱デモを開く", "", .Demo), c("デモを最初の状態に作り直す", "", .ResetDemo)
-        c("左の欄を開閉", "⌥⌘1", .ToggleSide), c("右の欄を開閉", "⌥⌘2", .ToggleInsp), c("下の欄を開閉", "⌘J", .ToggleBottom), c("明るさを切り替える", "", .Theme), c("英語で表示する（English）", "", .Language)
+        c("左の欄を開閉", "⌥⌘1", .ToggleSide), c("右の欄を開閉", "⌥⌘2", .ToggleInsp), c("下の欄を開閉", "⌘J", .ToggleBottom), c("関数の上の注釈を切り替える", "⇧⌘I", .LensRange), c("明るさを切り替える", "", .Theme), c("英語で表示する（English）", "", .Language)
         c("設定", "⌘,", .Settings), c("復元用の内容を削除", "", .Purge), c("キー操作の一覧", "⇧⌘/", .Keys)
     ]
 }
@@ -1245,6 +1334,7 @@ pub fn App.refill(mut a: App) needs { std.sys.Fs } {
         .Symbols => {
             for y in a.lsp.syms { for x in y.items { all.push(Choice { title: x.name.clone(), detail: "${y.path}:${x.line + 1}", act: .Jump { path: y.path.clone(), line: x.line, col: 0 } }) } }
         }
+        .Tests => { all = a.listing.clone() }
     }
     a.choices = rank(move all, q)
     a.pick = 0
@@ -1399,8 +1489,8 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
         .Accept { file, hunk } => a.decide((file, hunk), .Accept)
         .Reject { file, hunk } => a.decide((file, hunk), .Reject)
         .Revert { file, hunk } => a.decide((file, hunk), .Revert)
-        .AcceptHere => { if a.here() is .Some(h) { a.decide(h, .Accept) } else { a.say("採用できる変更はありません", .Info) } }
-        .RejectHere => { if a.here() is .Some(h) { a.decide(h, .Reject) } else { a.say("未判断の変更はありません", .Info) } }
+        .AcceptHere => { if a.here() is .Some(h) { a.decide(h, .Accept) } else if a.next_draft() is .Some(id) { a.act(.Adopt { id }) } else { a.say("採用できる変更はありません", .Info) } }
+        .RejectHere => { if a.here() is .Some(h) { a.decide(h, .Reject) } else if a.next_draft() is .Some(id) { a.act(.Drop { id }) } else { a.say("未判断の変更はありません", .Info) } }
         .AcceptAll => { for h in a.hunks() { if a.hunk_state(h) == .Some(.Pending) { a.decide(h, .Accept) } } }
         .RevertAll => {
             let key = a.s.selected.clone()
@@ -1420,7 +1510,9 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
         .Confirm => {
             let key = a.s.selected.clone()
             a.s.confirm(key) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); a.refresh_fresh(); return } }
-            a.say("確認済みにしました。「記録を書き出す」で結果を残せます", .Good)
+            let kept = a.s.born(key).len()
+            a.derived = false
+            a.say(if kept > 0 { "確認済みにしました。要件 ${kept} 件は残り、関わるコードが変わると知らせます" } else { "確認済みにしました。「記録を書き出す」で結果を残せます" }, .Good)
             a.persist()
         }
         .Export => {
@@ -1431,6 +1523,7 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
             a.say("${hemo.session.REPORTS}/${std.path.file_name(files[0]) ?? ""} に書き出しました（連絡先や鍵は伏せ字）", .Good)
         }
         .Save => a.save()
+        .SaveAll => a.save_all()
         .Edit => {
             if a.buf() is .None { a.say("編集するファイルを開いてください", .Info); return }
             let demo = a.set.engine is .Off && a.demo_ready()
@@ -1439,11 +1532,39 @@ pub fn App.act(mut a: App, d: Do) needs { std.sys.Fs, std.sys.Clock } {
             if demo { a.field = hemo.text.Doc.new(hemo.demo.INSTRUCTION); a.field.sel = hemo.text.Sel { anchor: hemo.text.Pos {}, caret: a.field.end() } }
         }
         .Ask => a.act(.ShowInsp { tab: .Ask })
-        .Send => { if a.focus is .Ask { a.request_answer() } else { a.request_edit() } }
+        .Send => { if a.focus is .Ask { a.request_answer() } else if a.modal is .Clause { a.keep_clause() } else { a.request_edit() } }
         .Continue => { if a.set.engine is .Off { a.say("続きの補完には AI の設定が必要です。「設定」で選べます", .Info) } else { a.complete() } }
         .Auto => a.begin()
         .MakeTest => a.request_test()
         .TryOut => a.try_out(true)
+        .Suggest => a.request_clauses()
+        .WriteClause => {
+            if a.here_symbol() is .None { a.say("要件を付ける関数の中にカーソルを置いてください", .Info); return }
+            a.open_modal(.Clause)
+            a.back = .Editor
+        }
+        .KeepClause => a.keep_clause()
+        .Adopt { id } => a.on_clause(id, 0)
+        .Retire { id } => a.on_clause(id, 1)
+        .Drop { id } => { a.s.drop_draft(id); a.derived = false; a.later() }
+        .AdoptAll => a.adopt_all()
+        .Clause { id } => a.go_clause(id)
+        .TestFor { id } => a.request_clause_test(id)
+        .Tie { id, path, name, on } => { a.s.tie(id, path, name, on) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }; a.derived = false; a.later() }
+        .CheckContract => a.check_contract()
+        .Inscribe => a.write_proofs()
+        .SkipContract => { let key = a.s.selected.clone(); let w = a.s.work(key); a.s.works[w].skip_contract = true; a.later() }
+        .Compare => a.compare()
+        .Entrant { id } => a.entrant = id
+        .PickEntrant { id } => a.pick_entry(id)
+        .AllowEntrant { id } => a.allow_entry(id)
+        .LensRange => {
+            a.set.lens = match a.set.lens { .Related => .All, .All => .Off, .Off => .Related }
+            a.save_settings()
+            a.say("関数の上の注釈: ${a.set.lens.label()}", .Info)
+        }
+        .TestsOf { name } => a.go_tests(name)
+        .Reported { key } => { if key != a.s.selected { a.go_finding(key) }; a.insp = .Finding; a.insp_open = true; a.fit_panes(false); a.scroll[2] = 0.0; a.later() }
         .UseAnswer { index } => a.use_answer(index)
         .CycleScope => { a.scope = match a.scope { .Selection => .File, .File => .Related, .Related => .Selection } }
         .PickFile => { a.s.files = hemo.paths.list(a.s.root); a.open_modal(.Pick { list: .Files }); a.refill() }
@@ -1532,6 +1653,20 @@ priv fn App.save(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
     let r = a.s.save(i) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
     if r is .Conflict { a.say("保存していません。このファイルは外部でも変更されています", .Bad) }
     else if r is .Done { a.toast = .None; a.look_up(); if a.side is .Powers { a.survey() }; a.out.push(.Announce { text: "保存しました" }) }
+    a.recheck_at = .Some(a.now)
+    a.later()
+}
+/// 編集したファイルをすべて保存する。外部でも変わったものは残し、名前を知らせる。
+priv fn App.save_all(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let n: u64 = 0
+    let left: Vec<str> = []
+    for i in 0..a.s.open.len() {
+        if !a.s.open[i].dirty() { continue }
+        let r = a.s.save(i) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+        if r is .Conflict { left.push(a.s.open[i].path.clone()) } else if r is .Done { n += 1 }
+    }
+    if !left.is_empty() { a.say("外部でも変更されているため、保存していません: ${std.text.join(left, ", ")}", .Bad) }
+    else if n > 0 { a.look_up(); if a.side is .Powers { a.survey() }; a.say("${n} 件のファイルを保存しました", .Good) }
     a.recheck_at = .Some(a.now)
     a.later()
 }
@@ -1674,7 +1809,7 @@ priv fn App.shortcut(mut a: App, k: hemostat.input.Key) -> bool needs { std.sys.
         .Char => match k.ch {
             'p' => if k.shift { .Some(.PickCommand) } else { .Some(.PickFile) }
             'o' => if k.shift { .Some(.PickSymbol) } else { .Some(.OpenFolder) }
-            'k' => if k.alt { .Some(.Continue) } else if k.shift { .Some(.DropLine) } else { .Some(.Edit) }, 't' => if k.alt { .Some(.MakeTest) } else { .None }, 'l' => if k.shift { .Some(.AllSame) } else { .Some(.Ask) }, 'd' => .Some(.NextSame), '\\' => if k.shift { .Some(.Bracket) } else { .None }, '|' => .Some(.Bracket), 's' => .Some(.Save), 'e' => .Some(.Export), 'i' => .Some(.Import), 'j' => .Some(.ToggleBottom)
+            'k' => if k.alt { .Some(.Continue) } else if k.shift { .Some(.DropLine) } else { .Some(.Edit) }, 't' => if k.alt { .Some(.MakeTest) } else { .None }, 'l' => if k.shift { .Some(.AllSame) } else { .Some(.Ask) }, 'd' => .Some(.NextSame), '\\' => if k.shift { .Some(.Bracket) } else { .None }, '|' => .Some(.Bracket), 's' => if k.alt { .Some(.SaveAll) } else { .Some(.Save) }, 'e' => .Some(.Export), 'r' => if k.alt { .Some(.WriteClause) } else if k.shift { .Some(.CheckContract) } else { .Some(.Suggest) }, 'a' => if k.alt { .Some(.Compare) } else { .None }, 'i' => if k.shift { .Some(.LensRange) } else { .Some(.Import) }, 'j' => .Some(.ToggleBottom)
             'b' => if k.shift { .Some(.Explain) } else { .Some(.Definition) }, 'y' => if k.shift { .Some(.AcceptAll) } else { .Some(.AcceptHere) }, 'n' => .Some(.RejectHere)
             'f' => if k.alt { .Some(.Replace) } else if k.shift { .Some(.SearchAll) } else { .Some(.Find) }, 'g' => if k.shift { a.find_in_file(false, true); .Some(.Nothing) } else { .Some(.FindNext) }
             '.' => .Some(.Stop), ',' => .Some(.Settings), '/' => if k.shift { .Some(.Keys) } else { .None }
@@ -1683,7 +1818,7 @@ priv fn App.shortcut(mut a: App, k: hemostat.input.Key) -> bool needs { std.sys.
             '1' => if k.alt { .Some(.ToggleSide) } else { .Some(.ShowSide { tab: .Findings }) }
             '2' => if k.alt { .Some(.ToggleInsp) } else { .Some(.ShowSide { tab: .Files }) }
             '3' => .Some(.ShowInsp { tab: .Finding }), '4' => .Some(.ShowInsp { tab: .Proposal })
-            '7' => .Some(.ShowSide { tab: .Powers }), '5' => .Some(.ShowBottom { tab: .Verify }), '6' => .Some(.ShowBottom { tab: .Problems })
+            '7' => .Some(.ShowSide { tab: .Powers }), '8' => .Some(.ShowSide { tab: .Contract }), '9' => .Some(.ShowBottom { tab: .Arena }), '5' => .Some(.ShowBottom { tab: .Verify }), '6' => .Some(.ShowBottom { tab: .Problems })
             '0' => { a.focus = .Editor; .Some(.Nothing) }
             '[' => if k.shift { a.turn_tab(true); .Some(.Nothing) } else { .None }
             ']' => if k.shift { a.turn_tab(false); .Some(.Nothing) } else { .None }
@@ -1818,6 +1953,7 @@ priv fn App.key_modal(mut a: App, k: hemostat.input.Key, f: hemostat.gfx.Frame<D
                 _ => {}
             }
         }
+        .Clause => { if k.code is .Enter { a.keep_clause(); return } }
         .Prompt => { if k.code is .Enter { a.request_edit(); return }; if k.code is .Tab { a.act(.CycleScope); return } }
         .Find => {
             if a.swapping && k.code is .Tab { a.in_swap = !a.in_swap; return }
@@ -1853,8 +1989,8 @@ priv fn App.key_panel(mut a: App, k: hemostat.input.Key, f: hemostat.gfx.Frame<D
         .Space => a.trigger(f)
         .PgDn => a.scroll_by(f, 240.0)
         .PgUp => a.scroll_by(f, -240.0)
-        .Left => { if a.focus is .Inspector { a.act(.ShowInsp { tab: match a.insp { .Finding => .Finding, .Proposal => .Finding, .Ask => .Proposal } }) } }
-        .Right => { if a.focus is .Inspector { a.act(.ShowInsp { tab: match a.insp { .Finding => .Proposal, .Proposal => .Ask, .Ask => .Ask } }) } }
+        .Left => { if a.focus is .Inspector { a.act(.ShowInsp { tab: match a.insp { .Finding => .Finding, .Contract => .Finding, .Proposal => .Contract, .Ask => .Proposal } }) } }
+        .Right => { if a.focus is .Inspector { a.act(.ShowInsp { tab: match a.insp { .Finding => .Contract, .Contract => .Proposal, .Proposal => .Ask, .Ask => .Ask } }) } }
         _ => {}
     }
 }

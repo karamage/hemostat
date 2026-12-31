@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as t:
         a = time.time()
         subprocess.run([APP, "--script", str(t / "demo.txt")], env={**os.environ, "HEMOSTAT_HOME": str(t / f"demo{i}")}, check=True, timeout=60)
         demo.append(round(time.time() - a, 2))
-r = {"lines": d["lines"], "findings": d["findings"], "typing_ms": spread(d["typing_us"]), "select_ms": spread(d["select_us"]),
+r = {"lines": d["lines"], "findings": d["findings"], "typing_ms": spread(d["typing_us"]), "select_ms": spread(d["select_us"]), "pause_ms": spread(d["pause_us"]),
      "demo_script_s": {"runs": demo, "median": statistics.median(demo)}, "machine": f"{MODEL} macOS {platform.mac_ver()[0]}"}
 ok = d["lines"] >= 9990 and d["findings"] == 1000 and r["typing_ms"]["n"] == 200 and r["typing_ms"]["p95"] <= 32 and r["select_ms"]["max"] <= 100
 print(json.dumps(r, ensure_ascii=False)); print("ok" if ok else "基準に届いていません")

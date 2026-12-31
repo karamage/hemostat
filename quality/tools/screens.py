@@ -9,6 +9,7 @@ STEPS = [("1-start", "wait"), ("2-before", "key cmd+enter\nwait"), ("3-edit", "k
          ("8-export", "key cmd+e"), ("9-ask", "key cmd+l"), ("a-log", "click bot/t3"), ("b-problems", "key cmd+6"), ("c-search", "key shift+cmd+f\ntext email"), ("d-files", "key cmd+2"),
          ("da-access", "key cmd+7"), ("db-mention", "key cmd+l\ntext @log"), ("dc-long", "key esc\nkey cmd+l\nkey cmd+a\ntext この行は @src/log.blood と合わせて見ると、伏せ字はどこで行うのが自然ですか。呼び出し元への影響も教えてください"),
          ("dd-replace", "key cmd+a\nkey back\nkey cmd+0\nkey alt+cmd+f\ntext email\nkey tab\ntext mail"), ("de-carets", "key esc\nkey cmd+d\nkey cmd+d"),
+         ("df-rules", "key esc\nkey cmd+r\nkey cmd+8"), ("dg-write", "key cmd+1\nkey cmd+0\nkey alt+cmd+r\ntext 氏名も伏せる\nkey enter"), ("dh-compare", "key alt+cmd+a\nwait"),
          ("e-commands", "key shift+cmd+p"), ("f-settings", "key esc\nkey cmd+,"), ("g-local", "click modal/local"), ("h-external", "click modal/command"), ("i-keys", "key esc\nkey shift+cmd+/"), ("j-end", "key esc\nkey cmd+1")]
 
 

@@ -1,0 +1,29 @@
+namespace hemo.lens
+
+test "関数の上に、権限、テスト、指摘、要件の状態を示す" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = hemo.session.start("/state", hemo.demo.install("/state")?)?
+        hemo.demo.setup(mut s)?
+        let key = s.selected.clone()
+        let f = hemo.scope.read("src/log.blood", s.open[0].doc.text())
+        let marks: Vec<Mark> = [Mark { key: key.clone(), line: 7, end: 8 }]
+        let a = notes(s, f, marks, [], .Related)
+        assert a.len() == 1 && a[0].line == 6 && a[0].findings == [key.clone()] && a[0].tests.len() == 3 && a[0].worst is .None
+        let b = notes(s, f, marks, ["contacts.log.report".clone()], .Related)
+        assert b.len() == 2 && b[1].tests.len() == 1 && b[1].findings.is_empty()
+        assert notes(s, f, marks, [], .All).len() == 2 && notes(s, f, marks, [], .Off).is_empty()
+        let _ = hemo.demo.suggest(mut s, key)
+        for id in [d.id.clone() for d in s.drafts] { s.adopt_clause(id)? }
+        let c = notes(s, f, [], [], .Related)
+        assert c.len() == 2 && c[0].clauses.len() == 3 && c[0].worst == .Some(.Unrun) && c[1].worst == .Some(.Open)
+    }
+}
+
+test "書きかけで読めない間も、注釈は宣言の行に付いて動く" {
+    let old: Vec<Note> = [Note { line: 1, end: 2, name: "a" }, Note { line: 4, end: 5, name: "b" }]
+    let was = "x\nfn a\n}\n\nfn b\n}".split("\n")
+    let got = follow(old, was, "x\nfn a\n  {{\n}\n\nfn b\n}".split("\n"))
+    assert got[0].line == 1 && got[1].line == 5
+    let less = follow(old, was, "x\nfn a\nfn b\n}".split("\n"))
+    assert less[1].line == 2
+}

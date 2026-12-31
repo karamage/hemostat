@@ -5,6 +5,8 @@ test "removes personal data and credentials" {
     assert clean("tel 090-0000-0199, ok") == "tel [REDACTED:phone], ok"
     assert clean("password=hunter2222 next") == "password=[REDACTED:secret] next"
     assert clean("{\"api_key\": \"abcdef123456\"}") == "{\"api_key\": \"[REDACTED:secret]\"}"
+    assert clean("password: ひみつの合言葉") == "password: [REDACTED:secret]"
+    assert clean("token= のab12cd34") == "token= [REDACTED:secret]"
     assert clean("Authorization: Bearer abcdefghijk") == "Authorization: Bearer [REDACTED:secret]"
     assert clean("key sk-abcdefghijklmnop123 end") == "key [REDACTED:key] end"
     assert !clean("-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----\n").contains("MIIabc")
@@ -12,7 +14,7 @@ test "removes personal data and credentials" {
 }
 
 test "leaves ordinary code and prose alone" {
-    for s in ["fn line(e: Entry) -> str {", "版 v0.0.27 の src/log.blood:5", "2026-12-30 16:54", "a@b", "日本語のメール欄", "let token: Token = next()"] {
+    for s in ["fn line(e: Entry) -> str {", "版 v0.0.27 の src/log.blood:5", "2026-12-30 16:54", "a@b", "日本語のメール欄", "let token: Token = next()", "token= の形式で出力する", "password: を含む行", "「user=」と「token=」の形を保つ"] {
         assert clean(s) == s
     }
 }

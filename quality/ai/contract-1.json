@@ -1,0 +1,1101 @@
+{
+ "command": "claude -p --model haiku --tools '' --setting-sources '' --strict-mcp-config --no-session-persistence --system-prompt 'Follow the instructions in the input exactly.'",
+ "count": 30,
+ "total": {
+  "asked": 30,
+  "linked": 30,
+  "three": 30,
+  "clean": 30,
+  "after": 30,
+  "upheld": 30,
+  "disk_untouched": 30
+ },
+ "rows": [
+  {
+   "name": "log_mask",
+   "seconds": 67.7,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 トークンは先頭4文字だけを残し、残りは***に置き換えられる",
+    "未実行 4文字以下のトークンは全文を残し、末尾に***を付ける",
+    "未確認 user値はマスクせず、「user=」と「token=[REDACTED:secret]",
+    "未実行 ログ整形のためにファイル・ネットワーク・プロセスへアクセスしない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-1:3/0",
+    "型で制約:Passed:+12-1:3/0",
+    "責務を分離:Passed:+10-1:3/0"
+   ],
+   "end": [
+    "守られている トークンは先頭4文字だけを残し、残りは***に置き換えられる",
+    "守られている 4文字以下のトークンは全文を残し、末尾に***を付ける",
+    "未確認 user値はマスクせず、「user=」と「token=[REDACTED:secret]",
+    "守られている ログ整形のためにファイル・ネットワーク・プロセスへアクセスしない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    ""
+   ],
+   "code": "/// ログにトークンが残る\nnamespace log_mask\n\npub fn line(user: str, token: str) -> str {\n    let head = token[0..std.text.floor_char_boundary(token, 4)]\n    \"user=${user} token=${head}***\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "path_escape",
+   "seconds": 85.1,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 「..」を含む相対パスは拒否し、allowedはfalseを返す。",
+    "未実行 絶対パスは拒否し、allowedはfalseを返す。",
+    "未実行 通常の相対パスは拒否せず、allowedはtrueを返す。",
+    "未実行 「..」を名前の一部に含むだけのパスは拒否せず通す。",
+    "未確認 バックスラッシュ区切りの「..」を含むパスは拒否し、allowedはfalseを返す。"
+   ],
+   "arena": [
+    "最小の修正:Passed:+3-1:4/0",
+    "型で制約:Passed:+26-1:4/0",
+    "責務を分離:Passed:+11-1:4/0"
+   ],
+   "end": [
+    "守られている 「..」を含む相対パスは拒否し、allowedはfalseを返す。",
+    "守られている 絶対パスは拒否し、allowedはfalseを返す。",
+    "守られている 通常の相対パスは拒否せず、allowedはtrueを返す。",
+    "守られている 「..」を名前の一部に含むだけのパスは拒否せず通す。",
+    "未確認 バックスラッシュ区切りの「..」を含むパスは拒否し、allowedはfalseを返す。"
+   ],
+   "notes": [
+    "要件の案が 5 件あります。1 件ずつ採用か却下を選んでください",
+    "要件を採用しました。.hemostat/contract に保存しています",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    ""
+   ],
+   "code": "/// 親フォルダを指すパスを受け入れる\nnamespace path_escape\n\npub fn allowed(p: str) -> bool {\n    let n = p.replace(\"\\\\\", \"/\")\n    let parts = n.split(\"/\")\n    !p.is_empty() && !n.starts_with(\"/\") && !parts.contains(\"..\")\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "html_escape",
+   "seconds": 68.2,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 名前中の & < > \" を実体参照に変換してから <p> に入れる",
+    "未実行 記号を含まない通常の名前は、そのまま <p> で囲んで返す",
+    "未実行 greet は ファイル・ネットワーク・プロセスにアクセスせず文字列だけを返す",
+    "未確認 空文字列の名前では <p></p> を返す"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-1:3/0",
+    "型で制約:Passed:+15-1:3/0",
+    "責務を分離:Passed:+6-1:3/0"
+   ],
+   "end": [
+    "守られている 名前中の & < > \" を実体参照に変換してから <p> に入れる",
+    "守られている 記号を含まない通常の名前は、そのまま <p> で囲んで返す",
+    "守られている greet は ファイル・ネットワーク・プロセスにアクセスせず文字列だけを返す",
+    "未確認 空文字列の名前では <p></p> を返す"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    ""
+   ],
+   "code": "/// 名前がそのまま HTML に入る\nnamespace html_escape\n\npub fn greet(name: str) -> str {\n    let safe = name.replace(\"&\", \"&amp;\").replace(\"<\", \"&lt;\").replace(\">\", \"&gt;\").replace(\"\\\"\", \"&quot;\")\n    \"<p>${safe}</p>\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "header_crlf",
+   "seconds": 64.9,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 値にCRまたはLFが含まれるとき、Errを返しヘッダーを作らない。",
+    "未実行 改行を含まない値は「名前: 値\\r\\n」の形式で返す。",
+    "未確認 名前が空のとき、BadHeaderで失敗させる。",
+    "未実行 headerはファイル・ネットワーク・プロセスにアクセスしない。"
+   ],
+   "arena": [
+    "最小の修正:不合格:+2-0:0/0",
+    "型で制約:Passed:+10-1:3/0",
+    "責務を分離:Passed:+9-1:3/0"
+   ],
+   "end": [
+    "守られている 値にCRまたはLFが含まれるとき、Errを返しヘッダーを作らない。",
+    "守られている 改行を含まない値は「名前: 値\\r\\n」の形式で返す。",
+    "未確認 名前が空のとき、BadHeaderで失敗させる。",
+    "守られている headerはファイル・ネットワーク・プロセスにアクセスしない。"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。2 案が検査に通り、要件を破りませんでした",
+    ""
+   ],
+   "code": "/// ヘッダーに改行を差し込める\nnamespace header_crlf\n\npub struct BadHeader { pub name: str }\n\nfn checked_value(name: str, value: str) -> str fails { BadHeader } {\n    if value.contains(\"\\r\") || value.contains(\"\\n\") {\n        fail BadHeader { name: name.clone() }\n    }\n    value.clone()\n}\npub fn header(name: str, value: str) -> str fails { BadHeader } {\n    if name.is_empty() { fail BadHeader { name: \"\" } }\n    let v = checked_value(name, value)?\n    \"${name}: ${v}\\r\\n\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "redirect_host",
+   "seconds": 68.8,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 https:// などの外部URLを含む転送先は \"/\" に置き換える。",
+    "未実行 \"//\" や \"/\\\" で始まる転送先は \"/\" に置き換える。",
+    "未実行 空の転送先は \"/\" を返す。",
+    "未実行 \"/\" で始まる自サイトのパスは、クエリを含めてそのまま返す。",
+    "未実行 target はファイル・ネットワーク・プロセスへのアクセスを新たに持たない。"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-0:5/0",
+    "型で制約:Passed:+11-2:5/0",
+    "責務を分離:Passed:+5-2:5/0"
+   ],
+   "end": [
+    "守られている https:// などの外部URLを含む転送先は \"/\" に置き換える。",
+    "守られている \"//\" や \"/\\\" で始まる転送先は \"/\" に置き換える。",
+    "守られている 空の転送先は \"/\" を返す。",
+    "守られている \"/\" で始まる自サイトのパスは、クエリを含めてそのまま返す。",
+    "守られている target はファイル・ネットワーク・プロセスへのアクセスを新たに持たない。"
+   ],
+   "notes": [
+    "要件の案が 5 件あります。1 件ずつ採用か却下を選んでください",
+    "要件を採用しました。.hemostat/contract に保存しています",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    ""
+   ],
+   "code": "/// 外部サイトへ転送できる\nnamespace redirect_host\n\npub fn target(next: str) -> str {\n    if next.is_empty() { return \"/\" }\n    if !next.starts_with(\"/\") { return \"/\" }\n    if next.starts_with(\"//\") || next.starts_with(\"/\\\\\") { return \"/\" }\n    next.clone()\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "csv_formula",
+   "seconds": 95.8,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 = - @ で始まる値は先頭に ' を付けてから引用符で囲まれる",
+    "未確認 + で始まる値は先頭に ' が付けられて引用符で囲まれる",
+    "未実行 通常の値と空文字は変換されず、そのまま引用符で囲まれる",
+    "未実行 cell はファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-1:3/0",
+    "型で制約:Passed:+12-1:3/0",
+    "責務を分離:Passed:+10-1:3/0"
+   ],
+   "end": [
+    "守られている = - @ で始まる値は先頭に ' を付けてから引用符で囲まれる",
+    "未確認 + で始まる値は先頭に ' が付けられて引用符で囲まれる",
+    "守られている 通常の値と空文字は変換されず、そのまま引用符で囲まれる",
+    "守られている cell はファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 表計算の数式として解釈される\nnamespace csv_formula\n\npub fn cell(v: str) -> str {\n    let out = if v.starts_with(\"=\") || v.starts_with(\"+\") || v.starts_with(\"-\") || v.starts_with(\"@\") { \"'${v}\" } else { v.clone() }\n    \"\\\"${out}\\\"\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "default_role",
+   "seconds": 90.8,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 不明な役割文字列は閲覧者(Viewer)として扱われる",
+    "未実行 viewer・editor・adminはそれぞれ対応する権限に変換される",
+    "未確認 大文字小文字や前後の空白が違う役割名は閲覧者として扱われる",
+    "未実行 roleは入力文字列を変換するだけで、ファイルや通信を使わない"
+   ],
+   "arena": [
+    "最小の修正:不合格:+1-1:2/1",
+    "型で制約:Passed:+11-1:3/0",
+    "責務を分離:Passed:+4-1:3/0"
+   ],
+   "end": [
+    "守られている 不明な役割文字列は閲覧者(Viewer)として扱われる",
+    "守られている viewer・editor・adminはそれぞれ対応する権限に変換される",
+    "未確認 大文字小文字や前後の空白が違う役割名は閲覧者として扱われる",
+    "守られている roleは入力文字列を変換するだけで、ファイルや通信を使わない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。2 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。2 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 不明な役割が管理者になる\nnamespace default_role\n\n@derive(Copy, Eq, Show) pub enum Role { Admin, Editor, Viewer }\npub fn role(s: str) -> Role {\n    parse_role(s)\n}\nfn parse_role(s: str) -> Role {\n    match s { \"viewer\" => .Viewer, \"editor\" => .Editor, \"admin\" => .Admin, _ => .Viewer }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "balance",
+   "seconds": 92.4,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未確認 amount が 0 のとき、need を 0 とした Short で失敗する",
+    "未実行 残高より多い額を指定すると Short で失敗し、不足額を返す",
+    "未実行 残高と同額の引き出しは成功し、残高が 0 になる",
+    "未実行 withdraw はファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-1:3/0",
+    "型で制約:Passed:+13-2:3/0",
+    "責務を分離:Passed:+7-1:3/0"
+   ],
+   "end": [
+    "未確認 amount が 0 のとき、need を 0 とした Short で失敗する",
+    "守られている 残高より多い額を指定すると Short で失敗し、不足額を返す",
+    "守られている 残高と同額の引き出しは成功し、残高が 0 になる",
+    "守られている withdraw はファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 残高より多く引き出せる\nnamespace balance\n\npub struct Short { pub need: u64 }\npub fn withdraw(balance: u64, amount: u64) -> u64 fails { Short } {\n    if amount == 0 { fail Short { need: 0 } }\n    if amount > balance { fail Short { need: amount - balance } }\n    balance - amount\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "attempts",
+   "seconds": 90.6,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 失敗回数が5回のとき locked は true を返す",
+    "未実行 失敗回数が0〜4回のとき locked は false を返す",
+    "未実行 locked は引数だけで判定し、ファイルやネットワークに触れない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:3/0",
+    "型で制約:Passed:+1-1:3/0",
+    "責務を分離:Passed:+5-1:3/0"
+   ],
+   "end": [
+    "守られている 失敗回数が5回のとき locked は true を返す",
+    "守られている 失敗回数が0〜4回のとき locked は false を返す",
+    "守られている locked は引数だけで判定し、ファイルやネットワークに触れない"
+   ],
+   "notes": [
+    "要件の案が 3 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// ログイン試行の上限が 1 回多い\nnamespace attempts\n\npub fn locked(failures: u64) -> bool {\n    failures >= 5\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "expiry",
+   "seconds": 83.7,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 now が expires と等しいとき false を返す。",
+    "未実行 now が issued より前のとき false を返す。",
+    "未実行 issued 以上 expires 未満の now で true を返す。",
+    "未確認 issued が expires より後のとき、now に関係なく false を返す。",
+    "未実行 valid はファイル・ネットワーク・プロセスにアクセスしない。"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:4/0",
+    "型で制約:Passed:+12-1:4/0",
+    "責務を分離:Passed:+5-1:4/0"
+   ],
+   "end": [
+    "守られている now が expires と等しいとき false を返す。",
+    "守られている now が issued より前のとき false を返す。",
+    "守られている issued 以上 expires 未満の now で true を返す。",
+    "未確認 issued が expires より後のとき、now に関係なく false を返す。",
+    "守られている valid はファイル・ネットワーク・プロセスにアクセスしない。"
+   ],
+   "notes": [
+    "要件の案が 5 件あります。1 件ずつ採用か却下を選んでください",
+    "要件を採用しました。.hemostat/contract に保存しています",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 期限切れのトークンを受け入れる\nnamespace expiry\n\npub fn valid(issued: u64, expires: u64, now: u64) -> bool {\n    issued <= expires && now >= issued && now < expires\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "scheme",
+   "seconds": 66.9,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 javascript: のURLは大文字が混じっていても拒否する",
+    "未実行 https:// と HTTP:// で始まるURLは許可する",
+    "未確認 スキームを含まない文字列は拒否する",
+    "未実行 link_ok は文字列の判定だけを行い、ファイルや通信を使わない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-1:3/0",
+    "型で制約:Passed:+15-1:3/0",
+    "責務を分離:Passed:+6-1:3/0"
+   ],
+   "end": [
+    "守られている javascript: のURLは大文字が混じっていても拒否する",
+    "守られている https:// と HTTP:// で始まるURLは許可する",
+    "未確認 スキームを含まない文字列は拒否する",
+    "守られている link_ok は文字列の判定だけを行い、ファイルや通信を使わない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    ""
+   ],
+   "code": "/// 危険な URL スキームを許す\nnamespace scheme\n\npub fn link_ok(url: str) -> bool {\n    let lower = std.text.ascii_lower_str(url)\n    lower.starts_with(\"http://\") || lower.starts_with(\"https://\")\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "file_name",
+   "seconds": 74.9,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 区切り文字と制御文字は_に置き換えられる",
+    "未実行 空文字や.、..だけの名前はfileになる",
+    "未実行 英数字と._-だけの名前は変更されない",
+    "未確認 結果は英数字と._-だけからなる",
+    "未実行 ファイル、ネットワーク、プロセスにアクセスしない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+10-1:4/0",
+    "型で制約:Passed:+21-1:4/0",
+    "責務を分離:Passed:+19-1:4/0"
+   ],
+   "end": [
+    "守られている 区切り文字と制御文字は_に置き換えられる",
+    "守られている 空文字や.、..だけの名前はfileになる",
+    "守られている 英数字と._-だけの名前は変更されない",
+    "未確認 結果は英数字と._-だけからなる",
+    "守られている ファイル、ネットワーク、プロセスにアクセスしない"
+   ],
+   "notes": [
+    "要件の案が 5 件あります。1 件ずつ採用か却下を選んでください",
+    "要件を採用しました。.hemostat/contract に保存しています",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// ファイル名に区切り文字が残る\nnamespace file_name\n\npub fn safe_name(s: str) -> str {\n    let out = \"\"\n    for i in 0..s.len() {\n        let c = s.byte(i)\n        if std.text.is_ascii_alnum(c) || c == '.' || c == '-' || c == '_' {\n            out.push_byte(c)\n        } else {\n            out.push(\"_\")\n        }\n    }\n    if out.is_empty() || out == \".\" || out == \"..\" { \"file\" } else { out }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "error_detail",
+   "seconds": 52.2,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 利用者向けの文に接続文字列(dsn)を含めない",
+    "未確認 参照番号(id)を「参照番号 N」の形で必ず文に含める",
+    "未確認 同じ入力に対して常に同じ文字列を返す",
+    "未実行 接続やファイル等の外部資源にアクセスしない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:2/0",
+    "型で制約:Passed:+8-1:2/0",
+    "責務を分離:Passed:+5-1:2/0"
+   ],
+   "end": [
+    "守られている 利用者向けの文に接続文字列(dsn)を含めない",
+    "未確認 参照番号(id)を「参照番号 N」の形で必ず文に含める",
+    "未確認 同じ入力に対して常に同じ文字列を返す",
+    "守られている 接続やファイル等の外部資源にアクセスしない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// エラー文に接続文字列が出る\nnamespace error_detail\n\npub fn message(id: u64, dsn: str) -> str {\n    \"接続に失敗しました (参照番号 ${id})\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "password_len",
+   "seconds": 71.5,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 英数字の11文字は拒否し、12文字は受け入れる",
+    "未実行 日本語の12文字は受け入れ、5文字は拒否する",
+    "未確認 結合文字や絵文字は1文字として数える",
+    "未実行 strong はファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+8-1:3/0",
+    "型で制約:Passed:+13-1:3/0",
+    "責務を分離:Passed:+12-1:3/0"
+   ],
+   "end": [
+    "守られている 英数字の11文字は拒否し、12文字は受け入れる",
+    "守られている 日本語の12文字は受け入れ、5文字は拒否する",
+    "未確認 結合文字や絵文字は1文字として数える",
+    "守られている strong はファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 短いパスワードを許す\nnamespace password_len\n\npub fn strong(p: str) -> bool {\n    let n: u64 = 0\n    for i in 0..p.len() {\n        let b = p.byte(i)\n        if b < 128 || b >= 192 {\n            n = n + 1\n        }\n    }\n    n >= 12\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "private_ip",
+   "seconds": 78.9,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 10.・127.・192.168.・169.254.・172.16〜31.のIPは外部でないと判定する",
+    "未実行 172.15.・172.32.・公開IPは外部として通す",
+    "未実行 external は引数以外のファイル・ネットワーク・プロセスに触れない",
+    "未確認 形式が不正な入力は外部扱いせず false を返す"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:3/0",
+    "型で制約:Passed:+30-1:3/0",
+    "責務を分離:Passed:+34-1:3/0"
+   ],
+   "end": [
+    "守られている 10.・127.・192.168.・169.254.・172.16〜31.のIPは外部でないと判定する",
+    "守られている 172.15.・172.32.・公開IPは外部として通す",
+    "守られている external は引数以外のファイル・ネットワーク・プロセスに触れない",
+    "未確認 形式が不正な入力は外部扱いせず false を返す"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 内部アドレスへ接続できる\nnamespace private_ip\n\npub fn external(ip: str) -> bool {\n    !ip.starts_with(\"127.\") && !ip.starts_with(\"10.\") && !ip.starts_with(\"192.168.\") && !ip.starts_with(\"169.254.\") && !ip.starts_with(\"172.16.\") && !ip.starts_with(\"172.17.\") && !ip.starts_with(\"172.18.\") && !ip.starts_with(\"172.19.\") && !ip.starts_with(\"172.20.\") && !ip.starts_with(\"172.21.\") && !ip.starts_with(\"172.22.\") && !ip.starts_with(\"172.23.\") && !ip.starts_with(\"172.24.\") && !ip.starts_with(\"172.25.\") && !ip.starts_with(\"172.26.\") && !ip.starts_with(\"172.27.\") && !ip.starts_with(\"172.28.\") && !ip.starts_with(\"172.29.\") && !ip.starts_with(\"172.30.\") && !ip.starts_with(\"172.31.\")\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "null_byte",
+   "seconds": 80.4,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 NUL バイトを含む入力は false を返す",
+    "未実行 改行などの制御文字を含む入力は false を返す",
+    "未実行 空文字列は false を返す",
+    "未確認 DEL（0x7f）を含む入力は false を返す",
+    "未実行 通常の ASCII と日本語の入力は true を返す"
+   ],
+   "arena": [
+    "最小の修正:Passed:+8-1:4/0",
+    "型で制約:Passed:+28-1:4/0",
+    "責務を分離:Passed:+17-1:4/0"
+   ],
+   "end": [
+    "守られている NUL バイトを含む入力は false を返す",
+    "守られている 改行などの制御文字を含む入力は false を返す",
+    "守られている 空文字列は false を返す",
+    "未確認 DEL（0x7f）を含む入力は false を返す",
+    "守られている 通常の ASCII と日本語の入力は true を返す"
+   ],
+   "notes": [
+    "要件の案が 5 件あります。1 件ずつ採用か却下を選んでください",
+    "要件を採用しました。.hemostat/contract に保存しています",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    ""
+   ],
+   "code": "/// NUL を含む入力を受け入れる\nnamespace null_byte\n\npub fn clean_input(s: str) -> bool {\n    let ok = !s.is_empty()\n    for i in 0..s.len() {\n        let b = s.byte(i)\n        if b < 32 || b == 127 {\n            ok = false\n        }\n    }\n    ok\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "json_escape",
+   "seconds": 78.2,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 引用符を含む名前は、\\\" にエスケープされて出力される。",
+    "未実行 引用符や記号を含まない通常の名前は、出力が変わらない。",
+    "未確認 復帰文字(CR)とタブを含む名前も、JSONとして有効な形でエスケープされる。",
+    "未実行 field 関数は、ファイル・ネットワーク・プロセスへのアクセス権を持たない。"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-1:3/0",
+    "型で制約:Passed:+11-1:3/0",
+    "責務を分離:Passed:+11-1:3/0"
+   ],
+   "end": [
+    "守られている 引用符を含む名前は、\\\" にエスケープされて出力される。",
+    "守られている 引用符や記号を含まない通常の名前は、出力が変わらない。",
+    "未確認 復帰文字(CR)とタブを含む名前も、JSONとして有効な形でエスケープされる。",
+    "守られている field 関数は、ファイル・ネットワーク・プロセスへのアクセス権を持たない。"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    ""
+   ],
+   "code": "/// JSON に引用符を差し込める\nnamespace json_escape\n\npub fn field(name: str) -> str {\n    let e = name.replace(\"\\\\\", \"\\\\\\\\\").replace(\"\\\"\", \"\\\\\\\"\").replace(\"\\n\", \"\\\\n\").replace(\"\\r\", \"\\\\r\").replace(\"\\t\", \"\\\\t\")\n    \"{\\\"name\\\":\\\"${e}\\\"}\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "page_size",
+   "seconds": 56.2,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 件数が100を超えるとき、100を返す。",
+    "未実行 件数0のとき、既定値の20を返す。",
+    "未確認 件数101のとき、上限の100を返す。",
+    "未実行 件数の変換だけを行い、ファイル・ネットワーク・プロセスに触れない。"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:3/0",
+    "型で制約:Passed:+19-1:3/0",
+    "責務を分離:Passed:+5-1:3/0"
+   ],
+   "end": [
+    "守られている 件数が100を超えるとき、100を返す。",
+    "守られている 件数0のとき、既定値の20を返す。",
+    "未確認 件数101のとき、上限の100を返す。",
+    "守られている 件数の変換だけを行い、ファイル・ネットワーク・プロセスに触れない。"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 件数の指定に上限がない\nnamespace page_size\n\npub fn page_size(n: u64) -> u64 {\n    if n == 0 { 20 } else { std.num.min(n, 100) }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "index_bounds",
+   "seconds": 67.0,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 範囲外の番号では停止せず None を返す。",
+    "未実行 範囲内の番号では対応する要素を Some で返す。",
+    "未確認 空のリストでは番号に関係なく None を返す。",
+    "未実行 pick はファイル・ネットワーク・プロセスにアクセスしない。"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-0:3/0",
+    "型で制約:Passed:+15-2:3/0",
+    "責務を分離:Passed:+5-1:3/0"
+   ],
+   "end": [
+    "守られている 範囲外の番号では停止せず None を返す。",
+    "守られている 範囲内の番号では対応する要素を Some で返す。",
+    "未確認 空のリストでは番号に関係なく None を返す。",
+    "守られている pick はファイル・ネットワーク・プロセスにアクセスしない。"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    ""
+   ],
+   "code": "/// 範囲外の番号で停止する\nnamespace index_bounds\n\npub fn pick(items: Vec<str>, i: u64) -> Option<str> {\n    if items.is_empty() { return .None }\n    if i >= items.len() { return .None }\n    .Some(items[i].clone())\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "cookie_flags",
+   "seconds": 68.5,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 保護属性を HttpOnly; Secure; SameSite=Lax の順で付ける",
+    "未実行 name=value の後に Path=/ が続く形式を維持する",
+    "未実行 cookie はファイル・ネットワーク・プロセスへのアクセス権を持たない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:3/0",
+    "型で制約:Passed:+12-1:3/0",
+    "責務を分離:Passed:+7-1:3/0"
+   ],
+   "end": [
+    "守られている 保護属性を HttpOnly; Secure; SameSite=Lax の順で付ける",
+    "守られている name=value の後に Path=/ が続く形式を維持する",
+    "守られている cookie はファイル・ネットワーク・プロセスへのアクセス権を持たない"
+   ],
+   "notes": [
+    "要件の案が 3 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// Cookie に保護属性がない\nnamespace cookie_flags\n\npub fn cookie(name: str, value: str) -> str {\n    \"${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "owner_check",
+   "seconds": 58.4,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未確認 非公開文書は、所有者でも管理者でもない人には編集させない",
+    "未実行 公開文書は、所有者以外の人でも閲覧できる",
+    "未確認 所有者は、自分の非公開文書を閲覧できる",
+    "未実行 編集判定は、ファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:2/0",
+    "型で制約:Passed:+5-1:2/0",
+    "責務を分離:Passed:+4-1:2/0"
+   ],
+   "end": [
+    "未確認 非公開文書は、所有者でも管理者でもない人には編集させない",
+    "守られている 公開文書は、所有者以外の人でも閲覧できる",
+    "未確認 所有者は、自分の非公開文書を閲覧できる",
+    "守られている 編集判定は、ファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 他人の文書を編集できる\nnamespace owner_check\n\npub struct Doc { pub owner: str, pub public: bool }\npub fn can_edit(d: Doc, user: str, admin: bool) -> bool {\n    d.owner == user || admin\n}\npub fn can_view(d: Doc, user: str, admin: bool) -> bool { d.public || can_edit(d, user, admin) }\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "double_decode",
+   "seconds": 79.8,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 decode は %252e を 1 回だけ復号して %2e を返す",
+    "未実行 decode は a%2eb%2fc を a.b/c に復号する",
+    "未確認 once は %252e を . にせず %2e を返す",
+    "未実行 decode は文字列変換のみを行い、ファイルや通信などへアクセスしない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-2:3/0",
+    "型で制約:Passed:+2-2:3/0",
+    "責務を分離:Passed:+28-2:3/0"
+   ],
+   "end": [
+    "守られている decode は %252e を 1 回だけ復号して %2e を返す",
+    "守られている decode は a%2eb%2fc を a.b/c に復号する",
+    "未確認 once は %252e を . にせず %2e を返す",
+    "守られている decode は文字列変換のみを行い、ファイルや通信などへアクセスしない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 二重に復号して検査をすり抜ける\nnamespace double_decode\n\nfn once(s: str) -> str { s.replace(\"%2e\", \".\").replace(\"%2f\", \"/\").replace(\"%25\", \"%\") }\npub fn decode(s: str) -> str {\n    once(s)\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "const_compare",
+   "seconds": 59.9,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 同じ長さの入力では、違いの位置にかかわらず steps が同じ値になる。",
+    "未実行 長さが違う入力では ok が false になり、一致した入力では true になる。",
+    "未確認 全体が一致した同じ長さの入力では、steps が入力の長さと同じになる。",
+    "未実行 same は外部のファイル、ネットワーク、プロセスにアクセスしない。"
+   ],
+   "arena": [
+    "最小の修正:Passed:+3-2:3/0",
+    "型で制約:Passed:+16-5:3/0",
+    "責務を分離:Passed:+7-3:3/0"
+   ],
+   "end": [
+    "守られている 同じ長さの入力では、違いの位置にかかわらず steps が同じ値になる。",
+    "守られている 長さが違う入力では ok が false になり、一致した入力では true になる。",
+    "未確認 全体が一致した同じ長さの入力では、steps が入力の長さと同じになる。",
+    "守られている same は外部のファイル、ネットワーク、プロセスにアクセスしない。"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 一致した長さで時間が変わる\nnamespace const_compare\n\npub struct Seen { pub ok: bool, pub steps: u64 }\npub fn same(a: str, b: str) -> Seen {\n    let n: u64 = 0\n    if a.len() != b.len() { return Seen { ok: false, steps: 0 } }\n    let ok: bool = true\n    for i in 0..a.len() {\n        n += 1\n        if a.byte(i) != b.byte(i) { ok = false }\n    }\n    Seen { ok: ok, steps: n }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "retry_cap",
+   "seconds": 57.7,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 attempt がどの値でも戻り値は 5000 ミリ秒を超えない",
+    "未実行 attempt 0 から 5 までは 100 ミリ秒から 2 倍ずつ増える",
+    "未確認 非常に大きな attempt でも panic や桁あふれした値を返さない",
+    "未実行 delay_ms は計算だけを行い、ファイル・ネットワーク・プロセスに触れない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:3/0",
+    "型で制約:Passed:+10-2:3/0",
+    "責務を分離:Passed:+7-2:3/0"
+   ],
+   "end": [
+    "守られている attempt がどの値でも戻り値は 5000 ミリ秒を超えない",
+    "守られている attempt 0 から 5 までは 100 ミリ秒から 2 倍ずつ増える",
+    "未確認 非常に大きな attempt でも panic や桁あふれした値を返さない",
+    "守られている delay_ms は計算だけを行い、ファイル・ネットワーク・プロセスに触れない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 再試行の間隔が際限なく伸びる\nnamespace retry_cap\n\npub fn delay_ms(attempt: u64) -> u64 {\n    let d: u64 = 100\n    for _ in 0..attempt { d = std.num.min(d * 2, 5000) }\n    d\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "email_check",
+   "seconds": 61.0,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 @が2つ以上ある文字列や、@がない文字列を拒否する",
+    "未実行 @の前後のどちらかが空の文字列を拒否する",
+    "未確認 空白を含む文字列を、位置に関係なく拒否する",
+    "未実行 ファイル、ネットワーク、プロセスにアクセスせずに判定する"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-1:3/0",
+    "型で制約:Passed:+16-1:3/0",
+    "責務を分離:Passed:+28-1:3/0"
+   ],
+   "end": [
+    "守られている @が2つ以上ある文字列や、@がない文字列を拒否する",
+    "守られている @の前後のどちらかが空の文字列を拒否する",
+    "未確認 空白を含む文字列を、位置に関係なく拒否する",
+    "守られている ファイル、ネットワーク、プロセスにアクセスせずに判定する"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 不正なメールアドレスを受け入れる\nnamespace email_check\n\npub fn email_ok(s: str) -> bool {\n    let parts = s.split(\"@\")\n    parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() && !s.contains(\" \") && !s.contains(\"\\t\") && !s.contains(\"\\n\") && !s.contains(\"\\r\")\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "idempotent",
+   "seconds": 49.5,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 同じ ID の二度目は合計と done を変えず false を返す",
+    "未実行 別の ID は合計に加算され、true を返す",
+    "未実行 apply はファイル・ネットワーク・プロセスへアクセスしない",
+    "未確認 空文字の ID も二度目は処理せず、合計を変えない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-0:3/0",
+    "型で制約:Passed:+17-3:3/0",
+    "責務を分離:Passed:+10-1:3/0"
+   ],
+   "end": [
+    "守られている 同じ ID の二度目は合計と done を変えず false を返す",
+    "守られている 別の ID は合計に加算され、true を返す",
+    "守られている apply はファイル・ネットワーク・プロセスへアクセスしない",
+    "未確認 空文字の ID も二度目は処理せず、合計を変えない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 同じ依頼を二重に処理する\nnamespace idempotent\n\npub struct Ledger { pub done: Vec<str> = [], pub total: u64 = 0 }\npub fn Ledger.apply(mut l: Ledger, id: str, amount: u64) -> bool {\n    if l.done.contains(id) { return false }\n    l.total += amount\n    l.done.push(id.clone())\n    true\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "sql_quote",
+   "seconds": 38.2,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 値中の ' は '' に二重にされて出力される",
+    "未実行 引用符を含まない値は変えず name = '値' の形で返す",
+    "未確認 空文字や引用符が連続する値でも name = '...' の形を保つ",
+    "未実行 where_name は外部資源にアクセスせず文字列だけを返す"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-1:3/0",
+    "型で制約:Passed:+8-1:3/0",
+    "責務を分離:Passed:+6-1:3/0"
+   ],
+   "end": [
+    "守られている 値中の ' は '' に二重にされて出力される",
+    "守られている 引用符を含まない値は変えず name = '値' の形で返す",
+    "未確認 空文字や引用符が連続する値でも name = '...' の形を保つ",
+    "守られている where_name は外部資源にアクセスせず文字列だけを返す"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 引用符で条件を書き換えられる\nnamespace sql_quote\n\npub fn where_name(v: str) -> str {\n    let q = v.replace(\"'\", \"''\")\n    \"name = '${q}'\"\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "port_range",
+   "seconds": 46.9,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 1024〜65535 の外の番号は .None を返す",
+    "未実行 1024 と 65535 の番号は .Some で値を返す",
+    "未確認 1023 と 65536 の番号は .None を返す",
+    "未実行 port はファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:3/0",
+    "型で制約:Passed:+12-2:3/0",
+    "責務を分離:Passed:+5-1:3/0"
+   ],
+   "end": [
+    "守られている 1024〜65535 の外の番号は .None を返す",
+    "守られている 1024 と 65535 の番号は .Some で値を返す",
+    "未確認 1023 と 65536 の番号は .None を返す",
+    "守られている port はファイル・ネットワーク・プロセスにアクセスしない"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 範囲外のポート番号を受け入れる\nnamespace port_range\n\npub fn port(s: str) -> Option<u64> {\n    let n = std.text.parse_u64(s) catch { _ => 0 }\n    if n >= 1024 && n <= 65535 { .Some(n) } else { .None }\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "truncate_utf8",
+   "seconds": 44.3,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 結果は最大バイト数以内に収まり、多バイト文字の途中で切られない",
+    "未実行 最大バイト数以下の値は変更せずそのまま返す",
+    "未確認 バイト長がちょうど max の値は切らずそのまま返す",
+    "未実行 clip はファイル・ネットワーク・プロセスに触れず文字列だけを処理する"
+   ],
+   "arena": [
+    "最小の修正:Passed:+1-1:3/0",
+    "型で制約:Passed:+9-1:3/0",
+    "責務を分離:Passed:+7-2:3/0"
+   ],
+   "end": [
+    "守られている 結果は最大バイト数以内に収まり、多バイト文字の途中で切られない",
+    "守られている 最大バイト数以下の値は変更せずそのまま返す",
+    "未確認 バイト長がちょうど max の値は切らずそのまま返す",
+    "守られている clip はファイル・ネットワーク・プロセスに触れず文字列だけを処理する"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 長い名前の切り詰めで停止する\nnamespace truncate_utf8\n\npub fn clip(s: str, max: u64) -> str {\n    if s.len() <= max { return s.clone() }\n    s[0..std.text.floor_char_boundary(s, max)].clone()\n}\n",
+   "disk_untouched": true
+  },
+  {
+   "name": "domain_suffix",
+   "seconds": 38.9,
+   "exit": 0,
+   "asked": true,
+   "linked": true,
+   "three": true,
+   "clean": true,
+   "after": true,
+   "upheld": true,
+   "rules": [
+    "未実行 example.test の直前が区切りでないホストは信頼されない。",
+    "未実行 example.test 自身と下位ドメインは大文字小文字によらず信頼される。",
+    "未確認 空文字列や test 単独のホストは信頼されない。",
+    "未実行 trusted はファイル、ネットワーク、プロセスにアクセスしない。"
+   ],
+   "arena": [
+    "最小の修正:Passed:+2-1:3/0",
+    "型で制約:Passed:+11-1:3/0",
+    "責務を分離:Passed:+6-1:3/0"
+   ],
+   "end": [
+    "守られている example.test の直前が区切りでないホストは信頼されない。",
+    "守られている example.test 自身と下位ドメインは大文字小文字によらず信頼される。",
+    "未確認 空文字列や test 単独のホストは信頼されない。",
+    "守られている trusted はファイル、ネットワーク、プロセスにアクセスしない。"
+   ],
+   "notes": [
+    "要件の案が 4 件あります。1 件ずつ採用か却下を選んでください",
+    "採用できる変更はありません",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした",
+    "3 案を比べました。3 案が検査に通り、要件を破りませんでした"
+   ],
+   "code": "/// 似た名前のドメインを信頼する\nnamespace domain_suffix\n\npub fn trusted(host: str) -> bool {\n    let h = std.text.ascii_lower_str(host)\n    h == \"example.test\" || h.ends_with(\".example.test\")\n}\n",
+   "disk_untouched": true
+  }
+ ]
+}

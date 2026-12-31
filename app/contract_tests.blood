@@ -1,0 +1,218 @@
+/// 要件、関数の上の注釈、修正案の比較の画面試験。
+namespace hemostat.app
+
+fn clause_of(r: Rig, text: str) -> str { for c in r.a.s.clauses { if c.text.contains(text) { return c.id.clone() } }; "" }
+/// デモにあるテストの名前で、すべて合格した結果を作る。
+fn real() -> str { outcome([("連絡先を伏せて記録する".clone(), true), ("項目の順序と利用者 ID は変えない".clone(), true), ("1 件ごとに改行する".clone(), true)]) }
+
+test "AI がなくても、要件の案を選んで残し、直した後も一覧に残る" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        let key = r.a.s.selected.clone()
+        r.press("cmd+r")
+        // 案は、選ぶまでプロジェクトに書かない。
+        assert r.a.s.drafted(key).len() == 4 && r.a.s.clauses.is_empty() && r.sees("要件の案（未判断 4）")
+        let dir = "${r.a.s.root}/${hemo.contract.DIR}"
+        assert (std.sys.Fs.list(dir) ?? []).is_empty()
+        r.press("cmd+y cmd+n cmd+y cmd+y")
+        assert r.a.s.clauses.len() == 3 && r.a.s.drafted(key).is_empty()
+        assert (std.sys.Fs.list(dir) ?? []).len() == 3
+        r.press("cmd+8")
+        assert r.sees("守られている 0 / 3") && r.sees("日次レポートの全行で連絡先を伏せる")
+        // 開き直しても、採用した要件が残る。
+        let again = open("/state", .None, "/tool/blood", "/me", 1440.0, 900.0)?
+        assert again.s.clauses.len() == 3
+    }
+}
+
+test "書いた要件は、関数の外では作れず、同じものは増やさない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.press("alt+cmd+r")
+        assert r.a.modal is .Clause && r.sees("contacts.log.line")
+        r.typed("氏名も伏せる")
+        r.press("enter")
+        assert r.a.s.clauses.len() == 1 && r.a.s.clauses[0].symbol == "contacts.log.line" && r.a.s.clauses[0].source is .Person
+        assert r.a.s.stands(r.a.s.clauses[0].id).status is .Open
+        let _ = r.a.goto("src/log.blood", 7, 0)
+        r.press("alt+cmd+r")
+        r.typed("氏名も伏せる")
+        r.press("enter")
+        assert r.a.s.clauses.len() == 1
+        let _ = r.a.goto("src/log.blood", 0, 0)
+        r.press("alt+cmd+r")
+        assert r.a.modal is .None
+    }
+}
+
+test "要件に関わるコードを変えると要再確認になり、別の関数や注釈では変わらない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.press("cmd+r cmd+y cmd+y cmd+y cmd+y")
+        r.a.act(.CheckContract)
+        let _ = r.serve(CHECK_OK, real(), "")
+        let id = clause_of(r, "利用者 ID")
+        assert r.a.s.stands(id).status is .Held
+        // コメントだけの変更では、確かめ直しを求めない。
+        let _ = r.a.goto("src/log.blood", 0, 0)
+        r.typed("// メモ\n")
+        std.sys.Clock.Test.advance(std.time.millis(400))
+        let _ = r.a.tick(std.sys.Clock.now() / 1000000)
+        r.draw()
+        assert r.a.s.stands(id).status is .Held
+        assert r.a.goto("src/log.blood", 8, 4)
+        r.press("end")
+        r.typed(" + \"\"")
+        std.sys.Clock.Test.advance(std.time.millis(400))
+        let _ = r.a.tick(std.sys.Clock.now() / 1000000)
+        r.draw()
+        assert r.a.s.stands(id).status is .Stale && r.sees("要再確認")
+    }
+}
+
+test "関数の上の注釈は、指摘に関係する関数だけに付き、押した先へ移る" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        let before = r.code()
+        assert r.sees("needs 宣言なし") && r.sees("指摘 1 件") && r.a.lens.len() >= 1
+        // 行の位置と画面の高さの対応が、注釈をはさんでも往復する。
+        let gaps = r.a.gaps()
+        for i in 0..18u64 { if row_at(gaps, row_of(gaps, i), 19) is .Line { n } { assert n == i } else { assert i == 999 } }
+        r.a.act(.Clause { id: "ない" })
+        r.press("shift+cmd+i")
+        assert r.a.set.lens is .All
+        r.press("shift+cmd+i")
+        assert r.a.set.lens is .Off && !r.sees("needs 宣言なし")
+        r.press("shift+cmd+i")
+        assert r.a.set.lens is .Related && r.code() == before
+        r.a.act(.TestsOf { name: r.a.lens[0].name.clone() })
+        r.draw()
+        assert r.a.modal is .Pick(_)
+        r.press("enter")
+        let i = r.a.buf() ?? 99
+        assert r.a.s.open[i].path == "src/log_tests.blood"
+    }
+}
+
+test "修正案は選ぶまでコードを変えず、選ぶと提案として並ぶ" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        let key = r.a.s.selected.clone()
+        let before = r.code()
+        r.press("alt+cmd+a")
+        assert r.a.race is .Some(_) && r.sees("修正案の比較")
+        assert r.serve(CHECK_OK, tests(true), "") == ["check", "test", "check", "test", "check", "test"]
+        assert r.a.race is .None && r.code() == before
+        let w = r.a.s.peek(key) ?? 99
+        assert r.a.s.works[w].arena.len() == 3 && r.sees("合格した最小の案") && r.sees("増える権限")
+        let id = hemo.arena.least(r.a.s.works[w].arena) ?? 0
+        // 要件のテストを作らずに進めたときも、次の一歩は比べた結果から選べる。
+        r.a.act(.SkipContract)
+        r.press("cmd+enter")
+        let _ = r.serve(CHECK_OK, tests(false), "")
+        if r.a.step() is .Some(z) { assert z.act == Do.PickEntrant { id } } else { assert false }
+        r.a.act(.PickEntrant { id })
+        r.draw()
+        assert r.code() == before && r.a.s.current(key) is .Some(_)
+        r.press("shift+cmd+y")
+        assert r.code() != before
+        // コードが変わったら、比較の値が古いことを示す。
+        std.sys.Clock.Test.advance(std.time.millis(400))
+        let _ = r.a.tick(std.sys.Clock.now() / 1000000)
+        r.press("cmd+9")
+        assert r.sees("比べた後にコードが変わりました")
+    }
+}
+
+test "比較を止めると、待っていた検査と依頼がすべて止まる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        r.press("alt+cmd+a")
+        r.a.act(.Stop)
+        assert r.a.race is .None && r.a.talk is .None
+        let _ = r.serve(CHECK_OK, tests(true), "")
+        assert r.a.race is .None && r.a.job is .None
+    }
+}
+
+test "AI の修正案は方針ごとに頼み、新しい権限を求める案は許すまで動かさない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        ready(mut r)
+        let key = r.a.s.selected.clone()
+        let k = Fake { model: [FIX.clone(), FIX_NET.clone(), "壊れた返答".clone()] }
+        r.press("alt+cmd+a")
+        k.serve(mut r)
+        assert r.a.race is .None && k.prompts.len() == 3
+        assert k.prompts[0] != k.prompts[1] && k.prompts[1] != k.prompts[2]
+        let w = r.a.s.peek(key) ?? 99
+        let es = r.a.s.works[w].arena.clone()
+        assert es.len() == 3 && es[0].result is .Some(_) && es[1].stopped() && es[1].result is .None && !es[2].failed.is_empty()
+        assert k.runs == ["check", "test"] && r.sees("読んだので試す") && r.sees("案を作れませんでした")
+        r.a.act(.AllowEntrant { id: es[1].id })
+        k.serve(mut r)
+        assert k.runs.len() == 4 && r.a.s.works[w].arena[1].result is .Some(_)
+    }
+}
+
+test "型検査に通らない案は、エラーを添えて 1 回だけ直させる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        ready(mut r)
+        let key = r.a.s.selected.clone()
+        let k = Fake { model: [FIX.clone(), FIX.clone(), FIX.clone(), FIX.clone(), FIX.clone(), FIX.clone()], broken: 9 }
+        r.press("alt+cmd+a")
+        k.serve(mut r)
+        let w = r.a.s.peek(key) ?? 99
+        assert r.a.race is .None && r.a.s.works[w].arena.len() == 3 && k.prompts.len() <= 6
+        assert r.a.s.works[w].arena.all { e => e.result is .Some(_) && !e.clean() }
+    }
+}
+
+const RULES: str = "<reason>r</reason><require symbol=\"contacts.log.line\" check=\"open\"><text>氏名を出さない</text><why>w</why></require><done/>"
+const STRAY: str = "<reason>r</reason><require symbol=\"other.secret\" check=\"open\"><text>x</text></require><done/>"
+
+test "要件の返答は案として並ぶだけで、渡していない関数を指すものは退ける" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        ready(mut r)
+        let key = r.a.s.selected.clone()
+        // 却下しても作り直しの依頼は 1 回で止まる。
+        let k = Fake { model: [STRAY.clone(), STRAY.clone(), STRAY.clone(), STRAY.clone()] }
+        r.press("cmd+r")
+        k.serve(mut r)
+        assert r.a.s.drafted(key).is_empty() && r.a.talk is .None && k.prompts.len() <= 3
+        let good = Fake { model: [RULES.clone()] }
+        r.press("cmd+r")
+        good.serve(mut r)
+        assert r.a.s.drafted(key).len() == 1 && r.a.s.clauses.is_empty() && r.sees("氏名を出さない")
+        r.press("cmd+y")
+        // 採用した要件は、次の修正の依頼に添える。
+        let fix = Fake { model: [FIX.clone(), FIX.clone(), FIX.clone()] }
+        r.press("alt+cmd+a")
+        fix.serve(mut r)
+        assert fix.prompts.all { p => p.contains("氏名を出さない") }
+    }
+}
+
+test "入力の途中でも、注釈は関数の宣言に付いて動く" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        let was = r.a.lens[0].line
+        let _ = r.a.goto("src/log.blood", 1, 0)
+        // 改行のたびに 1 行ずつ下がる。構文が壊れていても離れない。
+        r.typed("fn (\n")
+        r.typed("\n")
+        let i = r.a.buf() ?? 99
+        assert r.a.lens[0].line == was + 2 && r.a.s.open[i].doc.lines[r.a.lens[0].line].contains("fn line")
+        std.sys.Clock.Test.advance(std.time.millis(400))
+        let _ = r.a.tick(std.sys.Clock.now() / 1000000)
+        r.draw()
+        assert r.a.lens[0].line == was + 2 && r.a.s.open[i].doc.lines[r.a.lens[0].line].contains("fn line")
+        r.press("cmd+z cmd+z")
+        std.sys.Clock.Test.advance(std.time.millis(400))
+        let _ = r.a.tick(std.sys.Clock.now() / 1000000)
+        r.draw()
+        assert r.a.s.open[i].doc.lines[r.a.lens[0].line].contains("fn line")
+    }
+}

@@ -1,0 +1,228 @@
+/// 守りたい仕様（要件）。指摘を直した後もプロジェクトに残り、以後の変更で破れていないかを確かめ続ける。
+/// 1 件を 1 ファイルとして `.hemostat/contract/` に置く。人が読めて、git で差分を確認でき、別々に足しても衝突しない。
+/// 「テストが対象を呼ぶ」ことと「要件を確かめている」ことは別に扱う。後者は、人が対応を認めたときだけ成り立つ。
+namespace hemo.contract
+
+pub const DIR: str = ".hemostat/contract"
+pub const MAX: u64 = 500
+priv const MAX_BYTES: u64 = 65536
+
+/// 確かめ方。テストで比べるか、触れる先が増えていないことを見るか、まだ決まっていないか。
+@derive(Copy, Eq, Show, std.Json) pub enum Way { Test, Powers, Open }
+@derive(Eq, Show, std.Json) pub enum Source { Person, Recorded, Model { name: str } }
+/// `caught` は、直す前のコードでこのテストが失敗するのを見たか。違反を捉えられることの裏付けになる。
+@derive(Eq, Show, std.Json) pub struct Link { pub path: str, pub name: str, pub caught: bool = false }
+/// 最後に守られていると確かめた版。
+@derive(Eq, Show, std.Json) pub struct Proof { pub at: str, pub toolchain: str, pub version: str }
+
+@derive(Eq, Show, std.Json) pub struct Clause {
+    pub format: u64 = 1
+    pub id: str
+    pub text: str
+    pub why: str = ""
+    pub source: Source = .Person
+    /// 元になった指摘。指摘を消しても要件は残る
+    pub finding: str = ""
+    pub title: str = ""
+    pub path: str
+    pub symbol: str
+    pub way: Way = .Open
+    pub tests: Vec<Link> = []
+    /// 権限を増やさない要件で、基準にする範囲
+    pub needs: Vec<str> = []
+    pub touch: Vec<str> = []
+    pub adopted_at: str = ""
+    /// 同じ時刻に採用したものを並べる順
+    pub seq: u64 = 0
+    pub proof: Option<Proof> = .None
+}
+
+@derive(Eq, Show, std.Json) pub struct Part { pub name: str, pub hash: str }
+/// この Mac で確かめた結果。プロジェクトに書かれた記録とは別に持ち、書き換えられた記録を合格と取り違えない。
+@derive(Eq, Show, std.Json) pub struct Seal {
+    pub id: str
+    pub version: str = ""
+    pub held: bool = false
+    pub at: str = ""
+    pub toolchain: str = ""
+    pub parts: Vec<Part> = []
+    pub note: str = ""
+    pub caught: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show, std.Json) pub enum Status { Broken, Lost, Stale, Open, Unrun, Claimed, Held }
+pub fn Status.label(s: Status) -> str {
+    match s {
+        .Held => "守られている", .Claimed => "記録では合格", .Unrun => "未実行", .Open => "未確認", .Stale => "要再確認", .Lost => "対象が見つからない", .Broken => "破れている"
+    }
+}
+/// 小さいほど、先に人が見るべき状態。
+pub fn Status.rank(s: Status) -> u64 { match s { .Broken => 0, .Lost => 1, .Stale => 2, .Open => 3, .Unrun => 4, .Claimed => 5, .Held => 6 } }
+
+@derive(Eq, Show) pub struct Standing {
+    pub id: str
+    pub status: Status
+    pub why: str
+    /// 確かめた後に変わった宣言
+    pub changed: Vec<str> = []
+    /// 新しく増えた、触れる先
+    pub gained: Vec<str> = []
+}
+
+/// ある時点のコードで見た、要件 1 件の姿。検証の写しを作るときに控えておき、結果と組み合わせて判定する。
+pub struct Shot { pub id: str, pub version: str, pub parts: Vec<Part>, pub gained: Vec<str> }
+
+pub struct Failed { pub message: str }
+
+// ---- 版と状態 ----
+
+/// 要件に関わる宣言をすべて集めた指紋。対象か、結び付けたテストが見つからなければ `None`。
+pub fn shot(x: hemo.scope.Index, c: Clause) -> Option<Shot> {
+    let .Some(f) = x.function(c.symbol, c.path) else { return .None }
+    let from: Vec<(u64, u64)> = [f]
+    if c.way is .Test { for t in c.tests { let .Some(i) = x.test(t.path, t.name) else { return .None }; from.push(i) } }
+    let parts: Vec<Part> = []
+    for p in x.closure(from) { parts.push(Part { name: x.item(p).name.clone(), hash: x.item(p).hash.clone() }) }
+    if !x.pins.is_empty() { parts.push(Part { name: "パッケージの構成", hash: x.pins.clone() }) }
+    parts.sort_by { a, b => if a.name == b.name { std.text.cmp(a.hash, b.hash) } else { std.text.cmp(a.name, b.name) } }
+    let all = ""
+    for p in parts { all.push(p.name); all.push("\n"); all.push(p.hash); all.push("\n") }
+    .Some(Shot { id: c.id.clone(), version: hemo.digest(all)[0..32].clone(), parts: move parts, gained: gained(x, f, c) })
+}
+
+/// 基準より増えた `needs` と、宣言を通さずに触れるようになった先。
+priv fn gained(x: hemo.scope.Index, f: (u64, u64), c: Clause) -> Vec<str> {
+    if !(c.way is .Powers) { return [] }
+    let out = [n.clone() for n in x.item(f).needs if !c.needs.contains(n)]
+    for p in x.powers(f) { if !c.touch.contains(p) { out.push(p.clone()) } }
+    move out
+}
+
+pub fn stand(x: hemo.scope.Index, c: Clause, seal: Option<Seal>) -> Standing {
+    let out = Standing { id: c.id.clone(), status: .Open, why: "" }
+    let blind = if x.file(c.path) is .Some(f) { !x.files[f].ok } else { false }
+    let .Some(f) = x.function(c.symbol, c.path) else {
+        out.status = if blind { .Stale } else { .Lost }
+        out.why = if blind { "${c.path} の構文を読み取れないため、判定できません" } else { "対象の関数がありません。名前を変えたか、移動か削除をしています" }
+        return move out
+    }
+    if c.way is .Open || c.way is .Test && c.tests.is_empty() { out.why = "この要件を確かめるテストが、まだありません"; return move out }
+    if c.way is .Test {
+        for t in c.tests {
+            let .Some(i) = x.test(t.path, t.name) else { out.status = .Stale; out.why = "確かめるテストがなくなっています: ${t.name}"; return move out }
+            if !x.closure([i]).contains(f) { out.why = "結び付けたテストが、対象の関数を呼んでいません: ${t.name}"; return move out }
+        }
+    }
+    let .Some(now) = shot(x, c) else { return move out }
+    out.gained = now.gained.clone()
+    if !now.gained.is_empty() { out.status = .Broken; out.why = "触れる先が増えています: ${std.text.join(now.gained, "、")}"; return move out }
+    if seal is .Some(s) && s.version == now.version {
+        out.status = if s.held { .Held } else { .Broken }
+        out.why = if s.held { "いまのコードで確かめました" } else if s.note.is_empty() { "検証で破れているのを確かめました" } else { s.note.clone() }
+        return move out
+    }
+    if c.proof is .Some(p) && p.version == now.version { out.status = .Claimed; out.why = "いまの版の合格がプロジェクトに記録されています。この Mac ではまだ確かめていません"; return move out }
+    let old: Vec<Part> = if seal is .Some(s) { s.parts.clone() } else { [] }
+    if old.is_empty() && c.proof is .None { out.status = .Unrun; out.why = "まだ検証していません"; return move out }
+    out.status = .Stale
+    if !old.is_empty() { out.changed = differ(old, now.parts) }
+    out.why = if out.changed.is_empty() { "確かめた後に、関わるコードが変わりました" } else if out.changed.len() == 1 { "確かめた後に ${out.changed[0]} が変わりました" } else { "確かめた後に ${out.changed[0]} など ${out.changed.len()} か所が変わりました" }
+    move out
+}
+
+/// 増えたか、減ったか、中身が変わった宣言の名前。
+priv fn differ(a: Vec<Part>, b: Vec<Part>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in b { if !a.contains(p) && !out.contains(p.name) { out.push(p.name.clone()) } }
+    for p in a { if !b.contains(p) && !out.contains(p.name) { out.push(p.name.clone()) } }
+    move out
+}
+
+@derive(Copy, Eq, Show, std.Json) pub enum Verdict { Held, Broken, Unknown }
+/// 検証の結果から、要件 1 件を判定する。実行されなかったテストは、合格にも不合格にもしない。
+pub fn judge(c: Clause, shot: Shot, r: hemo.verify.Result) -> (Verdict, str) {
+    if !shot.gained.is_empty() { return (.Broken, "触れる先が増えています: ${std.text.join(shot.gained, "、")}") }
+    if !(r.check is .Passed) { return (.Unknown, "") }
+    if c.way is .Powers { return (.Held, "") }
+    if c.way is .Open || c.tests.is_empty() { return (.Unknown, "") }
+    let all = true
+    for t in c.tests {
+        let .Some(i) = r.cases.find_index({ k => k.name == t.name && k.path == t.path }) else { all = false; continue }
+        match r.cases[i].outcome { .Failed => { return (.Broken, "テストが不合格です: ${t.name}") }, .Passed => {}, _ => all = false }
+    }
+    if all { (.Held, "") } else { (.Unknown, "") }
+}
+
+// ---- プロジェクトへの保存 ----
+
+pub fn new_id(text: str, symbol: str, salt: str) -> str { "r-${hemo.digest("${symbol}\n${text}\n${salt}")[0..10]}" }
+priv fn is_id(s: str) -> bool {
+    if s.len() < 3 || s.len() > 40 || !s.starts_with("r-") { return false }
+    for i in 0..s.len() { let b = s.byte(i); if !(std.text.is_ascii_alnum(b) || b == '-') { return false } }
+    true
+}
+
+pub struct Loaded { pub clauses: Vec<Clause> = [], pub bad: Vec<str> = [] }
+
+/// 他の人が書いたファイルなので、形が合わないものは使わず、名前だけを知らせる。
+pub fn load(root: str) -> Loaded needs { std.sys.Fs } {
+    let out = Loaded {}
+    let dir = hemo.paths.inside(root, DIR) catch { hemo.paths.Outside { .. } => { return move out } }
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { return move out } }
+    let names = [e.name.clone() for e in entries if e.kind is .File && e.name.ends_with(".json")]
+    names.sort()
+    for n in names {
+        if out.clauses.len() >= MAX { out.bad.push("${n} 以降（${MAX} 件を超えています）"); break }
+        let got = read_one(root, n)
+        if got is .Some(c) { out.clauses.push(c.clone()) } else { out.bad.push(n.clone()) }
+    }
+    out.clauses.sort_by { a, b => if a.adopted_at != b.adopted_at { std.text.cmp(a.adopted_at, b.adopted_at) } else if a.seq != b.seq { if a.seq < b.seq { .Less } else { .Greater } } else { std.text.cmp(a.id, b.id) } }
+    move out
+}
+priv fn read_one(root: str, name: str) -> Option<Clause> needs { std.sys.Fs } {
+    let real = hemo.paths.inside(root, "${DIR}/${name}") catch { hemo.paths.Outside { .. } => { return .None } }
+    let bytes = std.sys.Fs.read_regular_bounded(real, MAX_BYTES) catch { std.sys.IoError { .. } => { return .None } }
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch { std.Malformed { .. } => { return .None } }
+    let c = std.json.decode<Clause>(text) catch { _ => { return .None } }
+    if sound(c) && name == "${c.id}.json" { .Some(move c) } else { .None }
+}
+/// 表示と依頼文に使っても差し支えない形か。
+pub fn sound(c: Clause) -> bool {
+    is_id(c.id) && c.format == 1 && plain(c.text, 400) && !c.text.trim_view().is_empty() && plain(c.why, 1000) && plain(c.title, 400) && plain(c.symbol, 300) && !c.symbol.is_empty()
+        && hemo.paths.is_safe(c.path) && c.tests.len() <= 50 && c.tests.all { t => hemo.paths.is_safe(t.path) && plain(t.name, 400) }
+        && c.needs.len() <= 100 && c.touch.len() <= 100 && c.needs.all { n => plain(n, 300) } && c.touch.all { n => plain(n, 300) }
+}
+priv fn plain(s: str, max: u64) -> bool {
+    if s.len() > max * 3 { return false }
+    for i in 0..s.len() { if s.byte(i) < 32 || s.byte(i) == 127 { return false } }
+    true
+}
+/// 1 行に整え、連絡先や鍵らしい値を伏せる。
+pub fn tidy(s: str, max: u64) -> str {
+    let out = ""
+    for w in hemo.redact.clean(s).split_whitespace() { if !out.is_empty() { out.push(" ") }; out.push(w) }
+    let t = std.text.with_capacity(out.len())
+    for i in 0..out.len() { if out.byte(i) != 127 && out.byte(i) >= 32 { let b = out.byte(i); if b < 128 { t.push_byte(b) } else if std.text.is_char_boundary(out, i) { t.push(out[i..i + std.text.scalar_len(b)]) } } }
+    if t.len() > max * 3 { let k = std.text.floor_char_boundary(t, max * 3); t = t[0..k].clone() }
+    move t
+}
+
+pub fn file_of(c: Clause) -> str { "${DIR}/${c.id}.json" }
+pub fn encode(c: Clause) -> str { "${std.json.encode_pretty(c)}\n" }
+
+/// 書き込む。作業領域の外へ出るリンクがあれば中止する。
+pub fn save(root: str, c: Clause) needs { std.sys.Fs } fails { Failed } {
+    if !sound(c) { fail Failed { message: "要件の形が正しくないため、保存していません" } }
+    for d in [".hemostat", DIR] {
+        let real = hemo.paths.inside(root, d) catch { hemo.paths.Outside { .. } => fail Failed { message: "${d} が作業領域の外を指しているため、書き込みません" } }
+        std.sys.Fs.make_dir_all(real) catch { std.sys.IoError { .. } => fail Failed { message: "${d} を作れません" } }
+    }
+    let to = hemo.paths.inside(root, file_of(c)) catch { hemo.paths.Outside { .. } => fail Failed { message: "作業領域の外には書き込みません" } }
+    std.sys.Fs.write_atomic(to, encode(c)) catch { std.sys.IoError { .. } => fail Failed { message: "要件を保存できません" } }
+}
+pub fn drop(root: str, id: str) needs { std.sys.Fs } fails { Failed } {
+    if !is_id(id) { return }
+    let at = hemo.paths.inside(root, "${DIR}/${id}.json") catch { hemo.paths.Outside { .. } => { return } }
+    if !hemo.paths.exists(at) { return }
+    std.sys.Fs.remove(at) catch { std.sys.IoError { .. } => fail Failed { message: "要件のファイルを消せません" } }
+}

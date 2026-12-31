@@ -39,16 +39,17 @@ fn put(mut m: ui.Menu<hemostat.app.Do>, a: hemostat.app.App, d: hemostat.app.Do)
 pub fn build(a: hemostat.app.App) -> ui.Menu<hemostat.app.Do> {
     let m: ui.Menu<hemostat.app.Do> = ui.Menu.new()
     group(mut m, a, "@app", [[.Settings]])
-    group(mut m, a, if a.english() { "File" } else { "ファイル" }, [[.OpenFolder, .Demo, .ResetDemo], [.PickFile, .Save, .CloseHere], [.Import, .Export]])
+    group(mut m, a, if a.english() { "File" } else { "ファイル" }, [[.OpenFolder, .Demo, .ResetDemo], [.PickFile, .Save, .SaveAll, .CloseHere], [.Import, .Export]])
     group(mut m, a, "@edit", [[.Find, .FindNext, .Replace, .SearchAll], [.NextSame, .AllSame], [.LineUp, .LineDown, .CopyUp, .CopyDown, .DropLine]])
     group(mut m, a, "修正", [
-        [.Auto], [.VerifyBefore, .MakeTest, .Edit, .Verify, .Confirm, .Stop], [.NextHunk, .PrevHunk, .AcceptHere, .RejectHere, .AcceptAll, .RevertAll], [.Ask, .Continue]
+        [.Auto], [.VerifyBefore, .MakeTest, .Edit, .Compare, .Verify, .Confirm, .Stop], [.NextHunk, .PrevHunk, .AcceptHere, .RejectHere, .AcceptAll, .RevertAll], [.Ask, .Continue]
     ])
+    group(mut m, a, "要件", [[.Suggest, .WriteClause], [.CheckContract, .Inscribe], [.ShowInsp { tab: .Contract }]])
     group(mut m, a, "指摘", [[.Link, .Unlink], [.Similar, .Split]])
     group(mut m, a, "@view", [
-        [.ShowSide { tab: .Findings }, .ShowSide { tab: .Files }, .ShowSide { tab: .Powers }, .ShowInsp { tab: .Finding }, .ShowInsp { tab: .Proposal }]
-        [.ShowBottom { tab: .Verify }, .ShowBottom { tab: .Problems }, .ShowBottom { tab: .History }]
-        [.ToggleSide, .ToggleInsp, .ToggleBottom], [.Theme, .Language]
+        [.ShowSide { tab: .Findings }, .ShowSide { tab: .Contract }, .ShowSide { tab: .Files }, .ShowSide { tab: .Powers }, .ShowInsp { tab: .Finding }, .ShowInsp { tab: .Proposal }]
+        [.ShowBottom { tab: .Verify }, .ShowBottom { tab: .Arena }, .ShowBottom { tab: .Problems }, .ShowBottom { tab: .History }]
+        [.ToggleSide, .ToggleInsp, .ToggleBottom, .LensRange], [.Theme, .Language]
     ])
     group(mut m, a, "移動", [[.Back, .Forward], [.PickSymbol, .Definition, .Explain, .Bracket]])
     group(mut m, a, "@window", [])

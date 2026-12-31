@@ -1,0 +1,76 @@
+/// 方針の違う修正案を、同じ条件で実際に動かして比べる。順位は付けず、測った値だけを並べる。
+namespace hemo.arena
+
+@derive(Copy, Eq, Show, std.Json) pub enum Plan { Smallest, Typed, Split }
+pub const PLANS: [Plan; 3] = [.Smallest, .Typed, .Split]
+pub fn Plan.label(p: Plan) -> str { match p { .Smallest => "最小の修正", .Typed => "型で制約", .Split => "責務を分離" } }
+/// 依頼文に添える方針。
+pub fn Plan.brief(p: Plan) -> str {
+    match p {
+        .Smallest => "the smallest possible change at the reported place, reusing what the file already has."
+        .Typed => "make the unsafe state impossible to express: introduce a small type that can only be built from a checked or cleaned value, and let the vulnerable code accept only that type. Keep public signatures that tests and callers use."
+        .Split => "separate responsibilities: move the security-relevant step into one dedicated function so that every path goes through it, and keep the original function free of that logic."
+    }
+}
+
+@derive(std.Json) pub struct File { pub path: str, pub text: str, pub base: str }
+
+@derive(std.Json) pub struct Entry {
+    pub id: u64
+    pub plan: Plan
+    pub source: hemo.propose.Source
+    pub reason: str = ""
+    pub assumptions: Vec<str> = []
+    pub files: Vec<File> = []
+    pub added: u64 = 0
+    pub removed: u64 = 0
+    /// 新しく触れようとしている先。空でなければ、人が許すまで動かさない
+    pub held: Vec<str> = []
+    pub allowed: bool = false
+    /// 増える `needs` と `fails`。読み取れなければ `unread`
+    pub needs: Vec<str> = []
+    pub fails: Vec<str> = []
+    pub unread: bool = false
+    pub result: Option<hemo.verify.Result> = .None
+    pub kept: Vec<str> = []
+    pub broken: Vec<str> = []
+    /// 修正前に失敗し、この案で合格したテスト
+    pub proven: Vec<str> = []
+    /// 動かしたときの、作業領域全体の指紋
+    pub seen: str = ""
+    /// 案を作れなかった理由
+    pub failed: str = ""
+}
+
+/// 変更量と、増える権限を、実行せずに調べる。
+pub fn Entry.weigh(mut e: Entry, path: str, old0: str, new0: str) {
+    let old = old0.replace("\r\n", "\n")
+    let new = new0.replace("\r\n", "\n")
+    if old == new { return }
+    for d in diff.diff_lines("${old}\n", "${new}\n") { if !(d.op is .Equal) { e.removed += d.a_len; e.added += d.b_len } }
+    for x in hemo.guard.added(old, new) { if !e.held.contains(x) { e.held.push(x.clone()) } }
+    if path.ends_with(".blood") {
+        let got: Option<Vec<hemo.effects.Change>> = try hemo.effects.compare(old, new)
+        if got is .Some(cs) {
+            for c in cs {
+                for n in c.needs_added { if !e.needs.contains(n) { e.needs.push(n.clone()) } }
+                for n in c.fails_added { if !e.fails.contains(n) { e.fails.push(n.clone()) } }
+            }
+        } else { e.unread = true }
+    }
+    e.files.push(File { path: path.clone(), text: new.clone(), base: hemo.digest(old) })
+}
+
+pub fn Entry.waiting(e: Entry) -> bool { e.failed.is_empty() && e.result is .None && !e.stopped() }
+/// 人の許しを待っている。
+pub fn Entry.stopped(e: Entry) -> bool { !e.held.is_empty() && !e.allowed && e.result is .None }
+/// 型検査とすべてのテストに通り、要件を 1 件も破らず、触れる先も増やさない。
+pub fn Entry.clean(e: Entry) -> bool { (if e.result is .Some(r) { r.passed() } else { false }) && e.broken.is_empty() && e.held.is_empty() && e.needs.is_empty() && !e.unread }
+
+/// 条件をすべて満たした案のうち、変更がいちばん少ないもの。同じなら先のもの。
+pub fn least(es: Vec<Entry>) -> Option<u64> {
+    let best: Option<u64> = .None
+    let size: u64 = std.u64.MAX
+    for e in es { if e.clean() && e.added + e.removed < size { size = e.added + e.removed; best = .Some(e.id) } }
+    best
+}

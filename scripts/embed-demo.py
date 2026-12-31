@@ -12,7 +12,9 @@ lines.append(f"pub const FILES: [(str, str); {len(files)}] = [")
 for f in files:
     lines.append(f"    ({lit(f)}, {lit((root / 'demo' / f).read_text())}),")
 lines[-1] = lines[-1].rstrip(",")
-lines += ["]", "", f"pub const RECORDED: str = {lit((root / 'demo/recorded.blood.txt').read_text())}", ""]
+lines += ["]", ""]
+for name, f in [("RECORDED", "recorded.blood.txt"), ("REPORT_TEST", "report_test.blood.txt"), ("TYPED", "arena/typed.blood.txt"), ("SPLIT", "arena/split.blood.txt")]:
+    lines += [f"pub const {name}: str = {lit((root / 'demo' / f).read_text())}", ""]
 text = "\n".join(lines)
 out = root / "core/demo_data.blood"
 if "--check" in sys.argv:

@@ -1,0 +1,257 @@
+/// 要件の一覧、指摘ごとの要件、書き込む欄、関数の上の注釈。
+namespace hemostat.view
+
+pub struct TabItem { label: str, count: u64 = 0, on: bool, key: str, act: hemostat.app.Do }
+/// 見出しの並び。欄が狭いときや語が長いときは、間隔を詰めてすべてを見せる。
+fn tab_row(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x0: f32, y: f32, max: f32, items: Vec<TabItem>) -> f32 {
+    let sum: f32 = 0.0
+    for i in items { sum += f.m.width(i.label, 12.0, .Medium) + if i.count > 0 { f.m.width("${i.count}", 11.0, .Regular) + 6.0 } else { 0.0 } }
+    let pad = std.num.clamp((max - sum) / items.len().to_f32(), 8.0, 20.0)
+    let x = x0
+    for i in items { x += tab(mut f, a, t, x, y, hemostat.app.HEAD, i.label, i.count, i.on, i.key, i.act, pad) }
+    x
+}
+
+fn clause_ink(t: hemostat.theme.Theme, s: hemo.contract.Status) -> hemostat.gfx.Ink {
+    match s { .Held => t.good, .Claimed => t.compiler, .Unrun => t.faint, .Open => t.report, .Stale => t.report, .Lost => t.bad, .Broken => t.bad }
+}
+fn clause_mark(s: hemo.contract.Status) -> str { match s { .Held => "✓", .Claimed => "✓", .Unrun => "–", .Open => "–", .Stale => "↻", .Lost => "✕", .Broken => "✕" } }
+
+/// プロジェクト全体の要件。先に見るべきものから並べる。
+fn contract(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R) {
+    let x = r.x + 14.0
+    let w = r.w - 28.0
+    let n = a.s.clauses.len()
+    if n == 0 {
+        f.layer(1)
+        f.clip = .Some(r)
+        let y = prose(mut f, x, r.y + 16.0, w, "まだ要件がありません。", 13.0, .Medium, t.text) + 4.0
+        y = prose(mut f, x, y, w, "要件は、このプロジェクトが守り続ける仕様です。指摘を直した後も ${hemo.contract.DIR} に残り、関わるコードが変わると要再確認になります。", 12.0, .Regular, t.soft) + 12.0
+        if a.can(.Suggest) { let _ = button(mut f, a, t, x, y, 28.0, "要件の案を作る", "", "side/suggest", .Suggest, .Solid); y += 36.0 }
+        let _ = button(mut f, a, t, x, y, 28.0, "要件を自分で書く", "", "side/write", .WriteClause, .Plain)
+        return
+    }
+    f.layer(2)
+    let (held, bad) = a.tally()
+    let y = r.y + 10.0
+    let tw = f.text(x, y, 20.0, "守られている ${held} / ${n}", 13.0, .Bold, if held == n { t.good } else { t.text })
+    if bad > 0 { let _ = f.text_in(x + tw + 10.0, y, 20.0, w - tw - 10.0, "見直しが必要 ${bad}", 11.0, .Bold, t.report) }
+    // 割合を、数と同じ順の帯で示す。
+    y += 26.0
+    f.round(r4(x, y, w, 4.0), t.line, 2.0)
+    f.round(r4(x, y, w * held.to_f32() / n.to_f32(), 4.0), t.good, 2.0)
+    y += 14.0
+    let running = if a.job is .Some(j) { j.plan.phase is .Contract } else { false }
+    let bw = if running { button(mut f, a, t, x, y, 26.0, "停止", "", "side/stop", .Stop, .Plain) } else { button(mut f, a, t, x, y, 26.0, "すべて確かめる", "", "side/check", .CheckContract, if held == n { .Plain } else { .Mark }) }
+    if running { let _ = f.text_in(x + bw + 10.0, y, 26.0, w - bw - 10.0, "確かめています…", 11.0, .Medium, t.compiler) }
+    else { let ww = button_width(f.m, "自分で書く", ""); if bw + ww + 6.0 <= w { let _ = button(mut f, a, t, x + bw + 6.0, y, 26.0, "自分で書く", "", "side/write", .WriteClause, .Ghost) } }
+    y += 34.0
+    let fresh = a.s.unwritten("").len()
+    if fresh > 0 && !running {
+        let _ = button(mut f, a, t, x, y, 24.0, "合格 ${fresh} 件を記録に残す", "", "side/inscribe", .Inscribe, .Plain)
+        y += 32.0
+    }
+    f.fill(r4(r.x, y, r.w, 1.0), t.line)
+    let body = r4(r.x, y + 1.0, r.w, r.bottom() - y - 1.0)
+    f.layer(1)
+    f.clip = .Some(body)
+    let order: Vec<(u64, u64)> = []
+    for i in 0..n { order.push((a.s.stands(a.s.clauses[i].id).status.rank(), i)) }
+    order.sort_by { p, q => if p.0 != q.0 { if p.0 < q.0 { .Less } else { .Greater } } else if p.1 < q.1 { .Less } else { .Greater } }
+    let z = body.y - a.scroll[1]
+    for o in order {
+        let i = o.1
+        let st = a.s.stands(a.s.clauses[i].id)
+        let ls = f.m.wrap(raw(a.s.clauses[i].text), 12.0, .Medium, w)
+        let h = ls.len().to_f32() * 19.0 + 32.0
+        if z + h > body.y && z < body.bottom() {
+            let q = r4(r.x, z, r.w, h)
+            let on = a.clause == a.s.clauses[i].id
+            if on { f.fill(q, t.select); f.fill(r4(q.x, q.y, 3.0, q.h), t.soft) } else if over(f, a) { f.fill(q, t.hover) }
+            let v = z + 7.0
+            for l in ls { let _ = f.text(x, v, 19.0, l, 12.0, .Medium, t.text); v += 19.0 }
+            let ink = clause_ink(t, st.status)
+            let mw = f.text(x, v, 17.0, clause_mark(st.status), 11.0, .Bold, ink) + 5.0
+            let sw = f.text(x + mw, v, 17.0, st.status.label(), 11.0, .Bold, ink) + mw + 10.0
+            let _ = f.text_in(x + sw, v, 17.0, w - sw, a.s.clauses[i].symbol, 11.0, .Mono, t.faint)
+            f.fill(r4(q.x + 14.0, q.bottom() - 1.0, q.w - 14.0, 1.0), t.line)
+            ring(mut f, a, t, q.inset(4.0, 2.0), "side/q${i}", 4.0)
+            f.hit(q, .Clause { id: a.s.clauses[i].id.clone() }, "side/q${i}", raw("${a.s.clauses[i].text} ${f.m.say(st.status.label(), .Regular)}"))
+        }
+        z += h
+    }
+    let tall = z + a.scroll[1] - body.y + 10.0
+    f.limits[1] = std.num.max(tall - body.h, 0.0)
+    bar(mut f, t, body, a.scroll[1], tall)
+}
+
+/// 選んでいる指摘の要件。案、採用済み、ほかの指摘から生まれたものの順。
+fn clauses(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
+    let y = y0
+    if a.talk is .Some(k) { if k.ask.goal is .Clauses {
+        y = origin(mut f, x, y, "${a.engine_name()}　${(a.now - std.num.min(k.since, a.now)) / 1000} 秒", t.model)
+        y = prose(mut f, x, y, w, "守りたい要件の案を考えています…", 13.0, .Medium, t.text) + 2.0
+        let s = hemo.ai.glimpse(std.text.from_utf8_lossy(k.out.view_of()), true)
+        if !s.is_empty() { y = prose(mut f, x, y, w, raw(s), 12.0, .Regular, t.soft) + 2.0 }
+        y = given(mut f, t, x, y + 4.0, w, k.ask) + 16.0
+    } }
+    let key = a.s.selected.clone()
+    let drafts = a.s.drafted(key)
+    let born = a.s.born(key)
+    if !drafts.is_empty() {
+        y = label(mut f, t, x, y, "要件の案（未判断 ${drafts.len()}）")
+        let from = if a.s.clause(drafts[0]) is .Some(c) { hemo.session.clause_source(c.source) } else { "" }
+        y = origin(mut f, x, y, from, t.model) + 2.0
+        for id in drafts { y = card(mut f, a, t, x, y, w, id, true) }
+        if drafts.len() > 1 { let _ = button(mut f, a, t, x, y, 26.0, "残りの案をすべて採用", "", "insp/keepall", .AdoptAll, .Plain); y += 40.0 }
+    }
+    if !born.is_empty() {
+        y = label(mut f, t, x, y, "この指摘から生まれた要件")
+        for id in born { y = card(mut f, a, t, x, y, w, id, false) }
+    }
+    // この指摘とは別に決めた要件のうち、選んでいるものと、同じ関数のもの。
+    let rest = [c.id.clone() for c in a.s.clauses if (c.finding != key || key.is_empty()) && (c.id == a.clause || c.symbol == a.reach_name)]
+    if !rest.is_empty() {
+        y = label(mut f, t, x, y, "この関数のほかの要件")
+        for id in rest { y = card(mut f, a, t, x, y, w, id, false) }
+    }
+    if drafts.is_empty() && born.is_empty() && rest.is_empty() && a.talk is .None {
+        y = prose(mut f, x, y, w, "この指摘の要件はまだありません。", 13.0, .Medium, t.text) + 4.0
+        y = prose(mut f, x, y, w, "直した後も守り続けたい仕様を、短い文で残します。テストと結び付けると、後の変更で破れたときに気づけます。", 12.0, .Regular, t.soft) + 10.0
+    }
+    let bx = x
+    if a.can(.Suggest) && drafts.is_empty() { bx += button(mut f, a, t, bx, y, 26.0, if born.is_empty() { "要件の案を作る" } else { "ほかの案を作る" }, "", "insp/suggest", .Suggest, .Plain) + 6.0 }
+    if bx + button_width(f.m, "自分で書く", "") > x + w { bx = x; y += 32.0 }
+    let _ = button(mut f, a, t, bx, y, 26.0, "自分で書く", "", "insp/write", .WriteClause, .Plain)
+    y + 34.0
+}
+
+/// 要件 1 件。いまの状態、理由、確かめるテスト、選べる操作。
+fn card(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32, id: str, draft: bool) -> f32 {
+    let .Some(c) = a.s.clause(id) else { return y0 }
+    let st = a.s.stands(id)
+    let on = a.clause == id
+    let y = y0
+    let ink = clause_ink(t, st.status)
+    f.fill(r4(x - 10.0, y + 2.0, 2.0, 16.0), if on { t.text } else { ink })
+    y = prose(mut f, x, y, w, raw(c.text), 13.0, .Medium, t.text) + 2.0
+    // 状態。案のうちは、いまのテストで確かめられるかを先に示す。
+    let mw = f.text(x, y, 18.0, clause_mark(st.status), 11.0, .Bold, ink) + 5.0
+    let sw = f.text(x + mw, y, 18.0, st.status.label(), 11.0, .Bold, ink) + mw + 10.0
+    let g = r4(x + sw - 4.0, y, std.num.min(f.m.width(c.symbol, 11.0, .Mono) + 8.0, w - sw + 4.0), 18.0)
+    if over(f, a) { f.round(g, t.hover, 3.0) }
+    let _ = f.text_in(x + sw, y, 18.0, w - sw, c.symbol, 11.0, .Mono, t.compiler)
+    ring(mut f, a, t, g, "insp/go${id}", 3.0)
+    f.hit(g, .Clause { id: id.clone() }, "insp/go${id}", "${c.symbol} を開く")
+    y += 20.0
+    if !st.why.is_empty() && !(st.status is .Held) && !(draft && st.status is .Unrun) { y = prose(mut f, x, y, w, st.why, 11.0, .Regular, if st.status is .Broken || st.status is .Lost { t.bad } else { t.soft }) + 1.0 }
+    if !c.why.is_empty() && (draft || on) { y = prose(mut f, x, y, w, raw(c.why), 11.0, .Regular, t.soft) + 2.0 }
+    if c.way is .Powers { y = prose(mut f, x, y, w, if c.needs.is_empty() && c.touch.is_empty() { "確かめ方: 触れる先がないままであること" } else { "確かめ方: 触れる先が増えないこと（基準: ${std.text.join(c.needs, "、")}${if !c.needs.is_empty() && !c.touch.is_empty() { "、" } else { "" }}${std.text.join(c.touch, "、")}）" }, 11.0, .Regular, t.soft) + 2.0 }
+    let caught: Vec<str> = if a.s.seal(id) is .Some(s) { s.caught.clone() } else { [] }
+    let n: u64 = 0
+    for l in c.tests { y = test_line(mut f, a, t, x, y, w, id, l.path, l.name, true, l.caught || caught.contains(l.name), n); n += 1 }
+    // 対象を呼ぶが、要件を確かめるとは認めていないテスト。
+    if !(c.way is .Powers) && (on || c.way is .Open) {
+        if a.s.index.function(c.symbol, c.path) is .Some(at) {
+            let loose = [p for p in a.s.watched.of(at) if !c.tests.any({ l => l.path == a.s.index.path(p) && l.name == a.s.index.item(p).name })]
+            if !loose.is_empty() { y = prose(mut f, x, y + 2.0, w, "この関数を呼ぶテスト（要件を確かめるとは、まだ認めていません）", 11.0, .Regular, t.faint) }
+            for p in loose { if n >= 8 { break }; y = test_line(mut f, a, t, x, y, w, id, a.s.index.path(p).to_owned(), a.s.index.item(p).name, false, false, n); n += 1 }
+        }
+    }
+    y += 5.0
+    let bx = x
+    if draft {
+        bx += button(mut f, a, t, bx, y, 24.0, "採用", "", "insp/keep${id}", .Adopt { id: id.clone() }, if a.next_draft() == .Some(id.clone()) { .Mark } else { .Plain }) + 6.0
+        named(mut f, raw("${f.m.say("採用", .Regular)} ${c.text}"))
+        let _ = button(mut f, a, t, bx, y, 24.0, "却下", "", "insp/drop${id}", .Drop { id: id.clone() }, .Plain)
+        named(mut f, raw("${f.m.say("却下", .Regular)} ${c.text}"))
+        y += 24.0
+    } else {
+        let any = false
+        if c.way is .Open && (a.model_ready() || hemo.demo.has_test(c)) && a.talk is .None { bx += button(mut f, a, t, bx, y, 24.0, "確かめるテストを作る", "", "insp/test${id}", .TestFor { id: id.clone() }, .Mark) + 6.0; any = true }
+        if st.status is .Stale || st.status is .Unrun || st.status is .Claimed { bx += button(mut f, a, t, bx, y, 24.0, "確かめる", "", "insp/check${id}", .CheckContract, .Plain) + 6.0; any = true }
+        if on {
+            if bx + button_width(f.m, "要件から外す", "") > x + w { bx = x; y += 30.0 }
+            let _ = button(mut f, a, t, bx, y, 24.0, "要件から外す", "", "insp/retire${id}", .Retire { id: id.clone() }, .Ghost)
+            any = true
+        }
+        if any { y += 24.0 }
+    }
+    f.fill(r4(x, y + 9.0, w, 1.0), t.line)
+    y + 20.0
+}
+priv fn test_line(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y: f32, w: f32, id: str, path: str, name: str, on: bool, caught: bool, n: u64) -> f32 {
+    let what = if on { "外す" } else { "結び付ける" }
+    let bw = f.m.width(what, 11.0, .Medium) + 14.0
+    let q = r4(x - 4.0, y, w - bw - 2.0, 20.0)
+    if over(f, a) { f.round(q, t.hover, 3.0) }
+    let _ = f.text_in(x, y, 20.0, w - bw - 10.0, raw("${if on { "•" } else { "◦" }} ${name}"), 11.0, .Regular, if on { t.compiler } else { t.soft })
+    let line: u64 = if a.s.index.test(path, name) is .Some(p) { a.s.index.item(p).line } else { 0 }
+    ring(mut f, a, t, q, "insp/ct${id}${n}", 3.0)
+    f.hit(q, .Jump { path: path.clone(), line, col: 0 }, "insp/ct${id}${n}", raw(name))
+    let b = r4(x + w - bw, y + 1.0, bw, 18.0)
+    f.boxed(b, if over(f, a) { t.hover } else { t.raised }, 4.0, t.line, 1.0)
+    let _ = f.text(b.x + 7.0, b.y, 18.0, what, 11.0, .Medium, t.soft)
+    ring(mut f, a, t, b, "insp/tie${id}${n}", 4.0)
+    f.hit(b, .Tie { id: id.clone(), path: path.clone(), name: name.clone(), on: !on }, "insp/tie${id}${n}", raw("${f.m.say(what, .Regular)} ${name}"))
+    if !caught { return y + 21.0 }
+    let _ = f.text_in(x + 12.0, y + 20.0, 17.0, w - 12.0, "直す前のコードで、失敗することを確かめました", 11.0, .Regular, t.good)
+    y + 38.0
+}
+
+/// 自分の言葉で要件を書く欄。対象の関数を必ず示す。
+fn clause_prompt(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme) {
+    let .Some(b) = a.buf() else { return }
+    let e = a.editor_rect()
+    let w = std.num.min(640.0, e.w - 24.0)
+    let h: f32 = 106.0
+    let (_, y1) = spot(f, a, a.s.open[b].doc.sel.caret)
+    let y = if y1 + 26.0 + h < e.bottom() { y1 + 26.0 } else if y1 - h - 6.0 > e.y { y1 - h - 6.0 } else { e.y + 12.0 }
+    let r = r4(std.num.max(std.num.min(e.x + a.gutter() - 8.0, e.right() - w - 12.0), e.x + 8.0), std.num.max(y, e.y + 4.0), w, h)
+    sheet(mut f, t, r)
+    let name = if a.here_symbol() is .Some(s) { s.1.clone() } else { "" }
+    field(mut f, a, t, r4(r.x + 8.0, r.y + 8.0, r.w - 16.0, 34.0), a.field, "この関数が守ることを 1 文で（例: 失敗しても鍵をログに残さない）", "modal/field", true, t.ring)
+    let _ = f.text_in(r.x + 14.0, r.y + 48.0, 20.0, r.w - 28.0, name, 11.0, .Mono, t.compiler)
+    let bw = button_width(f.m, "要件に加える", "↩")
+    let _ = button(mut f, a, t, r.right() - bw - 8.0, r.bottom() - 32.0, 24.0, "要件に加える", "↩", "modal/send", .Send, .Solid)
+    let _ = f.text_in(r.x + 14.0, r.bottom() - 32.0, 24.0, r.w - bw - 40.0, "${hemo.contract.DIR} に保存します。ソースには書き込みません", 11.0, .Regular, t.faint)
+}
+
+/// 関数の上の 1 行。項目ごとに、宣言、テスト、指摘、要件へ移れる。
+fn lens_row(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, r: hemostat.gfx.R, i: u64, y: f32, x0: f32) {
+    if i >= a.lens.len() { return }
+    let lh = hemostat.app.LINE
+    let n = a.lens[i].clone()
+    let none = n.needs.is_empty() && n.touch.is_empty()
+    let all = n.needs.clone()
+    for p in n.touch { all.push(f.m.say(p, .Regular)) }
+    let parts: Vec<(str, hemostat.gfx.Ink, hemostat.app.Do)> = []
+    let path: str = if a.buf() is .Some(b) { a.s.open[b].path.clone() } else { "" }
+    parts.push((if none { "needs 宣言なし" } else { raw("needs ${std.text.join(all, ", ")}") }, if n.touch.is_empty() { t.faint } else { t.report }, .Jump { path: move path, line: n.line, col: 0 }))
+    parts.push(("関連テスト ${n.tests.len()} 件", if n.tests.is_empty() { t.report } else { t.faint }, .TestsOf { name: n.name.clone() }))
+    if n.findings.len() > 0 { parts.push(("指摘 ${n.findings.len()} 件", t.report, .Reported { key: n.findings[0].clone() })) }
+    if n.worst is .Some(s) {
+        let id = n.clauses[0].clone()
+        for c in n.clauses { if a.s.stands(c).status == s { id = c.clone(); break } }
+        // 一部だけの状態を、すべての状態のように見せない。
+        let k = n.clauses.count { c => a.s.stands(c).status == s }
+        parts.push((if k == n.clauses.len() { "要件 ${k} 件: ${s.label()}" } else { "要件 ${n.clauses.len()} 件のうち ${k} 件: ${s.label()}" }, clause_ink(t, s), .Clause { id: move id }))
+    } else if n.findings.len() > 0 { parts.push(("要件なし", t.faint, .ShowInsp { tab: .Contract })) }
+    let x = x0
+    let k: u64 = 0
+    for p in parts {
+        let w = f.m.width(p.0, 11.0, .Regular)
+        if x + w > r.right() - 10.0 && k > 0 { break }
+        // 横に送ったときも、押せる範囲は見えている部分だけにする。
+        let left = std.num.max(x - 4.0, r.x + a.gutter())
+        let q = r4(left, y + 2.0, std.num.min(x + w + 4.0, r.right()) - left, lh - 3.0)
+        if q.w <= 8.0 { x += w + 18.0; k += 1; continue }
+        let hot = over(f, a)
+        if hot { f.round(q, t.hover, 3.0) }
+        let _ = f.text_in(x, y + 1.0, lh, r.right() - x - 10.0, p.0, 11.0, .Regular, if hot { t.text } else { p.1 })
+        f.area(q, p.2.clone(), "top/lens${i}-${k}", .Hand)
+        named(mut f, p.0)
+        x += w + 18.0
+        k += 1
+    }
+}

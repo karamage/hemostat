@@ -111,6 +111,10 @@ priv fn assigned(s: str, i: u64) -> Option<(u64, u64)> {
         while j < s.len() && (s.byte(j) == ' ' || s.byte(j) == '"' || s.byte(j) == '\'') { j += 1 }
         if same(s, j, "bearer ") { j += 7 }
         let end = run(s, j) { b => b > 32 && b != '"' && b != '\'' && b != ',' && b != ';' && b != ')' && b != '}' }
+        // 「token= の形式」のように、値ではなく文が続くもの。英数字を含めば値とみなす。
+        if std.text.matches_at(s, j, "」") || std.text.matches_at(s, j, "』") { continue }
+        let prose = run(s, j) { b => b > 32 && !std.text.is_ascii_alnum(b) }
+        if prose >= end && (std.text.matches_at(s, j, "の") || std.text.matches_at(s, j, "を")) { continue }
         // 型名など短い語は値とみなさない。
         if end - j >= 6 { return .Some((j, end)) }
     }

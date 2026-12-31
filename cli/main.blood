@@ -5,6 +5,8 @@ const USAGE: str = """
 使い方:
   hemotool findings <フォルダ> [--json]           Strix の実行結果を読み、指摘と該当箇所の状態を出す
   hemotool verify <フォルダ> --trust [--json]     型検査と回帰テストを写しの中で実行する
+  hemotool contract <フォルダ> --trust [--strict] [--json]
+                                                  採用済みの要件が、いまのコードで守られているかを確かめる
 """
 
 @derive(std.Json) struct Row { key: str, id: str, run: str, severity: str, title: str, file: str, line: u64, place: str }
@@ -14,13 +16,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
     let words: Vec<str> = []
     let json = false
     let trust = false
+    let strict = false
     let i: u64 = 0
     while std.sys.Env.arg(i) is .Some(a) {
         i += 1
-        match a { "--json" => json = true, "--trust" => trust = true, _ => { if a.starts_with("-") { return usage() }; words.push(a.clone()) } }
+        match a { "--json" => json = true, "--trust" => trust = true, "--strict" => strict = true, _ => { if a.starts_with("-") { return usage() }; words.push(a.clone()) } }
     }
     if words.len() != 2 { return usage() }
-    match words[0] { "findings" => findings(words[1], json), "verify" => verify(words[1], trust, json), _ => usage() }
+    match words[0] { "findings" => findings(words[1], json), "verify" => verify(words[1], trust, json), "contract" => contract(words[1], trust, strict, json), _ => usage() }
 }
 
 fn usage() -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln(USAGE); 2 }
@@ -67,17 +70,14 @@ fn place(root: str, l: hemo.finding.Location) -> str needs { std.sys.Fs } {
     }
 }
 
-fn verify(dir: str, trust: bool, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
-    if !trust { std.sys.Stdio.eprintln("このフォルダのテストを実行します。中身を信頼できる場合だけ --trust を付けてください"); return 2 }
+/// アプリと同じ手順で写しを作り、型検査とテストを実行する。準備できなければ理由を出して .None を返す。
+fn run(mut s: hemo.session.Session, phase: hemo.session.Phase) -> Option<(hemo.session.Plan, hemo.verify.Result)> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let blood: str = std.sys.Env.var("HEMOSTAT_BLOOD") ?? "blood"
-    let home: str = std.sys.Env.var("HEMOSTAT_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Library/Application Support/Hemostat")
-    // 状態はアプリと共有しない。アプリの実行中に使っても作業状態を壊さない。
-    let s = hemo.session.start(std.path.join(home, "cli"), dir) catch { hemo.session.Failed { message } => { std.sys.Stdio.eprintln(message); return 2 } }
     s.trusted = true
-    let plan = s.prepare("cli", .After) catch { hemo.session.Failed { message } => { std.sys.Stdio.eprintln(message); return 2 } }
+    let plan = s.prepare(if phase is .Contract { "" } else { "cli" }, phase) catch { hemo.session.Failed { message } => { std.sys.Stdio.eprintln(message); return .None } }
     let r = hemo.verify.Result { commands: ["blood --json check"], inputs: plan.inputs.clone() }
     let v = exec(blood, ["-V".clone()], plan.dir, 5)
-    if !v.1.contains("0.0.27") { hemo.session.drop_dir(plan.dir); std.sys.Stdio.eprintln("Blood v0.0.27 が見つかりません。HEMOSTAT_BLOOD で指定してください"); return 2 }
+    if !v.1.contains("0.0.27") { hemo.session.drop_dir(plan.dir); std.sys.Stdio.eprintln("Blood v0.0.27 が見つかりません。HEMOSTAT_BLOOD で指定してください"); return .None }
     r.toolchain = "Blood v0.0.27"
     let c = exec(blood, hemo.verify.check_args(plan.db), plan.dir, 180)
     hemo.verify.read_check(mut r, c.0, c.1, c.2)
@@ -86,7 +86,21 @@ fn verify(dir: str, trust: bool, json: bool) -> u8 needs { std.sys.Stdio, std.sy
         r.commands.push("blood --json test --engine vm")
         hemo.verify.read_test(mut r, t.0, t.1, t.2)
     }
-    hemo.session.drop_dir(plan.dir)
+    .Some((move plan, move r))
+}
+/// 状態はアプリと共有しない。アプリの実行中に使っても作業状態を壊さない。
+fn session(dir: str, trust: bool) -> Option<hemo.session.Session> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if !trust { std.sys.Stdio.eprintln("このフォルダのテストを実行します。中身を信頼できる場合だけ --trust を付けてください"); return .None }
+    let home: str = std.sys.Env.var("HEMOSTAT_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Library/Application Support/Hemostat")
+    let s = hemo.session.start(std.path.join(home, "cli"), dir) catch { hemo.session.Failed { message } => { std.sys.Stdio.eprintln(message); return .None } }
+    .Some(move s)
+}
+
+fn verify(dir: str, trust: bool, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let .Some(s) = session(dir, trust) else { return 2 }
+    let .Some(got) = run(mut s, .After) else { return 2 }
+    let r = got.1.clone()
+    hemo.session.drop_dir(got.0.dir)
     for x in mut r.cases { x.expected = hemo.redact.clean(x.expected); x.actual = hemo.redact.clean(x.actual); x.detail = hemo.redact.clean(x.detail) }
     for p in mut r.problems { p.message = hemo.redact.clean(p.message) }
     r.note = hemo.redact.clean(r.note)
@@ -98,6 +112,30 @@ fn verify(dir: str, trust: bool, json: bool) -> u8 needs { std.sys.Stdio, std.sy
         if !r.note.is_empty() { say(hemo.redact.clean(r.note)) }
     }
     if r.passed() { 0 } else { 1 }
+}
+
+@derive(std.Json) struct Rule { id: str, text: str, symbol: str, path: str, status: str, why: str }
+@derive(std.Json) struct Contract { check: str, held: u64, open: u64, bad: u64, unreadable: Vec<str>, rules: Vec<Rule> }
+
+/// 採用済みの要件を、いまのコードで確かめる。テストのない要件は数えて知らせ、`--strict` のときだけ不合格にする。
+fn contract(dir: str, trust: bool, strict: bool, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let .Some(s) = session(dir, trust) else { return 2 }
+    let bad = hemo.contract.load(s.root).bad
+    if s.clauses.is_empty() && bad.is_empty() { std.sys.Stdio.eprintln("${hemo.contract.DIR} に要件がありません"); return 2 }
+    let .Some(got) = run(mut s, .Contract) else { return 2 }
+    s.record(got.0, got.1.clone())
+    let out = Contract { check: got.1.check.label(), held: 0, open: 0, bad: bad.len(), unreadable: bad.clone(), rules: [] }
+    for c in s.clauses {
+        let st = s.stands(c.id)
+        match st.status { .Held => out.held += 1, .Open => out.open += 1, _ => out.bad += 1 }
+        out.rules.push(Rule { id: c.id.clone(), text: hemo.redact.clean(c.text), symbol: c.symbol.clone(), path: c.path.clone(), status: st.status.label(), why: hemo.redact.clean(st.why) })
+    }
+    if json { say(std.json.encode(out)) } else {
+        for r in out.rules { say("${r.status}\t${r.symbol}\t${r.text}\t${r.why}") }
+        for p in out.unreadable { std.sys.Stdio.eprintln("読み取れない要件: ${p}") }
+        std.sys.Stdio.eprintln("型検査 ${out.check}、守られている ${out.held} 件、未確認 ${out.open} 件、要対応 ${out.bad} 件")
+    }
+    if out.bad > 0 || strict && out.open > 0 || !(got.1.check is .Passed) { 1 } else { 0 }
 }
 
 fn exec(program: str, args: Vec<str>, dir: str, secs: u64) -> (hemo.verify.End, str, str) needs { std.sys.Process } {

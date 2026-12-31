@@ -46,6 +46,12 @@ pub fn proven(before: Result, after: Result) -> Vec<str> {
     [c.name.clone() for c in after.cases if c.outcome is .Passed && before.cases.any({ b => b.name == c.name && b.path == c.path && b.outcome is .Failed })]
 }
 
+/// ほかのテストの結果にかかわらず、修正前の失敗から合格に変わったテスト。案どうしを比べるときに使う。
+pub fn turned(before: Result, after: Result) -> Vec<str> {
+    if !(before.check is .Passed) || !(after.check is .Passed) { return [] }
+    [c.name.clone() for c in after.cases if c.outcome is .Passed && before.cases.any({ b => b.name == c.name && b.path == c.path && b.outcome is .Failed })]
+}
+
 /// ファイルにあるテストの名前。
 pub fn test_names(source: str) -> Vec<str> {
     let out: Vec<str> = []

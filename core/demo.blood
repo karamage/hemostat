@@ -61,3 +61,44 @@ pub fn propose(mut s: hemo.session.Session, key: str) needs { std.sys.Fs, std.sy
         [hemo.session.NewFile { path: "src/log.blood", text: RECORDED }]
     )?
 }
+
+/// 収録済みの要件の案。4 件目は、いまのテストでは確かめられないことを含めて見せる。
+pub fn suggest(mut s: hemo.session.Session, key: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    s.suggest(key, .Recorded, [
+        hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "メールアドレスは先頭 1 文字とドメイン、電話番号は末尾 4 桁だけを残す", why: "指摘が求める安全な振る舞いです。既存のテストが、合成データの出力全体を比べています。", tests: ["連絡先を伏せて記録する".clone()] }
+        hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "利用者 ID と項目の順序は変えない", why: "監視の仕組みが key=value の並びを読むため、直したときに壊してはいけない振る舞いです。", tests: ["項目の順序と利用者 ID は変えない".clone()] }
+        hemo.session.Wish { symbol: "contacts.log.line", way: .Powers, text: "ログの整形に、新しい権限を加えない", why: "文字列を作るだけの関数なので、ファイルや通信に触れる必要はありません。" }
+        hemo.session.Wish { symbol: "contacts.log.report", way: .Open, text: "日次レポートの全行で連絡先を伏せる", why: "report も line を呼びますが、いまのテストが見ているのは改行の数だけです。" }
+    ])
+}
+
+/// 収録済みのテストがある要件か。
+pub fn has_test(c: hemo.contract.Clause) -> bool { c.symbol == "contacts.log.report" && c.source is .Recorded }
+/// 収録済みの要件に対応する、収録済みのテスト。
+pub fn propose_test(mut s: hemo.session.Session, key: str, id: str) needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed } {
+    let ours = if s.clause(id) is .Some(c) { has_test(c) } else { false }
+    if !ours { fail hemo.session.Failed { message: "この要件には、収録済みのテストがありません。「設定」で AI を選ぶと、テストの案を作れます" } }
+    let path = "src/log_tests.blood"
+    let old = (s.text_of(path) ?? "").replace("\r\n", "\n")
+    if hemo.verify.test_names(old).contains(hemo.verify.test_names(REPORT_TEST)[0]) { fail hemo.session.Failed { message: "同じ名前のテストがすでにあります" } }
+    let _ = s.propose(
+        key, .Recorded, "日次レポートの全行で連絡先を伏せる"
+        "2 人分の合成データで日次レポートを作り、すべての行を期待値と比べます。いまのコードは連絡先をそのまま出すため、直すまでは失敗します。"
+        ["改行の数だけを見ている既存のテストは、そのまま残しています".clone()]
+        [hemo.session.NewFile { path: path.clone(), text: "${old.trim_end_view()}\n\n${REPORT_TEST}" }], .Test, id
+    )?
+}
+
+/// 収録済みの修正案。比べるときは、モデルの案と同じ手順で実際に検査する。
+pub struct Recorded { pub plan: hemo.arena.Plan, pub reason: str, pub assumptions: Vec<str>, pub text: str }
+pub fn candidates(s: hemo.session.Session) -> Vec<Recorded> needs { std.sys.Fs } fails { hemo.session.Failed } {
+    let now = s.text_of("src/log.blood") ?? ""
+    let original = ""
+    for f in FILES { if f.0 == "src/log.blood" { original = f.1.clone() } }
+    if now.replace("\r\n", "\n") != original { fail hemo.session.Failed { message: "収録済みの提案は、デモの最初の内容にだけ使えます。編集を戻すか、デモを作り直してください" } }
+    [
+        Recorded { plan: .Smallest, text: RECORDED, reason: "line の中で、メールアドレスと電話番号を伏せる関数を呼びます。呼び出し側と型は変えません。", assumptions: ["ログ以外の出力先に連絡先が残っていないかは確かめていません".clone()] }
+        Recorded { plan: .Typed, text: TYPED, reason: "伏せ終えた値だけを入れられる型を作り、ログの組み立てはその型しか受け取らないようにします。", assumptions: ["Masked を使わずに文字列を直接作る箇所までは防げません".clone()] }
+        Recorded { plan: .Split, text: SPLIT, reason: "1 行を作る処理と伏せる処理を分け、出来上がった行から連絡先らしい値をまとめて伏せます。", assumptions: ["4 桁以上の数字を含む値は、すべて電話番号とみなしています".clone()] }
+    ]
+}

@@ -39,6 +39,10 @@ pub fn Buffer.dirty(b: Buffer) -> bool { b.recovered || b.doc.state() != b.saved
     pub after: Option<hemo.verify.Result> = .None
     pub confirmed_at: str = ""
     pub events: Vec<Event> = []
+    /// 比べている修正案
+    pub arena: Vec<hemo.arena.Entry> = []
+    /// 要件を決めずに進めることを、利用者が選んだ
+    pub skip_contract: bool = false
 }
 
 @derive(std.Json) pub struct SavedMarks { pub path: str, pub hash: str, pub marks: Vec<hemo.text.Mark> }
@@ -56,6 +60,8 @@ pub fn Buffer.dirty(b: Buffer) -> bool { b.recovered || b.doc.state() != b.saved
     selected: str = ""
     marks: Vec<SavedMarks> = []
     view: str = ""
+    drafts: Vec<hemo.contract.Clause> = []
+    seals: Vec<hemo.contract.Seal> = []
 }
 
 pub struct Session {
@@ -73,6 +79,19 @@ pub struct Session {
     pub view: str = ""
     pub notices: Vec<str> = []
     pub next_id: u64 = 1
+    /// 採用した要件。原本はプロジェクトの `.hemostat/contract/` にある
+    pub clauses: Vec<hemo.contract.Clause> = []
+    /// まだ採否を決めていない要件の案
+    pub drafts: Vec<hemo.contract.Clause> = []
+    /// この Mac で確かめた結果
+    pub seals: Vec<hemo.contract.Seal> = []
+    /// 要件と案の、いまのコードでの状態
+    pub standing: Vec<hemo.contract.Standing> = []
+    pub index: hemo.scope.Index = hemo.scope.none()
+    pub watched: hemo.scope.Watched = hemo.scope.unwatched()
+    /// `index` を作り直した回数。画面側の控えが古いかを見分ける
+    pub learned: u64 = 0
+    priv contract_stamp: str = ""
     priv cache: Vec<Cached> = []
     priv marks: Vec<SavedMarks> = []
 }
@@ -110,6 +129,8 @@ priv fn Session.restore(mut s: Session) needs { std.sys.Fs, std.sys.Clock } {
     s.selected = st.selected.clone()
     s.marks = st.marks.clone()
     s.view = st.view.clone()
+    s.drafts = [c.clone() for c in st.drafts if hemo.contract.sound(c)]
+    s.seals = st.seals.clone()
     for r in hemo.store.recover(s.area) { s.adopt(r) }
     for t in st.tabs {
         let i = s.open_any(t.path) catch { Failed { message } => { s.notices.push("${t.path}: ${message}"); continue } }
@@ -118,6 +139,8 @@ priv fn Session.restore(mut s: Session) needs { std.sys.Fs, std.sys.Clock } {
     s.active = s.open.find_index { b => b.path == st.active }
     if s.active is .None && s.open.len() > 0 { s.active = .Some(0) }
     s.sync()
+    s.read_contract()
+    let _ = s.learn()
 }
 
 /// 強制終了で残った編集を、保存前の状態として開き直す。
@@ -263,7 +286,7 @@ priv fn Session.mark_saved(mut s: Session, i: u64, move hash: str) needs { std.s
 
 /// 外部の変更を確かめる。未編集なら読み直し、編集中なら競合として両方を残す。
 pub fn Session.poll_disk(mut s: Session) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    let moved = false
+    let moved = s.poll_contract()
     for i in 0..s.open.len() {
         let path = s.open[i].path.clone()
         let st = s.stat(path)
@@ -325,6 +348,7 @@ pub fn Session.persist(mut s: Session) needs { std.sys.Fs } fails { Failed } {
         tabs: [Tab { path: b.path.clone(), sel: b.doc.sel } for b in s.open]
         active: if s.active is .Some(a) { s.open[a].path.clone() } else { "" }
         selected: s.selected.clone(), marks: s.marks.clone(), view: s.view.clone()
+        drafts: s.drafts.clone(), seals: s.seals.clone()
     }
     hemo.store.write_state(s.area, std.json.encode(st)) catch { hemo.store.Failed { message } => fail Failed { message: message.clone() } }
 }
@@ -403,11 +427,11 @@ pub fn Session.candidates(s: Session, key: str) -> Vec<str> {
 pub struct NewFile { pub path: str, pub text: str }
 
 /// 提案を登録し、対象の文書に印を付ける。文書の内容はまだ変えない。
-pub fn Session.propose(mut s: Session, key: str, source: hemo.propose.Source, instruction: str, reason: str, assumptions: Vec<str>, files: Vec<NewFile>, kind: hemo.propose.Kind = .Fix) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+pub fn Session.propose(mut s: Session, key: str, source: hemo.propose.Source, instruction: str, reason: str, assumptions: Vec<str>, files: Vec<NewFile>, kind: hemo.propose.Kind = .Fix, clause: str = "") -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     let w = s.work(key)
     let id = s.next_id
     s.next_id += 1
-    let p = hemo.propose.Proposal { id, finding: key.clone(), kind, source: source.clone(), instruction: instruction.clone(), reason: reason.clone(), assumptions: assumptions.clone() }
+    let p = hemo.propose.Proposal { id, finding: key.clone(), kind, source: source.clone(), instruction: instruction.clone(), reason: reason.clone(), assumptions: assumptions.clone(), clause: clause.clone() }
     let targets: Vec<u64> = []
     for f in files {
         let known = s.files.contains(f.path) || s.find(f.path) is .Some(_)
@@ -474,6 +498,7 @@ priv fn Session.act_on(mut s: Session, c: (u64, u64), file: u64, hunk: u64, act:
     s.note(c.0, if ok { "${path}:${line} の変更を${verb}しました" } else { "${path}:${line} は手編集と重なるため${verb}していません" })
     s.guard(i)
     s.sync()
+    if ok && !(act is .Reject) { s.follow_test(c, file, hunk) }
     ok
 }
 
@@ -513,7 +538,7 @@ pub fn Session.sync(mut s: Session) {
 
 // ---- 検証 ----
 
-@derive(Copy, Eq, Show) pub enum Phase { Before, After, Trial }
+@derive(Copy, Eq, Show) pub enum Phase { Before, After, Trial, Contract, Arena }
 
 pub struct Plan {
     pub key: str
@@ -522,6 +547,10 @@ pub struct Plan {
     pub db: str
     pub inputs: Vec<hemo.verify.Stamp> = []
     pub skipped: Vec<str> = []
+    /// 写しのコードで見た、要件ごとの版
+    pub shots: Vec<hemo.contract.Shot> = []
+    /// 写しが、いま開いている内容と違うか（採用した修正を除いた姿など）
+    pub altered: bool = false
 }
 
 /// ディスクにあるファイルと、提案で作ったばかりでまだ保存していないファイル。
@@ -600,8 +629,10 @@ pub fn Session.prepare(mut s: Session, key: str, phase: Phase, overlay0: Vec<New
     let overlay = if phase is .Before && overlay0.is_empty() { s.unfixed(key)? } else { overlay0.clone() }
     let all = s.everything()
     for o in overlay { if !all.contains(o.path) { all.push(o.path.clone()) } }
+    let _ = s.learn()
     let dir = std.path.join(s.area, "run/${std.sys.Clock.now()}")
-    let plan = Plan { key: key.clone(), phase, dir: dir.clone(), db: std.path.join(s.area, "db") }
+    let plan = Plan { key: key.clone(), phase, dir: dir.clone(), db: std.path.join(s.area, if phase is .Arena { "db-arena" } else { "db" }), altered: !overlay.is_empty() }
+    plan.shots = s.shots(overlay)
     let total: u64 = 0
     try {
         std.sys.Fs.make_dir_all(dir)?
@@ -634,8 +665,11 @@ pub fn drop_dir(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(dir) cat
 
 /// 検証結果を指摘に結びつける。
 pub fn Session.record(mut s: Session, plan: Plan, move r: hemo.verify.Result) needs { std.sys.Fs, std.sys.Clock } {
-    let w = s.work(plan.key)
     r.at = now()
+    s.settle(plan, r)
+    // 要件だけの確認は、どの指摘の検証結果にもしない。
+    if plan.phase is .Contract { drop_dir(plan.dir); return }
+    let w = s.work(plan.key)
     r.inputs = plan.inputs.clone()
     if !plan.skipped.is_empty() {
         let extra = "写しに含めなかった大きいファイル: ${plan.skipped.len()} 件"
@@ -719,6 +753,7 @@ pub fn Session.confirm(mut s: Session, key: str) needs { std.sys.Fs, std.sys.Clo
     if !s.fresh(key) { s.works[w].status = .Recheck; fail Failed { message: "検証後にコードが変わっています。もう一度検証してください" } }
     s.works[w].status = .Confirmed
     s.works[w].confirmed_at = now()
+    let _: u64 = s.inscribe(key) catch { Failed { message } => { s.note(w, "要件の記録を書けませんでした: ${message}"); s.notices.push(message.clone()); 0 } }
     let n = s.proven(key).len()
     s.note(w, if n > 0 { "利用者が確認しました（修正前に失敗し、修正後に合格したテスト ${n} 件）" } else { "利用者が確認しました（修正前に失敗したテストはなく、直ったことの裏付けはありません）" })
 }
@@ -727,4 +762,319 @@ pub fn Session.confirm(mut s: Session, key: str) needs { std.sys.Fs, std.sys.Clo
 pub fn Session.purge(mut s: Session) needs { std.sys.Fs } fails { Failed } {
     for d in ["blobs", "run"] { drop_dir(std.path.join(s.area, d)) }
     hemo.store.prepare(s.area) catch { hemo.store.Failed { message } => fail Failed { message: message.clone() } }
+}
+
+// ---- 要件 ----
+
+/// 変わったファイルだけを読み直し、要件の状態を計算し直す。何も変わっていなければ false。
+pub fn Session.learn(mut s: Session) -> bool needs { std.sys.Fs } {
+    let fresh: Vec<hemo.scope.File> = []
+    let keep: Vec<str> = []
+    let pins = ""
+    for x in s.stamps() {
+        if x.path.ends_with(".lock") || x.path.ends_with("package.blood") || x.path.ends_with("workspace.blood") { pins.push(x.path); pins.push(x.hash); pins.push("\n") }
+        if !x.path.ends_with(".blood") { continue }
+        keep.push(x.path.clone())
+        let same = if s.index.file(x.path) is .Some(i) { s.index.files[i].hash == x.hash } else { false }
+        if same { continue }
+        if s.text_of(x.path) is .Some(t) { let f = hemo.scope.read(x.path, t); f.hash = x.hash.clone(); fresh.push(move f) }
+    }
+    let pin = if pins.is_empty() { "" } else { hemo.digest(pins)[0..16].clone() }
+    let moved = !fresh.is_empty() || keep.len() != s.index.files.len() || s.index.pins != pin
+    if moved {
+        s.index.refresh(fresh, keep)
+        s.index.pins = move pin
+        s.watched = s.index.watched()
+        s.learned += 1
+    }
+    if moved || s.standing.len() != s.clauses.len() + s.drafts.len() { s.weigh() }
+    moved
+}
+/// 要件の状態だけを計算し直す。
+priv fn Session.weigh(mut s: Session) {
+    s.standing = [hemo.contract.stand(s.index, c, s.seal(c.id)) for c in s.clauses]
+    for c in s.drafts { s.standing.push(hemo.contract.stand(s.index, c, s.seal(c.id))) }
+    s.learned += 1
+}
+pub fn Session.seal(s: Session, id: str) -> Option<hemo.contract.Seal> { if (s.seals.find_index { x => x.id == id }) is .Some(i) { .Some(s.seals[i].clone()) } else { .None } }
+pub fn Session.stands(s: Session, id: str) -> hemo.contract.Standing {
+    if (s.standing.find_index { x => x.id == id }) is .Some(i) { s.standing[i].clone() } else { hemo.contract.Standing { id: id.clone(), status: .Unrun, why: "" } }
+}
+pub fn Session.clause(s: Session, id: str) -> Option<hemo.contract.Clause> {
+    for c in s.clauses { if c.id == id { return .Some(c.clone()) } }
+    for c in s.drafts { if c.id == id { return .Some(c.clone()) } }
+    .None
+}
+pub fn Session.is_draft(s: Session, id: str) -> bool { s.drafts.any { c => c.id == id } }
+
+/// その指摘から生まれた要件。
+pub fn Session.born(s: Session, key: str) -> Vec<str> { [c.id.clone() for c in s.clauses if c.finding == key && !key.is_empty()] }
+pub fn Session.drafted(s: Session, key: str) -> Vec<str> { [c.id.clone() for c in s.drafts if c.finding == key] }
+
+priv fn Session.read_contract(mut s: Session) needs { std.sys.Fs } {
+    s.contract_stamp = s.contract_state()
+    let got = hemo.contract.load(s.root)
+    s.clauses = got.clauses.clone()
+    for b in got.bad { s.notices.push("読み取れない要件があります: ${b}") }
+    s.drafts.retain { d => !got.clauses.any { c => c.id == d.id } }
+    s.standing.clear()
+}
+/// フォルダの中身の時刻と大きさ。`git pull` などで変わったことに気づくために使う。
+priv fn Session.contract_state(s: Session) -> str needs { std.sys.Fs } {
+    let out = ""
+    let dir = std.path.join(s.root, hemo.contract.DIR)
+    for e in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] } {
+        let t = s.stat("${hemo.contract.DIR}/${e.name}")
+        out.push("${e.name}:${t.0}:${t.1}\n")
+    }
+    move out
+}
+priv fn Session.poll_contract(mut s: Session) -> bool needs { std.sys.Fs } {
+    if s.contract_state() == s.contract_stamp { return false }
+    s.read_contract()
+    let _ = s.learn()
+    true
+}
+
+/// AI などが挙げた要件。対象とテストは、いまのコードに実在するものだけを残す。
+pub struct Wish { pub symbol: str, pub way: hemo.contract.Way, pub text: str, pub why: str = "", pub tests: Vec<str> = [] }
+
+/// 要件の案として並べる。まだプロジェクトには書かない。戻り値は加えた数。
+pub fn Session.suggest(mut s: Session, key: str, source: hemo.contract.Source, wishes: Vec<Wish>) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let _ = s.learn()
+    // 前の案のうち、判断していないものは入れ替える。
+    s.drafts.retain { d => d.finding != key }
+    let title = if s.finding(key) is .Some(f) { hemo.contract.tidy(s.findings[f].title, 400) } else { "" }
+    let n: u64 = 0
+    for x in wishes {
+        let text = hemo.contract.tidy(x.text, 400)
+        let near = if s.locations(key).len() > 0 { s.locations(key)[0].file.clone() } else { "" }
+        let .Some(f) = s.index.function(x.symbol, near) else { continue }
+        if text.is_empty() || s.clauses.any({ c => c.symbol == x.symbol && c.text == text }) || s.drafts.any({ c => c.symbol == x.symbol && c.text == text }) { continue }
+        let c = hemo.contract.Clause {
+            id: hemo.contract.new_id(text, x.symbol, "${key}|${now()}|${s.next_id}"), text: move text, why: hemo.contract.tidy(x.why, 1000), source: source.clone()
+            finding: key.clone(), title: title.clone(), path: s.index.path(f).to_owned(), symbol: x.symbol.clone(), way: x.way, seq: s.next_id
+        }
+        s.next_id += 1
+        if x.way is .Powers { c.needs = s.index.item(f).needs.clone(); c.touch = s.index.powers(f) }
+        if x.way is .Test {
+            for t in s.watched.of(f) { if x.tests.contains(s.index.item(t).name) { c.tests.push(hemo.contract.Link { path: s.index.path(t).to_owned(), name: s.index.item(t).name.clone() }) } }
+            if c.tests.is_empty() { c.way = .Open }
+        }
+        if !hemo.contract.sound(c) { continue }
+        s.drafts.push(move c)
+        n += 1
+    }
+    if n > 0 && !key.is_empty() { let w = s.work(key); s.note(w, "要件の案を ${n} 件受け取りました（${clause_source(source)}）") }
+    s.weigh()
+    n
+}
+pub fn clause_source(p: hemo.contract.Source) -> str { match p { .Person => "利用者が記入", .Recorded => "収録済みの案", .Model { name } => "AI の案: ${name}" } }
+
+/// 利用者が書いた要件。確かめるテストはまだないので、未確認から始まる。
+pub fn Session.write_clause(mut s: Session, key: str, symbol: str, text: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let kept = [d.clone() for d in s.drafts if d.finding == key]
+    let n = s.suggest(key, .Person, [Wish { symbol: symbol.clone(), way: .Open, text: text.clone() }])
+    let id = if n > 0 { s.drafts[s.drafts.len() - 1].id.clone() } else { "" }
+    for d in kept { s.drafts.push(d.clone()) }
+    s.weigh()
+    if id.is_empty() { fail Failed { message: "同じ要件がすでにあるか、対象の関数が見つかりません" } }
+    s.adopt_clause(id)?
+    move id
+}
+
+/// 案を要件として採用し、プロジェクトに書き込む。
+pub fn Session.adopt_clause(mut s: Session, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let .Some(i) = s.drafts.find_index({ c => c.id == id }) else { return }
+    if s.clauses.len() >= hemo.contract.MAX { fail Failed { message: "要件は ${hemo.contract.MAX} 件までです" } }
+    let c = s.drafts[i].clone()
+    c.adopted_at = now()
+    s.put_clause(move c)?
+    let _ = s.drafts.try_remove(i)
+    s.note_clause(id, "要件を採用しました")
+    s.weigh()
+}
+pub fn Session.drop_draft(mut s: Session, id: str) needs { std.sys.Clock } { s.note_clause(id, "要件の案を却下しました"); s.drafts.retain { c => c.id != id }; s.weigh() }
+
+/// 要件を外す。内容は復元用に残す。
+pub fn Session.retire(mut s: Session, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let .Some(i) = s.clauses.find_index({ c => c.id == id }) else { return }
+    let _ = try hemo.store.put(s.area, hemo.contract.encode(s.clauses[i]))
+    hemo.contract.drop(s.root, id) catch { hemo.contract.Failed { message } => fail Failed { message: message.clone() } }
+    s.note_clause(id, "要件を外しました")
+    let c = s.clauses[i].clone()
+    let _ = s.clauses.try_remove(i)
+    s.contract_stamp = s.contract_state()
+    // すぐに戻せるよう、案として手元に残す。
+    s.drafts.push(move c)
+    s.weigh()
+}
+
+priv fn Session.note_clause(mut s: Session, id: str, what: str) needs { std.sys.Clock } {
+    let .Some(c) = s.clause(id) else { return }
+    if s.finding(c.finding) is .Some(_) { let w = s.work(c.finding); s.note(w, "${what}: ${c.text}") }
+}
+priv fn Session.put_clause(mut s: Session, move c: hemo.contract.Clause) needs { std.sys.Fs } fails { Failed } {
+    if s.contract_state() != s.contract_stamp { s.read_contract(); s.weigh(); fail Failed { message: "要件が外部で変わったため読み直しました。内容を確かめて、もう一度操作してください" } }
+    hemo.contract.save(s.root, c) catch { hemo.contract.Failed { message } => fail Failed { message: message.clone() } }
+    s.contract_stamp = s.contract_state()
+    let id = c.id.clone()
+    if (s.clauses.find_index { x => x.id == id }) is .Some(i) { s.clauses[i] = move c } else { s.clauses.push(move c) }
+}
+
+/// 人が「このテストで要件を確かめる」と認めたとき、または取り消したときに呼ぶ。
+pub fn Session.tie(mut s: Session, id: str, path: str, name: str, on: bool) needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let .Some(c) = s.clause(id) else { return }
+    if c.way is .Powers { return }
+    let had = c.tests.any { t => t.path == path && t.name == name }
+    if had == on { return }
+    if on { c.tests.push(hemo.contract.Link { path: path.clone(), name: name.clone() }) } else { c.tests.retain { t => t.path != path || t.name != name } }
+    c.way = if c.tests.is_empty() { .Open } else { .Test }
+    if s.is_draft(id) { if (s.drafts.find_index { x => x.id == id }) is .Some(i) { s.drafts[i] = move c } } else { s.put_clause(move c)? }
+    s.note_clause(id, if on { "テスト「${name}」を要件に結び付けました" } else { "テスト「${name}」を要件から外しました" })
+    s.weigh()
+}
+
+/// 要件のために作ったテストは、採用したら結び付け、戻したら外す。
+priv fn Session.follow_test(mut s: Session, c: (u64, u64), file: u64, hunk: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let id = s.works[c.0].proposals[c.1].clause.clone()
+    if id.is_empty() || s.clause(id) is .None { return }
+    let path = s.works[c.0].proposals[c.1].files[file].path.clone()
+    let old = hemo.verify.test_names(s.works[c.0].proposals[c.1].files[file].hunks[hunk].old)
+    let on = s.works[c.0].proposals[c.1].files[file].hunks[hunk].state is .Accepted
+    let _ = s.learn()
+    for n in hemo.verify.test_names(s.works[c.0].proposals[c.1].files[file].hunks[hunk].new) {
+        if old.contains(n) { continue }
+        s.tie(id, path, n, on) catch { Failed { message } => s.notices.push(message.clone()) }
+    }
+}
+
+/// 差し替えた姿での、要件ごとの版。
+priv fn Session.shots(s: Session, overlay: Vec<NewFile>) -> Vec<hemo.contract.Shot> {
+    let out: Vec<hemo.contract.Shot> = []
+    let over = [hemo.scope.read(o.path, o.text) for o in overlay if o.path.ends_with(".blood")]
+    let x = if over.is_empty() { s.index.clone() } else { s.index.with(over) }
+    for c in s.clauses { if hemo.contract.shot(x, c) is .Some(k) { out.push(k.clone()) } }
+    for c in s.drafts { if hemo.contract.shot(x, c) is .Some(k) { out.push(k.clone()) } }
+    move out
+}
+
+/// 写しでの結果から見た、要件ごとの判定。案の比較にも使う。
+pub fn Session.judged(s: Session, plan: Plan, r: hemo.verify.Result) -> Vec<(str, hemo.contract.Verdict)> {
+    let out: Vec<(str, hemo.contract.Verdict)> = []
+    for c in s.clauses {
+        let v: hemo.contract.Verdict = if (plan.shots.find_index { k => k.id == c.id }) is .Some(i) { hemo.contract.judge(c, plan.shots[i], r).0 } else { .Unknown }
+        out.push((c.id.clone(), v))
+    }
+    move out
+}
+
+/// 検証の結果を、要件に結び付ける。
+priv fn Session.settle(mut s: Session, plan: Plan, r: hemo.verify.Result) {
+    for k in plan.shots {
+        let .Some(c) = s.clause(k.id) else { continue }
+        let i = s.seals.find_index({ x => x.id == k.id }) ?? s.seals.len()
+        if i == s.seals.len() { s.seals.push(hemo.contract.Seal { id: k.id.clone() }) }
+        if plan.phase is .Before && r.check is .Passed {
+            for t in c.tests { if r.cases.any({ x => x.path == t.path && x.name == t.name && x.outcome is .Failed }) && !s.seals[i].caught.contains(t.name) { s.seals[i].caught.push(t.name.clone()) } }
+        }
+        // 直す前の姿で得た結果は、いまのコードの結果ではない。
+        if plan.altered { continue }
+        let v = hemo.contract.judge(c, k, r)
+        if v.0 is .Unknown { continue }
+        s.seals[i] = hemo.contract.Seal { id: k.id.clone(), version: k.version.clone(), held: v.0 is .Held, at: r.at.clone(), toolchain: r.toolchain.clone(), parts: k.parts.clone(), note: v.1.clone(), caught: s.seals[i].caught.clone() }
+    }
+    let known = [c.id.clone() for c in s.clauses]
+    for c in s.drafts { known.push(c.id.clone()) }
+    s.seals.retain { x => known.contains(x.id) }
+    s.weigh()
+}
+
+/// いまの版の合格を、まだプロジェクトに記録していない要件。
+pub fn Session.unwritten(s: Session, key: str) -> Vec<str> {
+    [c.id.clone() for c in s.clauses if (key.is_empty() || c.finding == key) && s.stands(c.id).status is .Held && s.behind(c)]
+}
+priv fn Session.behind(s: Session, c: hemo.contract.Clause) -> bool {
+    let .Some(k) = s.seal(c.id) else { return false }
+    let old = if c.proof is .Some(p) { p.version == k.version } else { false }
+    !old || c.tests.any { t => !t.caught && k.caught.contains(t.name) }
+}
+/// この Mac で確かめた合格を、プロジェクトの記録へ書く。人が選んだときだけ行う。`key` が空なら全件。
+pub fn Session.inscribe(mut s: Session, key: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let n: u64 = 0
+    for id in s.unwritten(key) {
+        let .Some(c) = s.clause(id) else { continue }
+        let .Some(k) = s.seal(id) else { continue }
+        c.proof = .Some(hemo.contract.Proof { at: k.at.clone(), toolchain: k.toolchain.clone(), version: k.version.clone() })
+        for t in mut c.tests { if k.caught.contains(t.name) { t.caught = true } }
+        s.put_clause(move c)?
+        n += 1
+    }
+    if n > 0 { s.weigh() }
+    n
+}
+
+// ---- 修正案の比較 ----
+
+/// 修正案を比較に加える。文書はまだ変えない。
+pub fn Session.enter(mut s: Session, key: str, plan: hemo.arena.Plan, source: hemo.propose.Source, reason: str, assumptions: Vec<str>, files: Vec<NewFile>) -> u64 needs { std.sys.Fs } fails { Failed } {
+    let w = s.work(key)
+    let e = hemo.arena.Entry { id: s.next_id, plan, source: source.clone(), reason: reason.clone(), assumptions: assumptions.clone() }
+    s.next_id += 1
+    for f in files {
+        if hemo.verify.is_test(f.path) || !(s.files.contains(f.path) || s.find(f.path) is .Some(_)) { fail Failed { message: "提案が存在しないファイルを指しています: ${f.path}" } }
+        let .Some(old) = s.text_of(f.path) else { fail Failed { message: "${f.path} を読み取れません" } }
+        e.weigh(f.path, old, f.text)
+    }
+    if e.added + e.removed == 0 { fail Failed { message: "提案に変更がありません" } }
+    let id = e.id
+    s.works[w].arena.push(move e)
+    id
+}
+/// 案を作れなかったことも、比較に残す。
+pub fn Session.enter_failed(mut s: Session, key: str, plan: hemo.arena.Plan, source: hemo.propose.Source, why: str) {
+    let w = s.work(key)
+    s.works[w].arena.push(hemo.arena.Entry { id: s.next_id, plan, source: source.clone(), failed: why.clone() })
+    s.next_id += 1
+}
+pub fn Session.entry(s: Session, key: str, id: u64) -> Option<(u64, u64)> {
+    let .Some(w) = s.peek(key) else { return .None }
+    if (s.works[w].arena.find_index { e => e.id == id }) is .Some(i) { .Some((w, i)) } else { .None }
+}
+/// いまのコード全体の指紋。比べた結果が、いまも当てはまるかを見分ける。
+pub fn Session.now_seen(mut s: Session) -> str needs { std.sys.Fs } {
+    let all = ""
+    for x in s.stamps() { all.push(x.path); all.push(x.hash) }
+    hemo.digest(all)
+}
+/// 案をすべて採用した写しを作る。
+pub fn Session.stage(mut s: Session, key: str, id: u64) -> Plan needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let .Some(e) = s.entry(key, id) else { fail Failed { message: "比べる案がありません" } }
+    let over = [NewFile { path: f.path.clone(), text: f.text.clone() } for f in s.works[e.0].arena[e.1].files]
+    let plan = s.prepare(key, .Arena, over)?
+    let seen = s.now_seen()
+    s.works[e.0].arena[e.1].seen = move seen
+    move plan
+}
+pub fn Session.measured(mut s: Session, key: str, id: u64, plan: Plan, move r: hemo.verify.Result) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(e) = s.entry(key, id) else { return }
+    r.at = now()
+    s.works[e.0].arena[e.1].kept.clear()
+    s.works[e.0].arena[e.1].broken.clear()
+    for v in s.judged(plan, r) { match v.1 { .Held => s.works[e.0].arena[e.1].kept.push(v.0.clone()), .Broken => s.works[e.0].arena[e.1].broken.push(v.0.clone()), _ => {} } }
+    s.works[e.0].arena[e.1].proven = if s.works[e.0].before is .Some(b) { hemo.verify.turned(b, r) } else { [] }
+    s.works[e.0].arena[e.1].result = .Some(move r)
+}
+pub fn Session.clear_arena(mut s: Session, key: str) { if s.peek(key) is .Some(w) { s.works[w].arena.clear() } }
+
+/// 選んだ案を、変更箇所ごとに採否を決められる提案にする。最後の検証は、採用した内容でもう一度行う。
+pub fn Session.pick_entry(mut s: Session, key: str, id: u64) needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let .Some(at) = s.entry(key, id) else { return }
+    let e = s.works[at.0].arena[at.1].clone()
+    for f in e.files {
+        let now = hemo.digest((s.text_of(f.path) ?? "").replace("\r\n", "\n"))
+        if now != f.base { fail Failed { message: "比べた後に ${f.path} が編集されています。もう一度比べてください" } }
+    }
+    let _ = s.propose(key, e.source, e.plan.label(), e.reason, e.assumptions, [NewFile { path: f.path.clone(), text: f.text.clone() } for f in e.files])?
+    s.note(at.0, "比べた ${s.works[at.0].arena.len()} 案から「${e.plan.label()}」を選びました")
 }

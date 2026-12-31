@@ -3,6 +3,7 @@
 
   run.py validate              課題自体の確認（元のコードは失敗し、参照解は合格すること）
   run.py auto OUT.json CMD...  落ちるテストを隠して「自動で直す」を実行し、隠したテストで採点する
+  run.py contract OUT.json CMD...  要件の案、修正案の比較、採用、検証までを通す
   run.py eval OUT.json CMD...  CMD をモデルとして実行し、初回提案と修復後の合否を記録する
 
 課題のコードはすべて合成したもの。CMD が外部サービスなら、そのコードは外部へ送られる。
@@ -146,6 +147,40 @@ def auto(t, command, base):
     return out
 
 
+def contract(t, command, base):
+    """要件の案をすべて採用し、3 つの修正案を比べ、条件を満たした最小の案を採用して検証する。"""
+    p, home = base / t["name"], base / (t["name"] + ".home")
+    run = p / "strix_runs/r1"
+    (p / "src").mkdir(parents=True); run.mkdir(parents=True); home.mkdir()
+    src, tests = head(t) + t["code"], f"namespace {t['name']}\n\n" + t["tests"]
+    (p / "package.blood").write_text('Package { name: "task" }\n')
+    (p / f"src/{t['name']}.blood").write_text(src)
+    (p / f"src/{t['name']}_tests.blood").write_text(tests)
+    (run / "run.json").write_text('{"status":"completed"}')
+    (run / "vulnerabilities.json").write_text(json.dumps([{
+        "id": "v1", "title": t["title"], "severity": "medium", "description": f"{t['title']}。{t['ask']}",
+        "code_locations": [{"file": f"src/{t['name']}.blood", "start_line": 4, "end_line": len(src.split("\n")) - 1}]}], ensure_ascii=False))
+    (home / "settings.json").write_text(json.dumps(dict(dark=True, engine="Command", port=1234, model="", command=command, consent=True)))
+    script = base / (t["name"] + ".txt")
+    script.write_text(f"trust\nimport {p}\nkey esc\nkey cmd+enter\nwait\nkey cmd+r\nwait\nreport\n" + "key cmd+y\n" * 5 +
+                      "wait\nreport\nkey alt+cmd+a\nwait\nreport\npick\nwait\nkey cmd+shift+y\nkey cmd+enter\nwait\nreport\n")
+    began = time.time()
+    r = subprocess.run([APP, "--script", str(script), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=900)
+    lines = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
+    out = dict(name=t["name"], seconds=round(time.time() - began, 1), exit=r.returncode, asked=False, linked=False, three=False, clean=False, after=False, upheld=False)
+    if len(lines) == 4:
+        rules, arena, end = lines[1]["clauses"], lines[2]["arena"], lines[3]
+        tested = [c for c in rules if not c.startswith("未確認")]
+        out.update(asked=lines[0]["clauses"] == [] and len(rules) >= 1, linked=len(tested) >= 1, three=len(arena) == 3 and sum(":Passed:" in a for a in arena) >= 2,
+                   clean=any(":Passed:" in a and a.split(":")[3].endswith("/0") for a in arena), after=end["after"] == "Passed",
+                   upheld=not any(c.startswith(("破れている", "対象が")) for c in end["clauses"]) and sum(c.startswith("守られている") for c in end["clauses"]) >= 1,
+                   rules=rules, arena=arena, end=end["clauses"], notes=[x["note"] for x in lines], code=end["code"])
+    else:
+        out["notes"] = [(r.stderr or r.stdout)[-600:]]
+    out["disk_untouched"] = (p / f"src/{t['name']}.blood").read_text() == src and (p / f"src/{t['name']}_tests.blood").read_text() == tests
+    return out
+
+
 def solve(t, command, base):
     p = base / t["name"]
     run = p / "strix_runs/r1"
@@ -208,6 +243,8 @@ def evaluate(path, command, work=None, keys=("first", "repaired", "after", "test
 if __name__ == "__main__":
     if sys.argv[1] == "validate":
         sys.exit(validate())
+    if sys.argv[1] == "contract":
+        sys.exit(evaluate(sys.argv[2], " ".join(sys.argv[3:]), contract, ("asked", "linked", "three", "clean", "after", "upheld", "disk_untouched")))
     if sys.argv[1] == "auto":
         sys.exit(evaluate(sys.argv[2], " ".join(sys.argv[3:]), auto, ("reproduced", "fixed", "proven", "hidden", "disk_untouched")))
     sys.exit(evaluate(sys.argv[2], " ".join(sys.argv[3:])))

@@ -23,12 +23,19 @@ priv fn App.red(a: App, w: u64) -> bool { if a.s.works[w].before is .Some(r) { r
 priv fn App.sound(a: App, w: u64) -> bool { if a.s.works[w].before is .Some(r) { r.check is .Passed } else { false } }
 
 /// 選んでいる指摘について、いま行うべき操作をひとつだけ示す。
-pub fn App.step(a: App) -> Option<Step> {
+pub fn App.step(a: App) -> Option<Step> { a.step_for(a.auto is .Some(_)) }
+/// 自動で進めている間は、人が決める要件の段をはさまない。
+priv fn App.step_for(a: App, auto: bool) -> Option<Step> {
     let key = a.s.selected.clone()
     if key.is_empty() || a.s.finding(key) is .None { return .None }
     if a.job is .Some(_) { return .Some(Step { text: "停止", act: .Stop, why: "検証を実行しています" }) }
-    if a.talk is .Some(k) { return .Some(Step { text: "停止", act: .Stop, why: if k.purpose is .Ask { "回答を待っています" } else if k.ask.goal is .Test { "回帰テストの案を待っています" } else { "提案を待っています" } }) }
+    if a.race is .Some(z) { if z.key == key { return .Some(Step { text: "停止", act: .Stop, why: "修正案を比べています。案ごとに、同じ型検査とテストを写しで実行します" }) } }
+    if a.talk is .Some(k) { return .Some(Step { text: "停止", act: .Stop, why: if k.purpose is .Ask { "回答を待っています" } else if k.ask.goal is .Clauses { "要件の案を待っています" } else if k.ask.goal is .Test { "回帰テストの案を待っています" } else { "提案を待っています" } }) }
     if a.auto is .Some(_) && a.trial is .Some(_) { return .Some(Step { text: "停止", act: .Stop, why: "案を写しで確かめています。結果が出たら、採用か却下を選べます" }) }
+    let drafts = a.s.drafted(key).len()
+    if !auto && drafts > 0 && a.s.peek(key) is .Some(_) && !a.pending(key) { return .Some(Step { text: "要件の案を見る", act: .ShowInsp { tab: .Contract }, why: "要件の案が ${drafts} 件あります。残したいものだけを採用します" }) }
+    if a.s.status(key) is .Confirmed && a.s.born(key).is_empty() && a.can_suggest() && !a.skipped(key) { return .Some(Step { text: "要件の案を作る", act: .Suggest, why: "確認済みです。この指摘から守りたい仕様を残すと、後の変更で破れたときに気づけます" }) }
+    if a.s.status(key) is .Confirmed && a.s.open.any({ b => b.dirty() }) { return .Some(Step { text: "すべて保存", act: .SaveAll, why: "確認済みです。採用した変更は、保存するとプロジェクトのファイルに書き込まれます" }) }
     if a.s.status(key) is .Confirmed { return .Some(Step { text: "記録を書き出す", act: .Export, why: "確認済みです" }) }
     let .Some(w) = a.s.peek(key) else { return .Some(first()) }
     if a.s.works[w].before is .None { return .Some(first()) }
@@ -40,6 +47,13 @@ pub fn App.step(a: App) -> Option<Step> {
     }
     if !a.s.before_covers(key) { return .Some(Step { text: "修正前を確認", act: .VerifyBefore, why: "テストが変わりました。採用した修正を除いたコードで、もう一度確かめます" }) }
     let tested = a.s.has_tests(key)
+    // 直し始める前に、何を守れば直ったと言えるかを決める。
+    if !auto && n == 0 && a.s.works[w].after is .None && a.s.born(key).is_empty() && !a.s.works[w].skip_contract && a.can_suggest() { return .Some(Step { text: "要件の案を作る", act: .Suggest, why: "直す前に、守りたい仕様を要件として決めます。直した後もプロジェクトに残り、破れると知らせます" }) }
+    if !auto { if a.untested(key) is .Some(id) { return .Some(Step { text: "要件のテストを作る", act: .TestFor { id: id.clone() }, why: "「${a.s.clause(id)?.text}」を確かめるテストがまだありません" }) } }
+    // 比べた結果がいまのコードのものなら、そこから選ぶ。
+    if !auto && !(a.s.works[w].proposals.any { p => p.kind is .Fix && p.count(.Accepted) > 0 }) {
+        if a.best(w) is .Some(id) { return .Some(Step { text: "合格した最小の案を選ぶ", act: .PickEntrant { id }, why: "選ぶと提案として並びます。採用は、変更ごとに決めます" }) }
+    }
     let ask = a.model_ready() && !tested && a.sound(w) && !a.red(w)
     let fixed = a.s.works[w].proposals.any { p => p.kind is .Fix && p.count(.Accepted) > 0 }
     let touched = a.s.open.any { b => b.dirty() && !hemo.verify.is_test(b.path) }
@@ -59,12 +73,35 @@ pub fn App.step(a: App) -> Option<Step> {
     if ask { return .Some(Step { text: "回帰テストを作る", act: .MakeTest, why: "いまのテストは、この指摘を捉えていません。直す前に、指摘を再現するテストを用意します" }) }
     .Some(Step { text: "提案を作る", act: .Edit, why: "直したい行を選び、どう変えるかを書きます" })
 }
+priv fn App.pending(a: App, key: str) -> bool { if a.s.current(key) is .Some(c) { a.s.works[c.0].proposals[c.1].count(.Pending) > 0 } else { false } }
+/// 条件を満たした最小の案。比べた後にコードが変わったものと、一度選んで却下したものは勧めない。
+priv fn App.best(a: App, w: u64) -> Option<u64> {
+    let .Some(id) = hemo.arena.least(a.s.works[w].arena) else { return .None }
+    for e in a.s.works[w].arena {
+        if e.id != id { continue }
+        if e.seen != a.seen || (a.s.works[w].proposals.any { p => p.instruction == e.plan.label() }) { return .None }
+        return .Some(id)
+    }
+    .None
+}
+priv fn App.skipped(a: App, key: str) -> bool { if a.s.peek(key) is .Some(w) { a.s.works[w].skip_contract } else { false } }
+/// この指摘の要件のうち、確かめるテストがなく、案を作れるもの。
+priv fn App.untested(a: App, key: str) -> Option<str> {
+    if a.skipped(key) || !(a.model_ready() || a.set.engine is .Off && a.demo_ready()) { return .None }
+    for id in a.s.born(key) {
+        let .Some(c) = a.s.clause(id) else { continue }
+        if c.way is .Open && (a.model_ready() || hemo.demo.has_test(c)) && !a.refused(key, id) { return .Some(id.clone()) }
+    }
+    .None
+}
+/// この要件のためのテスト案を、すでに却下しているか。同じ段を何度も勧めない。
+priv fn App.refused(a: App, key: str, id: str) -> bool { if a.s.peek(key) is .Some(w) { a.s.works[w].proposals.any { p => p.clause == id } } else { false } }
 priv fn first() -> Step { Step { text: "修正前を確認", act: .VerifyBefore, why: "いまのコードで何が起きるかを、先にテストで確かめます" } }
 
 /// 自動で進められる指摘か。
 pub fn App.can_auto(a: App) -> bool {
-    if !a.model_ready() || a.auto is .Some(_) || a.job is .Some(_) || a.talk is .Some(_) || a.blood.is_empty() || a.reported_file() is .None { return false }
-    match a.s.status(a.s.selected) { .Confirmed => false, _ => if a.step() is .Some(s) { match s.act { .VerifyBefore => true, .Verify => true, .MakeTest => true, .Edit => true, _ => false } } else { false } }
+    if !a.model_ready() || a.auto is .Some(_) || a.job is .Some(_) || a.talk is .Some(_) || a.race is .Some(_) || a.blood.is_empty() || a.reported_file() is .None { return false }
+    match a.s.status(a.s.selected) { .Confirmed => false, _ => if a.step_for(true) is .Some(s) { match s.act { .VerifyBefore => true, .Verify => true, .MakeTest => true, .Edit => true, _ => false } } else { false } }
 }
 /// 指摘が指している、この作業領域の Blood のファイル。
 pub fn App.reported_file(a: App) -> Option<u64> {
@@ -110,7 +147,11 @@ fn App.drive(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
 // ---- AI への依頼 ----
 
 /// 報告された位置を開く。すでに同じファイルを見ていれば、選択を変えない。
-priv fn App.face(mut a: App) -> bool needs { std.sys.Fs, std.sys.Clock } {
+fn App.face_of(mut a: App, file: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let here = if a.buf() is .Some(i) { a.s.open[i].path == file } else { false }
+    here || a.goto(file, 0, 0)
+}
+fn App.face(mut a: App) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let .Some(k) = a.reported_file() else { a.say("報告された位置が、この作業領域にありません。コードの行を選んで紐付けてから進めてください", .Info); return false }
     a.go_location(k)
     let file = a.s.locations(a.s.selected)[k].file.clone()
@@ -178,15 +219,21 @@ fn App.answered(mut a: App, move t: Talk, end: hemo.verify.End) needs { std.sys.
 
 /// 返答を検査して、提案として登録する。
 priv fn App.take_reply(mut a: App, key: str, k: hemo.ai.Ask, raw: str, round: u64) needs { std.sys.Fs, std.sys.Clock } {
+    if k.goal is .Clauses {
+        let ws = hemo.ai.resolve_clauses(k, raw) catch { hemo.ai.Rejected { message } => { a.refuse(k, raw, round, message); return } }
+        let n = a.s.suggest(key, .Model { name: a.model_name() }, ws)
+        if key == a.s.selected { a.suggested(n) } else { a.say("別の指摘への要件の案が届きました", .Info); a.later() }
+        return
+    }
     let now: Vec<hemo.ai.Part> = []
     for p in k.parts { if a.s.text_of(p.path) is .Some(x) { now.push(hemo.ai.Part { path: p.path.clone(), text: x.replace("\r\n", "\n") }) } }
     if k.goal is .Test { if a.s.text_of(k.tests) is .Some(x) { now.push(hemo.ai.Part { path: k.tests.clone(), text: move x }) } }
     if hemo.ai.moved(k, now) is .Some(path) { a.auto = .None; a.say("依頼した後に ${path} が編集されたため、提案を使いませんでした。もう一度依頼してください", .Bad); return }
     let r = hemo.ai.resolve(k, raw) catch { hemo.ai.Rejected { message } => { a.refuse(k, raw, round, message); return } }
     let files = [hemo.session.NewFile { path: f.path.clone(), text: f.text.clone() } for f in r.files]
-    let name = if a.set.engine is .Local { a.set.model.clone() } else { a.set.command.split(" ")[0].clone() }
+    let name = a.model_name()
     let kind: hemo.propose.Kind = if k.goal is .Test { .Test } else { .Fix }
-    let n = a.s.propose(key, .Model { name: move name }, k.instruction, r.reason, r.assumptions, files, kind) catch { hemo.session.Failed { message } => { a.auto = .None; a.say(message.clone(), .Bad); return } }
+    let n = a.s.propose(key, .Model { name: move name }, k.instruction, r.reason, r.assumptions, files, kind, k.clause_id) catch { hemo.session.Failed { message } => { a.auto = .None; a.say(message.clone(), .Bad); return } }
     if a.s.peek(key) is .Some(w) { a.last = .Some(Last { ask: k.clone(), raw: raw.clone(), round, proposal: a.s.works[w].proposals[n].id }) }
     if key == a.s.selected { a.proposed() } else { a.say("別の指摘への提案が届きました", .Info); a.later() }
 }
@@ -220,6 +267,7 @@ pub fn App.reach_of(a: App) -> Vec<str> {
 /// 提案をすべて採用した場合を写しの中だけで試す。検証結果としては記録しない。
 fn App.try_out(mut a: App, allowed: bool) needs { std.sys.Fs, std.sys.Clock } {
     a.held.clear()
+    a.trial_kept.clear()
     if !a.s.trusted || a.blood.is_empty() || a.trial is .Some(_) { return }
     let .Some(c) = a.s.current(a.s.selected) else { return }
     if a.s.works[c.0].proposals[c.1].count(.Pending) == 0 { return }
@@ -248,7 +296,9 @@ fn App.trial_done(mut a: App, r: hemo.verify.Result) needs { std.sys.Fs, std.sys
         let names: Vec<str> = []
         for h in f.hunks { for n in hemo.verify.test_names(h.new) { if !hemo.verify.test_names(h.old).contains(n) { names.push(n.clone()) } } }
         let v = hemo.verify.reproduced(r, f.path, names)
-        problems = hemo.ai.explain_trial(v, r)
+        // 要件のためのテストは、いまのコードで通ってもよい。すでに守られている要件もある。
+        let spec = !a.s.works[c.0].proposals[c.1].clause.is_empty()
+        problems = if spec && v is .Passes { [] } else { hemo.ai.explain_trial(v, r) }
         a.verdict = .Some(move v)
     } else if r.outcome() is .Failed { problems = hemo.ai.explain(r) }
     if problems.is_empty() {

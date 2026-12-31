@@ -1,6 +1,6 @@
 # Hemostat で診断結果を継続的に検証するための機能案
 
-2026-12-31 ｜ Blood 専用 IDE ｜ 設計案・未実装
+2026-12-31 ｜ Blood 専用 IDE ｜ 1、4、6 を実装済み。ほかは設計案
 
 **一度直した指摘について、次の編集でも「何を守るのか」「どのテストで確かめたか」がコードのそばに残るようにする。**
 
@@ -46,6 +46,8 @@ P0 は既存の情報を編集画面で使えるようにする段階。P1 は A
 
 ### 1. Security Lens — 関数の上から根拠を開く
 
+> 実装済み: [core/lens.blood](../core/lens.blood)、[app/contract.blood](../app/contract.blood)
+
 関数宣言の上に、要求する権限、関連するテスト、指摘の状態を 1 行で表示する。表示例の上段はエディタの注釈で、ソースには書き込まない。
 
 ```text
@@ -83,6 +85,8 @@ pub fn line(e: Entry) -> str {
 
 ### 4. AI Security Contract — 指摘を継続的に守る仕様へ変える
 
+> 実装済み: [core/contract.blood](../core/contract.blood)、[core/scope.blood](../core/scope.blood)、[app/view_contract.blood](../app/view_contract.blood)。画面なしの確認は `hemotool contract`
+
 **この機能を製品の中核にする。** AI が指摘本文、型、既存テストを参照し、利用者が個別に採否を決められる短い要件を提案する。
 
 | 要件の例 | 確認方法 |
@@ -102,6 +106,8 @@ pub fn line(e: Entry) -> str {
 回答の各文から、テストの実行記録、該当する `assert`、宣言の差分を開けるようにする。根拠が不足している箇所では、追加テストを提案できる。
 
 ### 6. AI Patch Arena — 同じ条件で複数案を比較する
+
+> 実装済み: [core/arena.blood](../core/arena.blood)、[app/arena.blood](../app/arena.blood)、[app/view_arena.blood](../app/view_arena.blood)
 
 最小修正、型による制約、責務の分離など、異なる方針の提案を独立した作業コピーで検証する。以下は比較画面の例で、数値は架空。
 

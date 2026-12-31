@@ -1,0 +1,63 @@
+/// 関数ごとの「いまのセキュリティ状態」。編集画面が関数の上に 1 行で示す。ソースには何も書き込まない。
+namespace hemo.lens
+
+/// どの関数に出すか。
+@derive(Copy, Eq, Show, std.Json) pub enum Range { Related, All, Off }
+pub fn Range.label(r: Range) -> str { match r { .Related => "関係する関数", .All => "すべての関数", .Off => "表示しない" } }
+
+pub struct Mark { pub key: str, pub line: u64, pub end: u64 }
+
+pub struct Note {
+    /// 宣言の行（0 始まり）。注釈はこの行の上に差し込む
+    pub line: u64
+    pub end: u64
+    pub name: str
+    pub needs: Vec<str> = []
+    /// `needs` に現れない、直接触れる先
+    pub touch: Vec<str> = []
+    pub tests: Vec<(u64, u64)> = []
+    pub findings: Vec<str> = []
+    pub clauses: Vec<str> = []
+    /// 要件のうち、先に見るべき状態
+    pub worst: Option<hemo.contract.Status> = .None
+}
+
+/// `path` の関数の注釈。`near` は、いま見ている指摘を含む関数とその呼び出し元の名前。
+pub fn notes(s: hemo.session.Session, f: hemo.scope.File, marks: Vec<Mark>, near: Vec<str>, range: Range) -> Vec<Note> {
+    let out: Vec<Note> = []
+    if range is .Off || hemo.verify.is_test(f.path) { return move out }
+    let file = s.index.file(f.path)
+    for it in f.items {
+        if !(it.kind is .Fn) { continue }
+        let n = Note { line: it.line, end: it.end, name: it.name.clone(), needs: it.needs.clone(), touch: it.touch.clone() }
+        for m in marks { if m.line <= it.end && m.end > it.line && !n.findings.contains(m.key) { n.findings.push(m.key.clone()) } }
+        for c in s.clauses {
+            if c.symbol != it.name || c.path != f.path { continue }
+            n.clauses.push(c.id.clone())
+            let st = s.stands(c.id).status
+            if (if n.worst is .Some(w) { st.rank() < w.rank() } else { true }) { n.worst = .Some(st) }
+        }
+        if range is .Related && n.findings.is_empty() && n.clauses.is_empty() && !near.contains(it.name) { continue }
+        if file is .Some(k) { if s.index.function(it.name, f.path) is .Some(at) { if at.0 == k { n.tests = s.watched.of(at) } } }
+        out.push(move n)
+    }
+    move out
+}
+
+/// 書いている途中で構文を読めない間は、前の注釈を宣言の行に付いて動かす。
+pub fn follow(old: Vec<Note>, was: Vec<str>, now: Vec<str>) -> Vec<Note> {
+    let out: Vec<Note> = []
+    let head: u64 = 0
+    let n = std.num.min(was.len(), now.len())
+    while head < n && was[head] == now[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < n - head && was[was.len() - 1 - tail] == now[now.len() - 1 - tail] { tail += 1 }
+    for o in old {
+        let x = o.clone()
+        if o.line >= head {
+            if o.line >= was.len() - tail { x.line = now.len() - (was.len() - o.line) } else { x.line = std.num.min(o.line, now.len() - 1) }
+        }
+        out.push(move x)
+    }
+    move out
+}
