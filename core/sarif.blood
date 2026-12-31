@@ -37,7 +37,7 @@ pub fn parse(source: str, name: str, root: str, text: str) -> Vec<hemo.strix.Imp
         let rules = rules_of(run)
         let tool = at(run, "tool/driver/name")
         let label = if runs.len() > 1 { "${name}#${k}" } else { name.clone() }
-        let x = hemo.strix.Import { run: hemo.strix.Run { source: source.clone(), name: move label, status: "completed", targets: if tool.is_empty() { [] } else { [tool.clone()] } } }
+        let x = hemo.strix.Import { run: hemo.strix.Run { source: source.clone(), name: move label, status: finish_of(run), targets: if tool.is_empty() { [] } else { [tool.clone()] } } }
         if run.get("results") is .Some(rs) && rs.is_array() {
             let seen: Map<str, u64> = Map.new()
             let jt = rs.elems()
@@ -45,7 +45,36 @@ pub fn parse(source: str, name: str, root: str, text: str) -> Vec<hemo.strix.Imp
             while jt.next(rs) is .Some(e) { i += 1; add(e, i, rules, tool, root, mut seen, mut x) }
         } else { x.run.warnings.push("結果の一覧がありません。指摘は 0 件として扱います") }
         x.run.restored = x.findings.len()
+        let ws = caveats(run)
+        if x.run.coverage.take() is .Some(o) { let c = move o; c.caveats = move ws; x.run.coverage = .Some(move c) } else { for w in ws { x.run.warnings.push(w.clone()) } }
         out.push(move x)
+    }
+    move out
+}
+
+/// 道具が書いた、実行の終わり方。書かれていなければ空のままにし、完了とは言わない。
+priv fn finish_of(run: std.json.DocNode) -> str {
+    let .Some(vs) = run.get("invocations") else { return "" }
+    if !vs.is_array() || vs.len() == 0 { return "" }
+    let it = vs.elems()
+    let all = true
+    while it.next(vs) is .Some(v) {
+        let ok: Option<bool> = if v.get("executionSuccessful") is .Some(b) { b.as_bool() } else { .None }
+        if ok == .Some(false) { return "failed" }
+        if ok is .None { all = false }
+    }
+    if all { "completed" } else { "" }
+}
+priv fn caveats(run: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(vs) = run.get("invocations") else { return move out }
+    if !vs.is_array() { return move out }
+    let it = vs.elems()
+    while it.next(vs) is .Some(v) {
+        let .Some(ns) = v.get("toolExecutionNotifications") else { continue }
+        if !ns.is_array() { continue }
+        let jt = ns.elems()
+        while jt.next(ns) is .Some(n) { let s = at(n, "message/text"); if !s.is_empty() && out.len() < 50 { out.push(hemo.contract.tidy(s, 600)) } }
     }
     move out
 }
@@ -91,6 +120,14 @@ priv fn rule_of(rules: Vec<Rule>, id: str, e: std.json.DocNode) -> Rule {
 priv fn add(e: std.json.DocNode, index: u64, rules: Vec<Rule>, tool: str, root: str, mut seen: Map<str, u64>, mut out: hemo.strix.Import) {
     if !e.is_object() { out.run.skipped += 1; if out.run.warnings.len() < 200 { out.run.warnings.push("${index} 件目は指摘の形式ではないため除きました") }; return }
     if out.findings.len() >= MAX_FINDINGS { out.run.skipped += 1; return }
+    // Strix は、調べた範囲も結果の列に並べる。要確認の印が付いていても、指摘ではない。
+    let outcome = at(e, "properties/strix/coverage_outcome")
+    if !outcome.is_empty() {
+        let c: hemo.strix.Coverage = if out.run.coverage.take() is .Some(o) { move o } else { hemo.strix.Coverage { from: "SARIF" } }
+        if c.rows.len() < 2000 { c.rows.push(hemo.strix.covered(at(e, "properties/strix/surface"), at(e, "properties/strix/risk_area"), outcome, at(e, "message/text"), at(e, "properties/strix/recorded_by"), at(e, "properties/strix/source"))) }
+        out.run.coverage = .Some(move c)
+        return
+    }
     // 抑制済みと、問題なしの結果は、指摘として並べない。
     let kind = at(e, "kind")
     if kind == "pass" || kind == "notApplicable" { return }

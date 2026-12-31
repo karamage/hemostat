@@ -1,0 +1,438 @@
+/// 内蔵の診断の判定試験。合成したコードと要件の組ごとに、期待する状態を並べて照合する。
+/// いちばん避けたいのは、確かめていないものを合格にすること。
+namespace hemo.diagnosis
+
+const SRC: str = "namespace a.log\npub struct E { email: str }\npub fn line(e: E) -> str { \"m=$${e.email}\" }\npub fn all(es: [E]) -> str { let o = \"\"; for e in es { o.push(line(e)) }; o }\n"
+const TST: str = "namespace a.log\nfn one() -> E { E { email: \"a@b.test\" } }\ntest \"伏せる\" { assert line(one()) == \"m=***\" }\ntest \"順序\" { assert line(one()).starts_with(\"m=\") }\ntest \"改行\" { assert all([one()]).len() == 1 }\n"
+const NONET: str = "{\"format\":1,\"rules\":[{\"id\":\"no-net\",\"namespace\":\"a.log\",\"denyNeeds\":[\"std.sys.Net\"]}]}"
+
+struct World { files: Vec<(str, str)>, clauses: Vec<hemo.contract.Clause> = [], seals: Vec<hemo.contract.Seal> = [], policy: str = "", past: Vec<Exam> = [], missed: Vec<str> = [] }
+fn world(src: str, tests: str = TST) -> World { World { files: [("src/log.blood", src.clone()), ("src/log_tests.blood", tests.clone())] } }
+fn World.index(w: World) -> hemo.scope.Index { hemo.scope.index([hemo.scope.read(f.0, f.1) for f in w.files]) }
+fn World.look(w: World) -> Exam {
+    let x = w.index()
+    let p = if w.policy.is_empty() { hemo.policy.none() } else { hemo.policy.Policy { rules: hemo.policy.parse(w.policy) catch { hemo.policy.Bad { .. } => [] }, hash: hemo.digest(w.policy) } }
+    let g = Ground { missed: w.missed.clone(), stamps: [hemo.verify.Stamp { path: f.0.clone(), hash: hemo.digest(f.1) } for f in w.files] }
+    examine(g, x, x.watched(), w.clauses, w.seals, p, w.past)
+}
+fn clause(id: str, symbol: str, way: hemo.contract.Way, tests: Vec<str> = []) -> hemo.contract.Clause {
+    hemo.contract.Clause { id: id.clone(), text: "連絡先を伏せる", path: "src/log.blood", symbol: symbol.clone(), way, tests: [hemo.contract.Link { path: "src/log_tests.blood", name: t.clone() } for t in tests] }
+}
+fn result(good: Vec<str>, bad: Vec<str>, check: hemo.verify.Outcome = .Passed) -> hemo.verify.Result {
+    let r = hemo.verify.Result { at: "t1", check, tests: if !(check is .Passed) { .NotRun } else if bad.is_empty() { .Passed } else { .Failed } }
+    for n in good { r.cases.push(hemo.verify.Case { name: n.clone(), path: "src/log_tests.blood", outcome: .Passed }) }
+    for n in bad { r.cases.push(hemo.verify.Case { name: n.clone(), path: "src/log_tests.blood", outcome: .Failed, expected: "m=***", actual: "m=hanako@example.test" }) }
+    move r
+}
+fn World.run(w: World, r: hemo.verify.Result) -> Exam {
+    let e = w.look()
+    let x = w.index()
+    let shots: Vec<hemo.contract.Shot> = []
+    for c in w.clauses { if hemo.contract.shot(x, c) is .Some(k) { shots.push(k.clone()) } }
+    e.apply(w.clauses, shots, r)
+    move e
+}
+/// 状態の並びを短い字で表す。
+fn states(e: Exam) -> str {
+    let out = ""
+    for r in e.rows { out.push(match r.state { .Violated => "V", .Blocked => "B", .Stale => "S", .Unproven => "O", .Unrun => "U", .Claimed => "C", .Kept => "K" }) }
+    move out
+}
+
+const ALL: [str; 3] = ["伏せる", "順序", "改行"]
+fn mask() -> hemo.contract.Clause { clause("r-mask", "a.log.line", .Test, ["伏せる"]) }
+
+/// 名前、得た状態、期待する状態。
+fn table() -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    let every = [t.clone() for t in ALL]
+    let net = SRC.replace("pub fn line(e: E) -> str {", "pub fn line(e: E) -> str needs { std.sys.Net } {")
+
+    // 要件の登録と、結び付け
+    out.push(("何も登録していない", states(world(SRC).look()), ""))
+    let w = world(SRC)
+    w.clauses = [clause("r-open", "a.log.all", .Open)]
+    out.push(("テストのない要件", states(w.look()), "O"))
+    out.push(("テストのない要件は、全テストが合格しても未確認", states(w.run(result(every, []))), "O"))
+    w.clauses = [mask()]
+    out.push(("結び付けただけでは未実行", states(w.look()), "U"))
+    out.push(("結び付けたテストが合格", states(w.run(result(every, []))), "K"))
+    out.push(("結び付けたテストが不合格", states(w.run(result(["順序", "改行"], ["伏せる"]))), "V"))
+    out.push(("別のテストだけが不合格", states(w.run(result(["伏せる"], ["順序"]))), "K"))
+    out.push(("対象のテストだけが実行されなかった", states(w.run(result(["順序", "改行"], []))), "U"))
+    out.push(("型検査に失敗", states(w.run(result([], [], .Failed))), "B"))
+    out.push(("型検査で中断", states(w.run(result([], [], .Stopped))), "U"))
+    let cut = result([], [])
+    cut.tests = .Stopped
+    out.push(("テストで中断", states(w.run(cut)), "U"))
+    cut.tests = .TimedOut
+    out.push(("テストが時間切れ", states(w.run(cut)), "U"))
+    let refused = result(["順序"], [])
+    refused.cases.push(hemo.verify.Case { name: "伏せる", path: "src/log_tests.blood", outcome: .NotRun })
+    out.push(("対象のテストが拒否された", states(w.run(refused)), "U"))
+    let far = result([], [])
+    far.cases.push(hemo.verify.Case { name: "伏せる", path: "src/other_tests.blood", outcome: .Passed })
+    out.push(("同じ名前の、別のファイルのテストが合格", states(w.run(far)), "U"))
+    let two = world(SRC)
+    two.clauses = [clause("r-two", "a.log.line", .Test, ["伏せる", "順序"])]
+    out.push(("2 件のうち 1 件しか実行されなかった", states(two.run(result(["伏せる"], []))), "U"))
+    out.push(("2 件のうち 1 件が不合格", states(two.run(result(["順序"], ["伏せる"]))), "V"))
+    let wrong = world(SRC)
+    wrong.clauses = [clause("r-wrong", "a.log.all", .Test, ["伏せる"])]
+    out.push(("対象を呼ばないテストの合格", states(wrong.run(result(every, []))), "O"))
+
+    // 版ずれ
+    let x = w.index()
+    let .Some(k) = hemo.contract.shot(x, w.clauses[0]) else { return move out }
+    let seal = hemo.contract.Seal { id: "r-mask", version: k.version.clone(), held: true, at: "t0", parts: k.parts.clone() }
+    w.seals = [seal.clone()]
+    out.push(("同じ版で合格した記録", states(w.look()), "K"))
+    let edited = world(SRC.replace("m=$$", "n=$$"))
+    edited.clauses = [mask()]
+    edited.seals = [seal.clone()]
+    out.push(("対象の関数を編集した", states(edited.look()), "S"))
+    let other = world(SRC.replace("let o = \"\"", "let o = \"x\""))
+    other.clauses = [mask()]
+    other.seals = [seal.clone()]
+    out.push(("関わらない関数だけを編集した", states(other.look()), "K"))
+    let memo = world("// 説明\n${SRC}")
+    memo.clauses = [mask()]
+    memo.seals = [seal.clone()]
+    out.push(("コメントだけを足した", states(memo.look()), "K"))
+    let weak = world(SRC, TST.replace("== \"m=***\"", "!= \"\""))
+    weak.clauses = [mask()]
+    weak.seals = [seal.clone()]
+    out.push(("テストを弱めた", states(weak.look()), "S"))
+    let gone = world(SRC, TST.replace("test \"伏せる\" { assert line(one()) == \"m=***\" }\n", ""))
+    gone.clauses = [mask()]
+    gone.seals = [seal.clone()]
+    out.push(("テストを消した", states(gone.look()), "S"))
+    out.push(("消したテスト以外が合格", states(gone.run(result(["順序", "改行"], []))), "S"))
+    let lost = world(SRC.replace("fn line(", "fn row(").replace("push(line(", "push(row("))
+    lost.clauses = [mask()]
+    lost.seals = [seal.clone()]
+    out.push(("対象の関数の名前を変えた", states(lost.look()), "B"))
+    out.push(("対象がないまま全テストが合格", states(lost.run(result(every, []))), "B"))
+    let broken = world("${SRC}fn (")
+    broken.clauses = [mask()]
+    broken.seals = [seal.clone()]
+    out.push(("構文を読めない", states(broken.look()), "B"))
+    let claim = world(SRC)
+    claim.clauses = [mask()]
+    claim.clauses[0].proof = .Some(hemo.contract.Proof { at: "t0", toolchain: "x", version: k.version.clone() })
+    out.push(("プロジェクトに書かれた合格の記録だけがある", states(claim.look()), "C"))
+    claim.clauses[0].proof = .Some(hemo.contract.Proof { at: "t0", toolchain: "x", version: "でたらめ" })
+    out.push(("別の版の合格の記録だけがある", states(claim.look()), "S"))
+
+    // 同じ名前の関数
+    let twin = world(SRC)
+    twin.files.push(("src/copy.blood", "namespace a.log\npub fn line(e: E) -> str { \"\" }\n"))
+    twin.clauses = [mask()]
+    out.push(("同じ名前の関数が別のファイルにもある", states(twin.look()), "U"))
+    twin.clauses[0].path = "src/moved.blood"
+    out.push(("同じ名前の関数が 2 つあり、登録時のファイルにはない", states(twin.look()), "B"))
+    let same = world("${SRC}pub fn line(e: E) -> str { \"\" }\n")
+    same.clauses = [mask()]
+    out.push(("同じファイルに同じ名前の関数が 2 つある", states(same.look()), "B"))
+
+    // 権限を増やさない要件
+    let p = world(SRC)
+    p.clauses = [clause("r-pow", "a.log.line", .Powers)]
+    out.push(("権限が増えていないが、型検査をしていない", states(p.look()), "U"))
+    out.push(("権限が増えず、型検査に合格", states(p.run(result(every, []))), "K"))
+    let grown = world(net)
+    grown.clauses = [clause("r-pow", "a.log.line", .Powers)]
+    out.push(("needs が増えた", states(grown.look()), "V"))
+    let had = clause("r-pow", "a.log.line", .Powers)
+    had.needs = ["std.sys.Net".clone()]
+    had.touch = ["通信".clone()]
+    grown.clauses = [had.clone()]
+    out.push(("採用したときからある needs", states(grown.look()), "U"))
+    p.clauses = [move had]
+    out.push(("needs が減った", states(p.look()), "U"))
+    let host = world(SRC.replace("pub fn line(e: E) -> str {", "pub fn line(e: E) -> str { probe();").replace("namespace a.log\n", "namespace a.log\nfn probe() { provide { std.sys.Host } { } }\n"))
+    host.clauses = [clause("r-pow", "a.log.line", .Powers)]
+    out.push(("宣言を通さずに触れる先が増えた", states(host.look()), "V"))
+
+    // 名前空間の決まり
+    let n = world(SRC)
+    n.policy = NONET.clone()
+    out.push(("禁止した権限がない", states(n.look()), "K"))
+    let m = world("${SRC}fn send() needs { std.sys.Net } { }\n")
+    m.policy = NONET.clone()
+    out.push(("新しい関数が禁止した権限を要求", states(m.look()), "V"))
+    let talk = world("${SRC}// needs { std.sys.Net }\nfn note() -> str { \"needs { std.sys.Net }\" }\n")
+    talk.policy = NONET.clone()
+    out.push(("コメントと文字列だけに書かれている", states(talk.look()), "K"))
+    let away = world(SRC)
+    away.files.push(("src/net.blood", "namespace a.net\nfn send() needs { std.sys.Net } { }\n"))
+    away.policy = NONET.clone()
+    out.push(("別の名前空間が要求している", states(away.look()), "K"))
+    let deep = world(SRC)
+    deep.files.push(("src/net.blood", "namespace a.log.net\nfn send() needs { std.sys.Net } { }\n"))
+    deep.policy = NONET.clone()
+    out.push(("下位の名前空間は、完全一致しないので対象外", states(deep.look()), "K"))
+    let near = world(SRC.replace("pub fn line(e: E) -> str {", "pub fn line(e: E) -> str needs { std.sys.NetLog } {"))
+    near.policy = NONET.clone()
+    out.push(("名前の一部だけが同じサービス", states(near.look()), "K"))
+    let intest = world(SRC, "${TST}fn helper() needs { std.sys.Net } { }\n")
+    intest.policy = NONET.clone()
+    out.push(("テストの補助関数だけが要求している", states(intest.look()), "K"))
+    let veil = world("${SRC}layer Edge = { std.sys.Net, std.sys.Clock }\nfn send() needs { Edge } { }\n")
+    veil.policy = NONET.clone()
+    out.push(("まとめた名前を通して要求している", states(veil.look()), "O"))
+    let empty = world(SRC)
+    empty.policy = NONET.replace("a.log", "a.lgo")
+    out.push(("名前空間の綴りが違う", states(empty.look()), "O"))
+    let blind = world(SRC)
+    blind.files.push(("src/bad.blood", "namespace a.log\nfn (\n"))
+    blind.policy = NONET.clone()
+    out.push(("同じ名前空間のファイルを読めない", states(blind.look()), "B"))
+    blind.files[2] = ("src/bad.blood", "namespace a.net\nfn (\n")
+    out.push(("別の名前空間のファイルを読めない", states(blind.look()), "K"))
+    blind.files[2] = ("src/bad.blood", "fn (\n")
+    out.push(("名前空間も分からないファイルを読めない", states(blind.look()), "B"))
+    let big = world(SRC)
+    big.missed = ["src/huge.blood".clone()]
+    big.policy = NONET.clone()
+    out.push(("大きすぎて開けないファイルがある", states(big.look()), "B"))
+    m.files.push(("src/bad.blood", "namespace a.log\nfn (\n"))
+    out.push(("違反と読めないファイルが両方ある", states(m.look()), "VB"))
+    move out
+}
+
+test "合成した 50 件以上の組で、期待した状態と全件一致する" {
+    let t = table()
+    assert t.len() >= 50
+    for c in t { assert "${c.0}: ${c.1}" == "${c.0}: ${c.2}" }
+}
+
+test "同じ入力からは同じ結果になり、同じ要件を二重に数えない" {
+    let w = world("${SRC}fn send() needs { std.sys.Net, std.sys.Net } { }\nfn also() needs { std.sys.Net } { }\n")
+    w.policy = NONET.clone()
+    w.clauses = [mask(), clause("r-open", "a.log.all", .Open)]
+    let a = w.look()
+    assert std.json.encode(a) == std.json.encode(w.look())
+    let keys: Set<str> = Set.new()
+    let x = import(a, w.index(), [], [])
+    for f in x.findings { assert keys.insert(f.key.clone()) }
+    assert x.findings.len() == 2 && x.findings[0].id == "policy:no-net|src/log.blood|a.log.send|std.sys.Net"
+}
+
+test "違反の指摘は、行が動いても同じもので、連絡先を含まない" {
+    let w = world(SRC)
+    w.clauses = [mask()]
+    let bad = w.run(result(["順序", "改行"], ["伏せる"]))
+    let a = import(bad, w.index(), w.files, [])
+    assert a.findings.len() == 1 && a.findings[0].locations[0].start == 3 && a.findings[0].severity is .High
+    assert !std.json.encode(a.findings[0]).contains("hanako@") && a.findings[0].section("期待値と実測値").contains("m=***")
+    let v = world("// 1\n// 2\n${SRC}")
+    v.clauses = [mask()]
+    let b = import(v.run(result(["順序"], ["伏せる"])), v.index(), v.files, [])
+    assert b.findings[0].key == a.findings[0].key && b.findings[0].digest == a.findings[0].digest && b.findings[0].locations[0].start == 5
+    // 外部の指摘から決めた要件は、その指摘で扱う。
+    w.clauses[0].finding = "ext"
+    assert import(w.run(result([], ["伏せる"])), w.index(), w.files, ["ext"]).findings.is_empty()
+    assert import(w.run(result([], ["伏せる"])), w.index(), w.files, []).findings.len() == 1
+}
+
+test "要件に結び付いていないテストの失敗は、要件の判定に混ぜず、実行の欄に残す" {
+    let w = world(SRC)
+    w.clauses = [mask()]
+    let e = w.run(result(["伏せる"], ["順序"]))
+    let .Some(r) = e.ran else { assert false; return }
+    assert r.others == ["順序"] && e.count(.Kept) == 1 && e.done is .Complete
+    assert e.clear(false) && !e.clear(true)
+    let ok = w.run(result(["伏せる", "順序", "改行"], []))
+    assert ok.clear(true)
+}
+
+test "中断、型検査の失敗、読めない範囲、未登録を、問題なしと言わない" {
+    let w = world(SRC)
+    assert w.look().clear(false) && !w.look().clear(true)
+    w.clauses = [mask()]
+    assert w.look().clear(false) && !w.look().clear(true)
+    let cut = result([], [])
+    cut.tests = .Stopped
+    assert w.run(cut).done is .Stopped && !w.run(cut).clear(false)
+    assert w.run(result([], [], .Failed)).done is .Failed && !w.run(result([], [], .Failed)).clear(false)
+    w.files.push(("src/bad.blood", "fn ("))
+    assert w.look().done is .Partial && !w.look().clear(false)
+}
+
+test "直った裏付けになるのは、違反したときと同じ中身のテストだけ" {
+    let w = world(SRC)
+    w.clauses = [mask()]
+    let bad = w.run(result(["順序", "改行"], ["伏せる"]))
+    let fixed = world(SRC.replace("$${e.email}", "***"))
+    fixed.clauses = [mask()]
+    let good = fixed.run(result([t.clone() for t in ALL], []))
+    assert backing(good.rows[0], [bad.clone()]) == .Turned { name: "伏せる", at: "t1" }
+    assert backing(good.rows[0], []) is .None
+    assert shifts(bad, good).len() == 1
+    // 本体を直さず、テストだけを弱めて合格にした場合。
+    let weak = world(SRC, TST.replace("== \"m=***\"", "!= \"\""))
+    weak.clauses = [mask()]
+    let pass = weak.run(result([t.clone() for t in ALL], []))
+    assert pass.rows[0].state is .Kept && backing(pass.rows[0], [bad.clone()]) is .Loosened { .. }
+    // 補助の関数の側を変えて合格にした場合も同じ。
+    let sly = world(SRC, TST.replace("a@b.test", "***"))
+    sly.clauses = [mask()]
+    assert backing(sly.run(result([t.clone() for t in ALL], [])).rows[0], [bad.clone()]) is .Loosened { .. }
+}
+
+test "版は、コード、テスト、構成、要件のどれが変わっても変わり、合格の記録では変わらない" {
+    let w = world(SRC)
+    w.clauses = [mask()]
+    let a = w.look().edition
+    let q = world(SRC, "${TST}// x\n")
+    q.clauses = [mask()]
+    let b = q.look().edition
+    assert a.all != b.all && a.code == b.code && a.tests != b.tests && !a.runs_as(b)
+    w.clauses[0].proof = .Some(hemo.contract.Proof { at: "", toolchain: "", version: "" })
+    assert w.look().edition.all == a.all
+    w.clauses[0].text = "別の要件"
+    assert w.look().edition.all != a.all && w.look().edition.runs_as(a)
+    w.policy = NONET.clone()
+    let c = w.look().edition
+    w.policy = NONET.replace("Net", "Fs")
+    assert w.look().edition.rules != c.rules
+}
+
+test "候補は、名前と宣言から選び、要件を決めた関数は並べない" {
+    let w = world("${SRC}pub fn tokens_of(s: str) -> u64 { s.len() }\nfn save(password: str) needs { std.sys.Fs } { }\n")
+    let x = w.index()
+    let s = spots(x, x.watched(), [], 10)
+    assert s[0].symbol == "a.log.save" && s[0].why.len() == 3 && s.any { p => p.symbol == "a.log.line" } && s.any { p => p.symbol == "a.log.all" } && !s.any { p => p.symbol == "a.log.tokens_of" }
+    assert !spots(x, x.watched(), [mask()], 10).any { p => p.symbol == "a.log.line" }
+    let sp = spaces(x, [mask()])
+    assert sp.len() == 1 && sp[0].functions == 4 && sp[0].pure == 3 && sp[0].ruled == 1 && sp[0].needs == [Tally { name: "std.sys.Fs", count: 1 }]
+}
+
+test "権限の決まりは、知らない形と書き間違いを、黙って通さない" {
+    let ok = "{\"format\":1,\"rules\":[{\"id\":\"a\",\"namespace\":\"x.y\",\"denyNeeds\":[\"std.sys.Net\"]}]}"
+    assert hemo.policy.parse(ok)?.len() == 1 && hemo.policy.parse("{\"format\":1,\"rules\":[]}")?.is_empty()
+    for t in [
+        "", "[]", "{", "{\"rules\":[]}", "{\"format\":2,\"rules\":[]}", "{\"format\":\"1\",\"rules\":[]}", "{\"format\":1}", "{\"format\":1,\"rules\":{}}", "{\"format\":1,\"rules\":[3]}"
+        ok.replace("denyNeeds", "denyNeed"), ok.replace("\"x.y\"", "\"x..y\""), ok.replace("\"x.y\"", "\"x.*\""), ok.replace("\"x.y\"", "3"), ok.replace("[\"std.sys.Net\"]", "[]"), ok.replace("[\"std.sys.Net\"]", "\"std.sys.Net\"")
+        ok.replace("[\"std.sys.Net\"]", "[\"std.sys.Net\", 1]"), ok.replace("\"id\":\"a\"", "\"id\":\"\""), ok.replace("\"id\":\"a\"", "\"id\":\"../a\""), ok.replace("\"format\":1", "\"format\":1,\"extra\":true"), ok.replace("\"id\":\"a\"", "\"id\":\"a\",\"id\":\"b\"")
+        "{\"format\":1,\"rules\":[{\"id\":\"a\",\"namespace\":\"x\",\"denyNeeds\":[\"y\"]},{\"id\":\"a\",\"namespace\":\"z\",\"denyNeeds\":[\"y\"]}]}"
+    ] { if (try hemo.policy.parse(t)) is .Ok(_) { assert t == "読めてはいけない" } }
+}
+
+const HOME: str = "/state"
+fn plain() -> hemo.session.Session needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed, hemo.demo.Failed } {
+    let s = hemo.session.start(HOME, hemo.demo.install(HOME, false)?)?
+    s.trusted = true
+    move s
+}
+fn real(s: hemo.session.Session, bad: Vec<str>) -> hemo.verify.Result needs { std.sys.Fs } {
+    let r = hemo.verify.Result { check: .Passed, tests: if bad.is_empty() { .Passed } else { .Failed }, toolchain: "Blood v0.0.27" }
+    let path = "src/log_tests.blood"
+    for n in hemo.verify.test_names(s.text_of(path) ?? "") { r.cases.push(hemo.verify.Case { name: n.clone(), path: path.clone(), outcome: if bad.contains(n) { .Failed } else { .Passed } }) }
+    move r
+}
+fn write(mut s: hemo.session.Session, path: str, find: str, put: str) needs { std.sys.Fs } fails { hemo.session.Failed } {
+    let i = s.open_file(path)?
+    let _ = s.open[i].doc.replace(hemo.text.Range { start: hemo.text.Pos {}, end: s.open[i].doc.end() }, s.open[i].doc.text().replace(find, put), .Other, 0)
+    let _ = s.learn()
+}
+
+test "外部の報告がなくても、書いた要件の違反が指摘になり、直すと同じ指摘の判定が変わる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = plain()?
+        assert s.findings.is_empty() && s.runs.is_empty() && s.exam.rows.is_empty() && s.exam.scope.functions == 3
+        let id = s.write_clause("", "contacts.log.line", "メールと電話番号を伏せる", "src/log.blood")?
+        s.tie(id, "src/log_tests.blood", "連絡先を伏せて記録する", true)?
+        let rep = s.write_clause("", "contacts.log.report", "全行で連絡先を伏せる", "src/log.blood")?
+        assert states(s.exam) == "OU"
+        let p = s.prepare("", .Contract)?
+        let bad = real(s, ["連絡先を伏せて記録する"])
+        s.record(p, bad)
+        assert states(s.exam) == "VO"
+        let one = s.absorb()
+        assert one.added == 1 && s.findings.len() == 1 && s.runs.len() == 1
+        let key = s.findings[0].key.clone()
+        assert s.born(key) == [id.clone()]
+        // 確かめ直しても、指摘は増えない。
+        let p2 = s.prepare("", .Contract)?
+        let again = real(s, ["連絡先を伏せて記録する"])
+        s.record(p2, again)
+        let two = s.absorb()
+        assert two.added == 0 && two.same == 1 && s.findings.len() == 1 && s.runs.len() == 1
+        // 直して確かめると、同じ指摘の判定が変わる。確認済みにはしない。
+        write(mut s, "src/log.blood", "$${e.email}", "***")?
+        assert states(s.exam) == "SO"
+        let p3 = s.prepare("", .Contract)?
+        let good = real(s, [])
+        s.record(p3, good)
+        let _ = s.absorb()
+        let .Some(v) = s.verdict(key) else { assert false; return }
+        assert v.state is .Kept && s.findings.len() == 1 && !(s.status(key) is .Confirmed)
+        assert backing(v, s.exams) is .Turned { .. }
+        // report は、どのテストが合格しても未確認のまま。
+        let .Some(r) = s.exam.row(rep) else { assert false; return }
+        assert s.exam.rows[r].state is .Unproven
+        // 開き直しても、履歴と判定が残る。
+        s.persist()?
+        let t = hemo.session.start(HOME, s.root)?
+        assert t.exams.len() == 3 && states(t.exam) == "OK" && backing(t.exam.rows[1], t.exams) is .Turned { .. }
+        // 対象を消しても、解決したことにはしない。
+        write(mut s, "src/log.blood", "pub fn line(", "pub fn row(")?
+        let _ = s.absorb()
+        let .Some(z) = s.verdict(key) else { assert false; return }
+        assert z.state is .Blocked && s.findings.len() == 1
+    }
+}
+
+test "実行している間に編集すると、結果は履歴に残るだけで、いまの判定にはならない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = plain()?
+        let id = s.write_clause("", "contacts.log.line", "伏せる", "src/log.blood")?
+        s.tie(id, "src/log_tests.blood", "連絡先を伏せて記録する", true)?
+        let p = s.prepare("", .Contract)?
+        assert s.exam.edition.unsaved.is_empty()
+        write(mut s, "src/log.blood", "action=", "act=")?
+        let r = real(s, [])
+        s.record(p, r)
+        assert s.exams[0].moved && states(s.exams[0]) == "K" && states(s.exam) == "S"
+        assert s.exam.edition.unsaved == ["src/log.blood"]
+        // 中断した回は、前の判定を消さない。
+        write(mut s, "src/log.blood", "act=", "action=")?
+        assert states(s.exam) == "K"
+        let q = s.prepare("", .Contract)?
+        let cut = hemo.verify.Result { check: .Stopped }
+        s.record(q, cut)
+        assert s.exams[1].done is .Stopped && states(s.exam) == "K"
+    }
+}
+
+test "読むだけの診断は、フォルダにも作業状態にも何も書かず、同じ結果になる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let dir = hemo.demo.install(HOME, false)?
+        let a = hemo.session.glance(dir)?
+        assert !hemo.paths.exists("${HOME}/workspaces") && std.json.encode(a.exam) == std.json.encode(hemo.session.glance(dir)?.exam)
+        std.sys.Fs.make_dir_all("${dir}/.hemostat")?
+        std.sys.Fs.write_atomic("${dir}/.hemostat/policy.json", "{\"format\":1,\"rules\":[{\"id\":\"quiet\",\"namespace\":\"contacts\",\"denyNeeds\":[\"std.sys.Stdio\"]}]}")?
+        let b = hemo.session.glance(dir)?
+        assert b.exam.count(.Violated) == 1 && b.exam.rows[0].symbol == "contacts.main" && b.exam.rows[0].refs[1].path == hemo.policy.PATH
+        std.sys.Fs.write_atomic("${dir}/.hemostat/policy.json", "{\"format\":9}")?
+        let c = hemo.session.glance(dir)?
+        assert !c.policy.error.is_empty() && c.exam.done is .Partial && !c.exam.clear(false)
+    }
+}
+
+test "関数ごとの案は、別の関数の案を消さない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = plain()?
+        let w = hemo.session.Wish { symbol: "contacts.log.line", way: .Open, text: "あ" }
+        assert s.suggest("", .Recorded, [w.clone()], "contacts.log.line", "src/log.blood") == 1
+        assert s.suggest("", .Recorded, [hemo.session.Wish { symbol: "contacts.log.report", way: .Open, text: "い" }], "contacts.log.report", "src/log.blood") == 1
+        assert s.drafts.len() == 2 && s.drafted_at("contacts.log.line").len() == 1
+        assert s.suggest("", .Recorded, [hemo.session.Wish { symbol: "contacts.log.line", way: .Open, text: "う" }], "contacts.log.line", "src/log.blood") == 1
+        assert s.drafts.len() == 2 && s.drafts.any { d => d.text == "い" } && !s.drafts.any { d => d.text == "あ" }
+        // 手で書いた要件を採用しても、案は残る。
+        let _ = s.write_clause("", "contacts.log.report", "え", "src/log.blood")?
+        assert s.drafts.len() == 2 && s.clauses.len() == 1
+    }
+}

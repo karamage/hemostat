@@ -1,0 +1,12 @@
+query-v2 test scope=reaching
+hemo.local.a chunked event stream is read across arbitrary splits (depth 0, Direct) vm
+  pass cases=8
+hemo.propose.random texts: any subset of hunks can be accepted and reverted in any order (depth 0, Direct) vm
+  pass cases=8
+hemo.session.after a crash the marks are the ones on screen, through edits, undo, redo and accepts (depth 0, Direct) vm
+  pass cases=8
+hemo.session.no manual edit is lost, overwritten or written outside the workspace (depth 0, Direct) vm
+  pass cases=8
+hemo.text.random edits undo back to the original (depth 0, Direct) vm
+  pass cases=8
+ok listed=0 picked=115 executed=115 passed=115 failed=0 skipped=0 refused=0

@@ -53,7 +53,7 @@ priv const MAX_BYTES: u64 = 65536
 @derive(Copy, Eq, Show, std.Json) pub enum Status { Broken, Lost, Stale, Open, Unrun, Claimed, Held }
 pub fn Status.label(s: Status) -> str {
     match s {
-        .Held => "守られている", .Claimed => "記録では合格", .Unrun => "未実行", .Open => "未確認", .Stale => "要再確認", .Lost => "対象が見つからない", .Broken => "破れている"
+        .Held => "守られている", .Claimed => "記録では合格", .Unrun => "未実行", .Open => "未確認", .Stale => "要再確認", .Lost => "対象が見つからない", .Broken => "違反"
     }
 }
 /// 小さいほど、先に人が見るべき状態。
@@ -118,7 +118,7 @@ pub fn stand(x: hemo.scope.Index, c: Clause, seal: Option<Seal>) -> Standing {
     if !now.gained.is_empty() { out.status = .Broken; out.why = "触れる先が増えています: ${std.text.join(now.gained, "、")}"; return move out }
     if seal is .Some(s) && s.version == now.version {
         out.status = if s.held { .Held } else { .Broken }
-        out.why = if s.held { "いまのコードで確かめました" } else if s.note.is_empty() { "検証で破れているのを確かめました" } else { s.note.clone() }
+        out.why = if s.held { "いまのコードで確かめました" } else if s.note.is_empty() { "検証で違反を確かめました" } else { s.note.clone() }
         return move out
     }
     if c.proof is .Some(p) && p.version == now.version { out.status = .Claimed; out.why = "いまの版の合格がプロジェクトに記録されています。この Mac ではまだ確かめていません"; return move out }

@@ -39,11 +39,12 @@ fn put(mut m: ui.Menu<hemostat.app.Do>, a: hemostat.app.App, d: hemostat.app.Do)
 pub fn build(a: hemostat.app.App) -> ui.Menu<hemostat.app.Do> {
     let m: ui.Menu<hemostat.app.Do> = ui.Menu.new()
     group(mut m, a, "@app", [[.Settings]])
-    group(mut m, a, if a.english() { "File" } else { "ファイル" }, [[.OpenFolder, .Demo, .ResetDemo], [.PickFile, .Save, .SaveAll, .CloseHere], [.Import, .Export]])
+    group(mut m, a, if a.english() { "File" } else { "ファイル" }, [[.OpenFolder, .Demo, .PlainDemo, .ResetDemo], [.PickFile, .Save, .SaveAll, .CloseHere], [.Import, .Export]])
     group(mut m, a, "@edit", [[.Find, .FindNext, .Replace, .SearchAll], [.NextSame, .AllSame], [.LineUp, .LineDown, .CopyUp, .CopyDown, .DropLine]])
     group(mut m, a, "修正", [
         [.Auto], [.VerifyBefore, .MakeTest, .Edit, .Compare, .Verify, .Confirm, .Stop], [.NextHunk, .PrevHunk, .AcceptHere, .RejectHere, .AcceptAll, .RevertAll], [.Ask, .Continue]
     ])
+    group(mut m, a, "診断", [[.ShowSide { tab: .Diagnosis }, .PickFunction { space: "" }], [.Dossier]])
     group(mut m, a, "要件", [[.Suggest, .WriteClause], [.CheckContract, .Inscribe], [.ShowInsp { tab: .Contract }]])
     group(mut m, a, "指摘", [[.Link, .Unlink], [.Similar, .Split]])
     group(mut m, a, "@view", [

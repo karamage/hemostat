@@ -48,3 +48,10 @@ test "書きかけの宣言や閉じていない括弧があれば、残りを�
         assert !f.ok && f.items.is_empty()
     }
 }
+
+test "辺をまとめて求めても、たどる順序と届く先は変わらない" {
+    let x = index([read("a.blood", "namespace a\npub struct E { v: u64 }\npub fn E.show(e: E) -> str { tail() }\nfn tail() -> str { loop_a() }\nfn loop_a() -> str { loop_b() }\nfn loop_b() -> str { loop_a() }\npub fn top(e: E) -> str { e.show() }\n"), read("b_tests.blood", "namespace a\ntest \"t\" { assert top(E { v: 1 }) == \"\" }\n")])
+    let g = x.graph()
+    for f in 0..x.files.len() { for i in 0..x.files[f].items.len() { assert g.closure((f, i)) == x.closure([(f, i)]) } }
+    assert g.closure((1, 0)).len() == 7
+}

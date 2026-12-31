@@ -1,0 +1,38 @@
+{
+ "command": "claude -p --model haiku --tools '' --setting-sources '' --strict-mcp-config --no-session-persistence --system-prompt 'Follow the instructions in the input exactly.'",
+ "blood": "v0.0.27",
+ "graded": "未採点",
+ "rows": [
+  {
+   "function": "contacts.log.line",
+   "seconds": 21.6,
+   "drafts": [
+    "メールと電話番号は伏せた形で返し、元の値をそのまま含めない | \"Test\" | 連絡先を伏せて記録する | src/log.blood:8 \"action=${e.action} user=${e.user} email=${e.email} phone=${e.phone}\" ; src/log_tests.blood:8 assert line(sample()) == \"action=login user=u-1042 email=h***@example.test phone=***-****-0199\" | メールと電話番号が伏せた形で出力されるかを、出力全体の完全一致で比べている。 | 現在の line は伏せ処理をしておらず、このテストは失敗すると思われるが、実行結果は確認できない。",
+    "action・user・email の順で key=value を並べ、キー名を変えない | \"Test\" | 項目の順序と利用者 ID は変えない | src/log.blood:6 /// 監視の仕組みが `key=value` の並びを読むため、項目の順序と名前は変えない。 ; src/log.blood:8 \"action=${e.action} user=${e.user} email=${e.email} phone=${e.phone}\" | 先頭の action・user・email の並びだけを比べ、phone の位置は比べていない。 | ",
+    "利用者入力に改行が含まれても、返す文字列は 1 行のままにする | \"Open\" |  | src/log.blood:7 pub fn line(e: Entry) -> str { ; src/log.blood:8 \"action=${e.action} user=${e.user} email=${e.email} phone=${e.phone}\" |  | ",
+    "外部のファイル・通信・プロセスに触れず、文字列を返すだけにする | \"Powers\" |  | src/log.blood:7 pub fn line(e: Entry) -> str { |  | "
+   ],
+   "note": "要件の案が 4 件あります。根拠とテストの期待値を読んで、1 件ずつ採用か却下を選んでください"
+  },
+  {
+   "function": "contacts.log.report",
+   "seconds": 17.8,
+   "drafts": [
+    "report は連絡先のメールと電話番号を伏せた形だけを返す。 | \"Open\" |  | src/log.blood:15 out.push(line(e)) ; src/log_tests.blood:16 assert std.text.count(report([sample(), sample()]), \"\\n\") == 2 | report を呼ぶ既存テストは改行数だけを数え、伏せた連絡先の内容は比べていない。 | ",
+    "entries が空のとき report は空文字列を返す。 | \"Open\" |  | src/log.blood:13 let out = \"\" | report を呼ぶ既存テストは 2 件の入力だけを使い、空の入力は比べていない。 | ",
+    "report は文字列を組み立てるだけで、ファイル・ネットワーク・プロセスに触れない。 | \"Powers\" |  | src/log.blood:12 pub fn report(entries: Vec<Entry>) -> str { | report を呼ぶ既存テストは改行数だけを比べ、外部へのアクセスや権限は比べていない。 | "
+   ],
+   "note": "要件の案が 3 件あります。根拠とテストの期待値を読んで、1 件ずつ採用か却下を選んでください"
+  },
+  {
+   "function": "contacts.main",
+   "seconds": 14.5,
+   "drafts": [
+    "ログ行にメールアドレスと電話番号の平文を含めない | \"Open\" |  | src/main.blood:4 let e = contacts.log.Entry { action: \"login\", user: \"u-1042\", email: \"[REDACTED:email]\", phone: \"[REDACTED:phone]\" } | 提示されたファイルにはテストがなく、この点を比べるものはない。 | contacts.log.line が個人情報を伏せているかは、このファイルだけでは分からない。",
+    "ログイン操作の行を標準エラーへ必ず出力する | \"Open\" |  | src/main.blood:5 std.sys.Stdio.eprintln(contacts.log.line(e)) | 提示されたファイルにはテストがなく、この点を比べるものはない。 | ",
+    "関数は std.sys.Stdio 以外の needs を追加しない | \"Powers\" |  | src/main.blood:3 pub fn main() needs { std.sys.Stdio } { | 提示されたファイルにはテストがなく、この点を比べるものはない。 | "
+   ],
+   "note": "要件の案が 3 件あります。根拠とテストの期待値を読んで、1 件ずつ採用か却下を選んでください"
+  }
+ ]
+}

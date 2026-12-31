@@ -64,36 +64,45 @@ fn App.keep_clause(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
     if text.is_empty() { return }
     let .Some(h) = a.here_symbol() else { a.close_modal(); a.say("要件を付ける関数の中にカーソルを置いてください", .Info); return }
     a.close_modal()
-    let key = a.s.selected.clone()
-    let id = a.s.write_clause(key, h.1, text) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
-    a.clause = move id
+    // 診断から書いた要件は、指摘ではなく関数に付ける。
+    let own = a.on_case() || a.s.selected.is_empty()
+    let id = a.s.write_clause(if own { "" } else { a.s.selected.clone() }, h.1, text, h.0) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
     a.derived = false
-    a.show_contract()
+    if own { a.go_row(id) } else { a.clause = move id; a.show_contract() }
     a.say("要件に加えました。確かめるテストを結び付けると、変更のたびに守られているかが分かります", .Good)
     a.later()
 }
 
 fn App.on_clause(mut a: App, id: str, what: u64) needs { std.sys.Fs, std.sys.Clock } {
     a.derived = false
+    let ours = a.on_case()
     let r: Result<(), hemo.session.Failed> = if what == 0 { try a.s.adopt_clause(id) } else { try a.s.retire(id) }
     if r is .Err(e) { a.say(e.message.clone(), .Bad); return }
     a.say(if what == 0 { "要件を採用しました。${hemo.contract.DIR} に保存しています" } else { "要件を外しました。案に戻したので、もう一度採用できます" }, .Good)
+    if ours {
+        // 残りの案があれば続けて選べるように留まり、終わったら判定を開く。
+        if what == 0 { if a.case_drafts().is_empty() { a.go_row(id) } }
+        else if a.s.clause(id) is .Some(c) { a.aim_at(c.symbol, c.path) }
+    }
     a.persist()
 }
 fn App.adopt_all(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
     let n: u64 = 0
-    for id in a.s.drafted(a.s.selected) {
+    let last = ""
+    for id in a.here_drafts() {
+        last = id.clone()
         a.s.adopt_clause(id) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
         n += 1
     }
     a.derived = false
-    if n > 0 { a.say("要件を ${n} 件採用しました。${hemo.contract.DIR} に保存しています", .Good) }
+    if n > 0 { a.say("要件を ${n} 件採用しました。${hemo.contract.DIR} に保存しています", .Good); if a.on_case() { a.go_row(last) } }
     a.persist()
 }
 
 /// 要件を選び、対象の関数を開く。
 fn App.go_clause(mut a: App, id: str) needs { std.sys.Fs, std.sys.Clock } {
     let .Some(c) = a.s.clause(id) else { return }
+    if a.s.finding(c.finding) is .None && !a.s.is_draft(id) { a.go_row(id); return }
     if a.s.finding(c.finding) is .Some(_) && c.finding != a.s.selected { a.go_finding(c.finding) }
     a.clause = id.clone()
     a.show_contract()
@@ -111,9 +120,9 @@ fn App.request_clause_test(mut a: App, id: str) needs { std.sys.Fs, std.sys.Cloc
     let .Some(c) = a.s.clause(id) else { return }
     if a.talk is .Some(_) { a.say("前の依頼を処理しています。「停止」で止められます", .Info); return }
     if a.s.is_draft(id) { a.say("先に要件を採用してください", .Info); return }
-    let key = if a.s.finding(c.finding) is .Some(_) { c.finding.clone() } else { a.s.selected.clone() }
-    if key.is_empty() { a.say("テストの案を結びつける指摘を選んでください", .Info); return }
-    if key != a.s.selected { a.go_finding(key) }
+    // 指摘から生まれていない要件は、要件そのものに作業を結び付ける。
+    let key = if a.s.finding(c.finding) is .Some(_) { c.finding.clone() } else { hemo.diagnosis.key_of(id) }
+    if key != a.s.selected { if a.s.finding(c.finding) is .Some(_) { a.go_finding(key) } else { a.go_row(id) } }
     a.clause = id.clone()
     if a.set.engine is .Off {
         if !a.demo_ready() { a.say("テストの案を作るには AI の設定が必要です。自分で書いたテストは、要件に結び付けられます", .Info); return }
@@ -151,12 +160,20 @@ pub fn App.tally(a: App) -> (u64, u64) {
     for c in a.s.clauses { match a.s.stands(c.id).status { .Held => held += 1, .Broken => bad += 1, .Lost => bad += 1, .Stale => bad += 1, _ => {} } }
     (held, bad)
 }
-fn App.contract_done(mut a: App, r: hemo.verify.Result) {
+fn App.contract_done(mut a: App, r: hemo.verify.Result) needs { std.sys.Fs, std.sys.Clock } {
     a.derived = false
+    let new = a.surface()
+    // 判断を待つ変更がなければ、結果の根拠を見せる。
+    if a.on_case() && a.hunks().all({ h => a.hunk_state(h) != .Some(.Pending) }) {
+        // 新しく見つかった違反は、選んでいる要件が守られていても先に見せる。
+        let sound = if a.s.verdict(a.s.selected) is .Some(v) { !(v.state is .Violated) } else { true }
+        let bad = [q.key.clone() for q in a.s.exam.rows if q.state is .Violated]
+        if new > 0 && sound && !bad.is_empty() { a.go_row(bad[0]) } else { a.show_case() }
+    }
     if !(r.check is .Passed) { a.say("型検査が${r.check.label()}だったため、要件を確かめられませんでした", .Bad); return }
     let broken = a.s.clauses.count { c => a.s.stands(c.id).status is .Broken }
     let n = a.tally()
-    a.say(if broken > 0 { "要件 ${broken} 件が破れています。左の一覧で確かめてください" } else { "要件 ${a.s.clauses.len()} 件のうち ${n.0} 件が、いまのコードで守られています" }, if broken > 0 { .Bad } else if n.0 == a.s.clauses.len() { .Good } else { .Info })
+    a.say(if broken > 0 { "要件 ${broken} 件に違反しています。左の一覧で確かめてください" } else { "要件 ${a.s.clauses.len()} 件のうち ${n.0} 件が、いまのコードで守られています" }, if broken > 0 || new > 0 { .Bad } else if n.0 == a.s.clauses.len() { .Good } else { .Info })
 }
 fn App.write_proofs(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
     let n: u64 = a.s.inscribe("") catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
@@ -177,7 +194,7 @@ fn App.relearn(mut a: App) needs { std.sys.Fs } {
         if w.1 is .Held && now.status is .Stale { stale += 1 }
         if !(w.1 is .Broken) && now.status is .Broken { broken += 1; if first.is_empty() { first = now.why.clone() } }
     }
-    if broken > 0 { a.say("要件 ${broken} 件が破れました。${first}", .Bad) }
+    if broken > 0 { a.say("要件 ${broken} 件に違反しました。${first}", .Bad) }
     else if stale > 0 { a.say("関わるコードが変わったため、要件 ${stale} 件を要再確認に戻しました", .Info) }
 }
 

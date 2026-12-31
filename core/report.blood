@@ -232,32 +232,148 @@ priv fn scrub_result(mut v: hemo.verify.Result) {
     }
 }
 
-/// 作業領域の `hemostat-reports/` に書き出す。既にある別の内容は上書きしない。
+// ---- 診断全体の記録 ----
+
+/// 判定が変わった要件 1 件。`backing` は、合格が直ったことの裏付けになるか。
+@derive(std.Json) pub struct Turn { pub text: str, pub was: str, pub now: str, pub at: str, pub backing: str }
+/// 外部の道具が報告した確認範囲。手元の判定とは別に置き、合計しない。
+@derive(std.Json) pub struct Outside { pub name: str, pub source: str, pub finish: str, pub coverage: Option<hemo.strix.Coverage> = .None }
+@derive(std.Json) pub struct Dossier {
+    pub format: str = "hemostat-diagnosis-record-1"
+    pub made_at: str
+    pub project: str
+    pub exam: hemo.diagnosis.Exam
+    pub turns: Vec<Turn> = []
+    pub outside: Vec<Outside> = []
+}
+pub fn outside(r: hemo.strix.Run) -> Outside {
+    let o = Outside { name: hemo.redact.clean(r.name), source: r.source.clone(), finish: r.finish().label(), coverage: r.coverage.clone() }
+    if r.coverage is .Some(k) {
+        let c = k.clone()
+        for x in mut c.rows { x.surface = hemo.redact.clean(x.surface); x.area = hemo.redact.clean(x.area); x.evidence = hemo.redact.clean(x.evidence) }
+        for x in mut c.caveats { x = hemo.redact.clean(x) }
+        for x in mut c.gaps { x = hemo.redact.clean(x) }
+        o.coverage = .Some(move c)
+    }
+    move o
+}
+pub fn backing_label(b: hemo.diagnosis.Backing) -> str {
+    match b {
+        .None => ""
+        .Turned { name, .. } => "裏付けあり: 違反を見たときに失敗した「${name}」が、同じ内容のまま合格しました"
+        .Loosened { name, .. } => "裏付けなし: 違反を見たときから「${name}」が変わっています"
+    }
+}
+pub fn dossier(s: hemo.session.Session, at: str) -> Dossier {
+    let d = Dossier { made_at: at.clone(), project: std.path.file_name(s.root) ?? "", exam: s.exam.clone() }
+    if s.last_exam() is .Some(i) { if d.exam.ran is .None { d.exam.ran = s.exams[i].ran.clone(); d.exam.moved = s.exams[i].edition.all != s.exam.edition.all } }
+    for r in s.exam.rows {
+        // 最後に違う判定だったときと比べる。
+        let k = s.exams.len()
+        while k > 0 {
+            k -= 1
+            let .Some(i) = s.exams[k].row(r.key) else { continue }
+            if s.exams[k].rows[i].state == r.state { continue }
+            let when: str = if s.exams[k].ran is .Some(x) { x.at.clone() } else { "" }
+            d.turns.push(Turn { text: r.text.clone(), was: s.exams[k].rows[i].state.label(), now: r.state.label(), at: move when, backing: backing_label(hemo.diagnosis.backing(r, s.exams)) })
+            break
+        }
+    }
+    for r in s.runs { if r.source != hemo.diagnosis.SOURCE { d.outside.push(outside(r)) } }
+    move d
+}
+pub fn dossier_markdown(d: Dossier, english: bool) -> str {
+    let e = english
+    let x = d.exam.clone()
+    let o = "# ${w(e, "診断の記録")}: ${inline(d.project)}\n\n| ${w(e, "項目")} | ${w(e, "内容")} |\n|---|---|\n"
+    let facts: Vec<(str, str)> = [
+        ("書き出した時刻", d.made_at.clone()), ("コードの版", "`${x.edition.short()}`${if x.edition.unsaved.is_empty() { "" } else { w(e, "（未保存の編集を含む）") }}")
+        ("調べた範囲", w(e, "ファイル ${x.scope.files}・関数 ${x.scope.functions}・テスト ${x.scope.tests}")), ("検査", w(e, x.done.label()))
+        ("最後の検証", if x.ran is .Some(r) { "${r.at} / ${inline(r.toolchain)} / ${w(e, "テスト ${r.passed} / ${r.total} 件合格")}${if x.moved { w(e, "（この後にコードが変わっています）") } else { "" }}" } else { w(e, "まだ実行していません") })
+    ]
+    for f in facts { o.push("| ${w(e, f.0)} | ${f.1} |\n") }
+    for p in x.scope.unread { o.push("\n- ${w(e, "構文を読み取れなかったファイル")}: `${inline(p)}`") }
+    for p in x.scope.missed { o.push("\n- ${w(e, "開けなかったファイル")}: `${inline(p)}`") }
+    for p in x.scope.bad { o.push("\n- ${w(e, "読み取れない要件")}: `${inline(p)}`") }
+    if !x.scope.policy.is_empty() { o.push("\n- ${inline(w(e, x.scope.policy))}") }
+    o.push("\n\n## ${w(e, "要件と規則の判定")}\n\n")
+    if x.rows.is_empty() { o.push("${w(e, "要件未登録")}\n\n") }
+    else {
+        o.push("| ${w(e, "状態")} | ${w(e, "要件")} | ${w(e, "対象")} | ${w(e, "確かめるテスト")} |\n|---|---|---|---|\n")
+        for r in x.rows { o.push("| ${w(e, r.state.label())} | ${inline(if r.kind is .Policy { w(e, r.text) } else { r.text.clone() })} | `${inline(if r.symbol.is_empty() { r.rule } else { r.symbol })}`${if r.line > 0 { " ${inline(r.path)}:${r.line}" } else { "" }} | ${if r.proofs.is_empty() { "–" } else { inline(std.text.join([p.name.clone() for p in r.proofs], " / ")) }} |\n") }
+        o.push("\n")
+    }
+    for r in x.rows {
+        if !(r.state is .Violated) { continue }
+        o.push("### ${w(e, "違反")}: ${inline(if r.kind is .Policy { w(e, r.text) } else { r.text.clone() })}\n\n${inline(w(e, r.why))}\n\n")
+        for p in r.proofs { if p.outcome is .Failed { o.push("${inline(p.name)}（`${inline(p.path)}:${p.line}`）\n\n${fenced("${w(e, "期待")}  ${p.expected}\n${w(e, "実際")}  ${p.actual}", "")}\n") } }
+    }
+    if !d.turns.is_empty() {
+        o.push("## ${w(e, "判定の変化")}\n\n")
+        for t in d.turns { o.push("- ${inline(t.text)}: ${w(e, t.was)} (${t.at}) → ${w(e, t.now)}${if t.backing.is_empty() { "" } else { "${if e { ". " } else { "。" }}${inline(w(e, t.backing))}" }}\n") }
+        o.push("\n")
+    }
+    if !d.outside.is_empty() {
+        o.push("## ${w(e, "外部の報告にある確認範囲")}\n\n${w(e, "報告元の申告です。上の判定には数えていません。")}\n\n")
+        for q in d.outside {
+            o.push("- ${inline(q.source)} ${inline(q.name)}: ${w(e, q.finish)}\n")
+            if q.coverage is .Some(c) {
+                for k in hemo.strix.OUTCOMES { let n = c.count(k); if n > 0 { o.push("  - ${w(e, hemo.strix.outcome_label(k))}: ${n}\n") } }
+                for g in c.caveats { o.push("  - ${inline(g)}\n") }
+                for g in c.gaps { o.push("  - ${w(e, "残っている範囲")}: ${inline(g)}\n") }
+            }
+        }
+        o.push("\n")
+    }
+    o.push("## ${w(e, "確かめていないこと")}\n\n")
+    for r in x.rows { for g in r.gaps { o.push("- ${inline(if r.kind is .Policy { w(e, r.text) } else { r.text.clone() })}: ${inline(w(e, g))}\n") } }
+    o.push("- ${w(e, "要件を登録していない関数については、何も判定していません")}\n")
+    hemo.redact.clean(o)
+}
+pub fn dossier_json(d: Dossier) -> str {
+    let c = d.clone()
+    for r in mut c.exam.rows {
+        r.text = hemo.redact.clean(r.text)
+        r.why = hemo.redact.clean(r.why)
+        for p in mut r.proofs { p.expected = hemo.redact.clean(p.expected); p.actual = hemo.redact.clean(p.actual); for l in mut p.asserts { l = hemo.redact.clean(l) } }
+    }
+    for t in mut c.turns { t.text = hemo.redact.clean(t.text) }
+    std.json.encode(c)
+}
+pub fn export_dossier(s: hemo.session.Session, english: bool, d: Dossier) -> Vec<str> needs { std.sys.Fs } fails { hemo.session.Failed } {
+    put(s, "diagnosis-${d.exam.edition.short()}", [("md", dossier_markdown(d, english)), ("json", dossier_json(d))])?
+}
+
+/// 指摘 1 件の記録を書き出す。
 pub fn export(s: hemo.session.Session, english: bool, r: Record) -> Vec<str> needs { std.sys.Fs } fails { hemo.session.Failed } {
+    let stem = ""
+    for i in 0..r.finding.id.len() {
+        if i >= 80 { break }
+        let b = r.finding.id.byte(i)
+        stem.push(if std.text.is_ascii_alnum(b) || b == '-' || b == '_' { std.text.from_scalar(b.to_u32()) } else { "_" })
+    }
+    put(s, "${stem}-${r.finding.key[0..6]}", [("md", markdown(r, english)), ("json", json(r))])?
+}
+
+/// 作業領域の `hemostat-reports/` に書き出す。既にある別の内容は上書きしない。
+priv fn put(s: hemo.session.Session, stem: str, bodies: Vec<(str, str)>) -> Vec<str> needs { std.sys.Fs } fails { hemo.session.Failed } {
     let dir = std.path.join(s.root, hemo.session.REPORTS)
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail hemo.session.Failed { message: "書き出し先を作れません" } }
     let real = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => fail hemo.session.Failed { message: "書き出し先を確認できません" } }
     if !hemo.paths.within(s.root, real) { fail hemo.session.Failed { message: "書き出し先が作業領域の外を指しています" } }
-    let stem = ""
-    for i in 0..r.finding.id.len() {
-        let b = r.finding.id.byte(i)
-        stem.push(if std.text.is_ascii_alnum(b) || b == '-' || b == '_' { std.text.from_scalar(b.to_u32()) } else { "_" })
-    }
-    stem = "${stem}-${r.finding.key[0..6]}"
     let out: Vec<str> = []
-    for kind in ["md", "json"] {
-        let body = if kind == "md" { markdown(r, english) } else { json(r) }
+    for b in bodies {
         let n: u64 = 1
         loop {
-            let name = if n == 1 { "${stem}.${kind}" } else { "${stem}-${n}.${kind}" }
+            let name = if n == 1 { "${stem}.${b.0}" } else { "${stem}-${n}.${b.0}" }
             let p = std.path.join(real, name)
             if hemo.paths.exists(p) {
                 let old: Option<str> = try std.sys.Fs.read_text(p)
-                if old is .Some(t) && t == body { out.push(move p); break }
+                if old is .Some(t) && t == b.1 { out.push(move p); break }
                 n += 1
                 continue
             }
-            std.sys.Fs.write_atomic(p, body) catch { std.sys.IoError { .. } => fail hemo.session.Failed { message: "記録を書き出せません" } }
+            std.sys.Fs.write_atomic(p, b.1) catch { std.sys.IoError { .. } => fail hemo.session.Failed { message: "記録を書き出せません" } }
             out.push(move p)
             break
         }

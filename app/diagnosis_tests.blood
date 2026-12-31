@@ -1,0 +1,226 @@
+/// セキュリティ診断の画面試験。外部の報告がないデモで、開くところから再診断までを通す。
+namespace hemostat.app
+
+fn plain(w: f32, h: f32) -> Rig needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed } {
+    let dir = hemo.demo.install("/state", false) catch { hemo.demo.Failed { message } => fail hemo.session.Failed { message: message.clone() } }
+    let r = Rig { a: open("/state", .Some(dir), "/tool/blood", "/me", w, h)?, f: hemostat.gfx.frame(w, h, hemostat.gfx.Metrics {}) }
+    r.draw()
+    move r
+}
+/// 1 件が不合格で、期待値と実測値の付いた結果。
+fn leak() -> str {
+    let bad = "{\"name\":\"t.連絡先を伏せて記録する\",\"path\":\"src/log_tests.blood\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: \\\"email=hanako@example.test\\\" != \\\"email=h***@example.test\\\"\"}}"
+    let good = "{\"name\":\"t.項目の順序と利用者 ID は変えない\",\"path\":\"src/log_tests.blood\",\"observation\":{\"stop\":\"Complete\"}}"
+    "{\"choices\":[${bad},${good}],\"refusals\":[],\"passed\":1,\"failed\":1,\"refused\":0,\"ok\":false}"
+}
+fn state_of(r: Rig, text: str) -> hemo.diagnosis.State { for x in r.a.s.exam.rows { if x.text.contains(text) { return x.state } }; .Blocked }
+fn swap(mut r: Rig, path: str, old: str, new: str) needs { std.sys.Fs, std.sys.Clock } {
+    assert r.a.goto(path, 0, 0)
+    let i = r.a.buf() ?? 99
+    let t = r.a.s.open[i].doc.text()
+    assert t.contains(old)
+    r.a.s.open[i].doc.replace(hemo.text.Range { start: hemo.text.pos(0, 0), end: r.a.s.open[i].doc.end() }, t.replace(old, new), .Other, 0)
+    r.a.edited()
+}
+/// 編集の後、判定が追いつくまで待つ。
+fn wait(mut r: Rig) needs { std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.millis(400)); let _ = r.a.tick(std.sys.Clock.now() / 1000000); r.draw() }
+
+test "外部の報告も AI もないまま、関数を選び、要件を書き、違反を見つけて直すところまで進む" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = plain(1440.0, 900.0)?
+        // 1. 開いただけでは何も実行せず、未登録であることと調べた範囲を示す。
+        assert r.a.side is .Diagnosis && r.a.s.findings.is_empty() && r.sees("要件未登録") && r.sees("要件を決める候補") && r.sees("宣言された権限")
+        assert r.serve(CHECK_OK, real(), "").is_empty() && r.a.s.works.is_empty()
+        // 2. 関数を選び、要件を書く。
+        r.a.act(.Target { symbol: "contacts.log.line", path: "src/log.blood" })
+        r.draw()
+        assert r.a.on_case() && r.sees("根拠") && r.sees("この関数を呼ぶテストと、比べている内容") && r.sees("assert line(sample())")
+        if r.a.step() is .Some(z) { assert z.act == Do.WriteFor } else { assert false }
+        r.a.act(.WriteFor)
+        r.typed("メールと電話番号を伏せる")
+        r.press("enter")
+        assert r.a.s.clauses.len() == 1 && r.a.s.clauses[0].finding.is_empty() && r.sees("違反なし、未確定 1 件")
+        let id = r.a.s.clauses[0].id.clone()
+        let key = r.a.s.selected.clone()
+        assert key == hemo.diagnosis.key_of(id) && r.a.s.finding(key) is .None
+        // 期待値を読んで、結び付ける。
+        r.a.act(.Tie { id: id.clone(), path: "src/log_tests.blood", name: "連絡先を伏せて記録する", on: true })
+        r.draw()
+        if r.a.step() is .Some(z) { assert z.act == Do.CheckContract } else { assert false }
+        // 3. 確かめると、違反が 1 件。順序のテストが通っても、判定は変わらない。
+        r.a.act(.CheckContract)
+        assert r.serve(CHECK_OK, leak(), "") == ["check", "test"]
+        assert r.a.s.exam.count(.Violated) == 1 && r.a.s.findings.len() == 1 && r.a.s.findings[0].key == key && r.a.s.selected == key
+        assert r.sees("違反 1 件") && r.sees("違反の根拠") && r.sees("期待値") && !r.f.words().contains("hanako@")
+        // 同じ実行を、修正前の結果としても使う。
+        let w = r.a.s.peek(key) ?? 99
+        assert r.a.s.works[w].before is .Some(_)
+        if r.a.step() is .Some(z) { assert z.act == Do.Edit } else { assert false }
+        // 5. 案を比べ、選び、再診断する。
+        r.a.act(.Compare)
+        let _ = r.serve(CHECK_OK, real(), "")
+        let best = hemo.arena.least(r.a.s.works[w].arena) ?? 0
+        r.a.act(.PickEntrant { id: best })
+        r.press("shift+cmd+y")
+        wait(mut r)
+        assert state_of(r, "メール") is .Stale
+        r.a.act(.CheckContract)
+        let _ = r.serve(CHECK_OK, real(), "")
+        assert state_of(r, "メール") is .Kept && r.a.s.backing(key) is .Turned { .. } && r.sees("裏付けあり")
+        // 確認は、人が選ぶまで付かない。
+        assert !(r.a.s.status(key) is .Confirmed)
+        if r.a.step() is .Some(z) { assert z.act == Do.Confirm } else { assert false }
+        r.a.act(.Confirm)
+        assert r.a.s.status(key) is .Confirmed
+        // もう一度編集すると、要再確認に戻る。
+        assert r.a.goto("src/log.blood", 8, 4)
+        r.press("end")
+        r.typed(" + \"\"")
+        wait(mut r)
+        assert state_of(r, "メール") is .Stale && r.a.s.status(key) is .Recheck
+    }
+}
+
+test "呼ぶだけのテストは証拠にせず、テストを足すと違反が見つかる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = plain(1440.0, 900.0)?
+        r.a.act(.Target { symbol: "contacts.log.report", path: "src/log.blood" })
+        r.a.act(.WriteFor)
+        r.typed("全行で連絡先を伏せる")
+        r.press("enter")
+        let id = r.a.s.clauses[0].id.clone()
+        let key = r.a.s.selected.clone()
+        r.a.act(.CheckContract)
+        let _ = r.serve(CHECK_OK, real(), "")
+        assert r.a.s.exam.rows[0].state is .Unproven && r.a.s.findings.is_empty()
+        if r.a.step() is .Some(z) { assert z.act == Do.TestFor { id: id.clone() } } else { assert false }
+        r.a.act(.TestFor { id: id.clone() })
+        assert r.a.s.current(key) is .Some(_) && r.a.s.selected == key
+        let _ = r.serve(CHECK_OK, outcome([("日次レポートの全行で連絡先を伏せる".clone(), false)]), "")
+        r.press("cmd+y")
+        assert r.a.s.clauses[0].tests.len() == 1 && r.a.s.exam.rows[0].state is .Unrun
+        r.a.act(.CheckContract)
+        let _ = r.serve(CHECK_OK, outcome([("日次レポートの全行で連絡先を伏せる".clone(), false), ("1 件ごとに改行する".clone(), true)]), "")
+        assert r.a.s.exam.rows[0].state is .Violated && r.a.s.findings.len() == 1 && r.a.s.selected == key
+    }
+}
+
+test "止めた検証、テストを弱めた変更、外した要件を、解決として扱わない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = plain(1440.0, 900.0)?
+        r.a.act(.Target { symbol: "contacts.log.line", path: "src/log.blood" })
+        r.a.act(.WriteFor)
+        r.typed("メールと電話番号を伏せる")
+        r.press("enter")
+        let id = r.a.s.clauses[0].id.clone()
+        let key = r.a.s.selected.clone()
+        r.a.act(.Tie { id: id.clone(), path: "src/log_tests.blood", name: "連絡先を伏せて記録する", on: true })
+        r.a.act(.CheckContract)
+        // 走り出した直後に止める。起動の依頼は、まだ結果を返していない。
+        let _ = std.mem.replace(mut r.a.out, [])
+        r.a.act(.Stop)
+        let _ = r.serve(CHECK_OK, real(), "")
+        assert r.a.s.exam.rows[0].state is .Unrun && r.a.s.findings.is_empty() && r.sees("途中で止めました")
+        r.a.act(.CheckContract)
+        let _ = r.serve(CHECK_OK, leak(), "")
+        assert r.a.s.exam.rows[0].state is .Violated
+        // テストの期待値だけを緩めて合格させても、裏付けにはしない。
+        swap(mut r, "src/log_tests.blood", "== \"action=login user=u-1042 email=h***@example.test phone=***-****-0199\"", "!= \"\"")
+        wait(mut r)
+        r.a.act(.CheckContract)
+        let _ = r.serve(CHECK_OK, real(), "")
+        assert r.a.s.exam.rows[0].state is .Kept && r.a.s.backing(key) is .Loosened { .. } && r.sees("裏付けなし")
+        // 要件を外しただけの指摘は、確認済みにできない。
+        r.a.act(.Retire { id })
+        r.a.act(.Select { key: key.clone() })
+        assert !r.a.can(.Confirm) && r.a.s.unsettled(key) is .Some(_)
+    }
+}
+
+test "権限の規則は画面から加えられ、禁止した宣言が増えると、実行を待たずに違反になる" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = plain(1440.0, 900.0)?
+        r.a.act(.PickRule { space: "contacts.log" })
+        r.draw()
+        assert r.a.modal is .Pick(_) && r.sees("通信を禁止する")
+        r.a.act(.Cancel)
+        r.a.act(.Forbid { space: "contacts.log", deny: ["std.sys.Net".clone()] })
+        r.draw()
+        assert r.a.s.policy.rules.len() == 1 && r.a.s.exam.rows[0].state is .Kept && r.sees("contacts.log は std.sys.Net を要求しない")
+        swap(mut r, "src/log.blood", "pub fn line(e: Entry) -> str {", "pub fn line(e: Entry) -> str needs { std.sys.Net } {")
+        wait(mut r)
+        assert r.a.s.exam.count(.Violated) == 1 && r.a.s.findings.len() == 1 && r.serve(CHECK_OK, real(), "").is_empty()
+        // 宣言を消し、型検査とテストに通れば、確認できる。
+        let key = r.a.s.findings[0].key.clone()
+        r.a.act(.Select { key: key.clone() })
+        r.press("cmd+enter")
+        let _ = r.serve(CHECK_OK, real(), "")
+        swap(mut r, "src/log.blood", "needs { std.sys.Net } ", "")
+        wait(mut r)
+        r.press("cmd+enter")
+        let _ = r.serve(CHECK_OK, real(), "")
+        assert r.a.s.declared(key) && r.a.can(.Confirm)
+    }
+}
+
+const CITED: str = "<require symbol=\"contacts.log.line\" check=\"test\"><text>メールと電話番号を伏せる</text><why>w</why><ref path=\"src/log.blood\">pub fn line(e: Entry) -> str {</ref><test>連絡先を伏せて記録する</test><compares>伏せた 1 行</compares><unsure>氏名は不明</unsure></require>"
+const FORGED: str = "<require symbol=\"contacts.log.line\" check=\"open\"><text>架空の要件</text><ref path=\"src/log.blood\">    log_password(e)</ref></require>"
+
+test "AI の要件案は根拠を照合し、採用するまで判定に入れず、古い返答は使わない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = plain(1440.0, 900.0)?
+        // AI の設定をして診断を開いても、関数を選んでも、何も送らない。
+        ready(mut r)
+        r.a.act(.ShowSide { tab: .Diagnosis })
+        r.a.act(.Target { symbol: "contacts.log.line", path: "src/log.blood" })
+        r.draw()
+        assert r.serve(CHECK_OK, real(), "x").is_empty() && r.sees("次のファイルだけを") && r.sees("src/log_tests.blood")
+        let k = Fake { model: ["${CITED}${FORGED}<done/>"] }
+        r.a.act(.Suggest)
+        k.serve(mut r)
+        // 渡したのは、画面に出した 2 ファイルだけ。
+        assert k.prompts.len() == 1 && k.prompts[0].contains("src/log_tests.blood") && !k.prompts[0].contains("report_test") && !k.prompts[0].contains("src/main.blood")
+        assert r.a.case_drafts().len() == 1 && r.a.s.clauses.is_empty() && r.a.s.exam.rows.is_empty()
+        assert r.sees("メールと電話番号を伏せる") && !r.sees("架空の要件") && r.sees("src/log.blood:7") && r.sees("氏名は不明")
+        r.press("cmd+y")
+        assert r.a.s.clauses.len() == 1 && r.a.s.clauses[0].tests.len() == 1 && r.a.s.exam.rows[0].state is .Unrun
+        // 返答を待つ間に編集したら、その案は使わない。
+        r.a.act(.Target { symbol: "contacts.log.report", path: "src/log.blood" })
+        let late = Fake { model: ["${CITED.replace("log.line", "log.report")}<done/>"] }
+        r.a.act(.Suggest)
+        swap(mut r, "src/log.blood", "let out = \"\"", "let out = \"x\"")
+        late.serve(mut r)
+        assert late.prompts.len() == 1 && r.a.s.drafted_at("contacts.log.report").is_empty() && r.sees("編集されたため")
+        // モデルが止まっていても、手で書いて進められる。
+        let none = Fake { model: [] }
+        r.a.act(.Target { symbol: "contacts.log.report", path: "src/log.blood" })
+        r.a.act(.Suggest)
+        none.serve(mut r)
+        r.a.act(.WriteFor)
+        r.typed("全行で連絡先を伏せる")
+        r.press("enter")
+        assert r.a.s.clauses.len() == 2
+    }
+}
+
+test "外部の診断が途中で終わっていても、内蔵の診断と混ざらず、取り込み直しても増えない" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = plain(1440.0, 900.0)?
+        r.a.act(.Target { symbol: "contacts.log.line", path: "src/log.blood" })
+        r.a.act(.WriteFor)
+        r.typed("メールと電話番号を伏せる")
+        r.press("enter")
+        r.a.act(.Tie { id: r.a.s.clauses[0].id.clone(), path: "src/log_tests.blood", name: "連絡先を伏せて記録する", on: true })
+        r.a.act(.CheckContract)
+        let _ = r.serve(CHECK_OK, leak(), "")
+        std.sys.Fs.make_dir_all("/x/strix_runs/r1")?
+        std.sys.Fs.write("/x/strix_runs/r1/run.json", b"{\"status\":\"stopped\"}")?
+        std.sys.Fs.write("/x/strix_runs/r1/vulnerabilities.json", b"[{\"id\":\"v1\",\"title\":\"Leak of hanako@example.test\"}]")?
+        for _ in 0u64..2u64 { r.a.import_from("/x"); r.a.act(.ShowSide { tab: .Diagnosis }); r.draw() }
+        assert r.a.s.findings.len() == 2 && r.a.s.exam.count(.Violated) == 1
+        assert r.sees("外部の報告") && r.sees("途中で終了") && r.sees("上の判定には数えていません")
+        let d = hemo.report.dossier(r.a.s, "2026-01-01T00:00:00Z")
+        assert d.outside.len() == 1 && d.exam.rows.len() == 1
+        for text in [hemo.report.dossier_markdown(d, false), hemo.report.dossier_markdown(d, true), hemo.report.dossier_json(d)] { assert !text.contains("hanako@") && text.contains("メールと電話番号を伏せる") }
+    }
+}

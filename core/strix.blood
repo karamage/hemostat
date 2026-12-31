@@ -14,7 +14,33 @@ pub struct Unreadable { pub message: str }
     pub restored: u64 = 0
     pub skipped: u64 = 0
     pub warnings: Vec<str> = []
+    /// 外部の道具が「調べた」と報告した範囲。手元で確かめた合格には数えない
+    pub coverage: Option<Coverage> = .None
 }
+/// 最後まで終わったか。書かれていなければ、終わったとはみなさない。
+@derive(Copy, Eq, Show, std.Json) pub enum Finish { Unknown, Complete, Cut }
+pub fn Finish.label(f: Finish) -> str { match f { .Unknown => "完了したか不明", .Complete => "完了", .Cut => "途中で終了" } }
+pub fn Run.finish(r: Run) -> Finish {
+    if r.coverage is .Some(c) { if c.finish is .Cut { return .Cut } }
+    match r.status { "completed" => .Complete, "failed" => .Cut, "interrupted" => .Cut, "stopped" => .Cut, "running" => .Cut, "incomplete" => .Cut, _ => .Unknown }
+}
+
+/// 報告元が調べたという 1 か所。`outcome` は報告書の値のまま持つ。
+@derive(Eq, Show, std.Json) pub struct Covered { pub surface: str, pub area: str, pub outcome: str, pub evidence: str = "", pub by: str = "", pub source: str = "" }
+@derive(Eq, Show, std.Json) pub struct Coverage {
+    pub finish: Finish = .Unknown
+    /// どのファイルに書かれていたか
+    pub from: str = ""
+    pub rows: Vec<Covered> = []
+    /// 報告元が、調べきれていないと書いたこと
+    pub caveats: Vec<str> = []
+    pub gaps: Vec<str> = []
+}
+pub fn outcome_label(s: str) -> str {
+    match s { "reported" => "指摘あり", "no_issue_found" => "問題は見つからなかった", "ruled_out" => "除外できた", "not_applicable" => "対象外", "needs_follow_up" => "追加の確認が必要", _ => "分類なし" }
+}
+pub const OUTCOMES: [str; 5] = ["needs_follow_up", "reported", "no_issue_found", "ruled_out", "not_applicable"]
+pub fn Coverage.count(c: Coverage, outcome: str) -> u64 { c.rows.count { r => r.outcome == outcome } }
 pub struct Import { pub run: Run, pub findings: Vec<hemo.finding.Finding> = [] }
 
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024
@@ -43,7 +69,11 @@ pub fn load(dir: str) -> Import needs { std.sys.Fs } fails { Unreadable } {
     let run = read(std.path.join(real, "run.json"))?
     let vulns = read(std.path.join(real, "vulnerabilities.json"))?
     if run is .None && vulns is .None { fail Unreadable { message: "run.json も vulnerabilities.json もありません" } }
-    parse(std.path.parent(real) ?? "/", std.path.file_name(real) ?? "run", run, vulns)
+    let more = ""
+    let cover: Option<str> = read(std.path.join(real, "coverage.json")) catch { Unreadable { .. } => { more = "coverage.json を読み取れません。確認範囲は不明です"; .None } }
+    let out = parse(std.path.parent(real) ?? "/", std.path.file_name(real) ?? "run", run, vulns, cover)
+    if !more.is_empty() { out.run.warnings.push(move more) }
+    move out
 }
 
 priv fn read(path: str) -> Option<str> needs { std.sys.Fs } fails { Unreadable } {
@@ -54,7 +84,7 @@ priv fn read(path: str) -> Option<str> needs { std.sys.Fs } fails { Unreadable }
     .Some(std.text.from_utf8_lossy(bytes.view_of()))
 }
 
-pub fn parse(source: str, name: str, run_text: Option<str>, vuln_text: Option<str>) -> Import {
+pub fn parse(source: str, name: str, run_text: Option<str>, vuln_text: Option<str>, cover_text: Option<str> = .None) -> Import {
     let run = Run { source: source.clone(), name: name.clone() }
     if run_text is .Some(t) { read_run(t, mut run) }
     else { run.warnings.push("run.json がありません。実行日時と対象は不明です") }
@@ -62,8 +92,35 @@ pub fn parse(source: str, name: str, run_text: Option<str>, vuln_text: Option<st
     if vuln_text is .Some(t) { read_vulns(t, mut out) }
     else { out.run.warnings.push("vulnerabilities.json がありません。指摘は 0 件として扱います") }
     out.run.restored = out.findings.len()
+    if cover_text is .Some(t) { read_coverage(t, mut out.run) }
     move out
 }
+
+priv const MAX_ROWS: u64 = 2000
+/// 確認範囲の記録。報告元の自己申告と、実行環境が控えた事実を、書かれているとおりに分けて残す。
+priv fn read_coverage(text: str, mut run: Run) {
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => { run.warnings.push("coverage.json が壊れているため、確認範囲は不明です"); return } }
+    let r = doc.root()
+    let version: Option<u64> = if r.get("schema_version") is .Some(v) { v.as_u64() } else { .None }
+    if version != .Some(1) { run.warnings.push("coverage.json の版に対応していないため、確認範囲は不明です"); return }
+    let c = Coverage { from: "coverage.json" }
+    if r.get("completeness") is .Some(k) && k.is_object() {
+        if k.get("complete") is .Some(b) { if b.as_bool() is .Some(yes) { c.finish = if yes { .Complete } else { .Cut } } }
+        if k.get("caveats") is .Some(cs) && cs.is_array() { let it = cs.elems(); while it.next(cs) is .Some(x) { if x.as_str() is .Some(s) && c.caveats.len() < 50 { c.caveats.push(short(s)) } } }
+    }
+    if r.get("entries") is .Some(es) && es.is_array() {
+        let it = es.elems()
+        while it.next(es) is .Some(e) {
+            if !e.is_object() { run.warnings.push("確認範囲の 1 件を読み取れません"); continue }
+            if c.rows.len() >= MAX_ROWS { run.warnings.push("確認範囲は ${MAX_ROWS} 件までを読みました"); break }
+            c.rows.push(covered(field(e, "surface"), field(e, "risk_area"), field(e, "outcome"), field(e, "evidence"), field(e, "recorded_by"), field(e, "source")))
+        }
+    } else { run.warnings.push("coverage.json に確認範囲の一覧がありません") }
+    if r.get("gaps") is .Some(gs) && gs.is_array() { let it = gs.elems(); while it.next(gs) is .Some(g) { let s = field(g, "detail"); if !s.is_empty() && c.gaps.len() < 200 { c.gaps.push(short(s)) } } }
+    run.coverage = .Some(move c)
+}
+pub fn covered(surface: str, area: str, outcome: str, evidence: str, by: str, source: str) -> Covered { Covered { surface: short(surface), area: short(area), outcome: short(outcome), evidence: short(evidence), by: short(by), source: short(source) } }
+priv fn short(s: str) -> str { hemo.contract.tidy(s, 600) }
 
 priv fn read_run(text: str, mut run: Run) {
     let doc = std.json.Doc.parse(text) catch {

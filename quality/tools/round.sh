@@ -14,7 +14,7 @@ step random scripts/seeds.sh app でたらめな操作 1000 &
 step kill python3 quality/tools/kill.py 100 $((n * 1000 + 1)) & wait
 { step screens python3 quality/tools/screens.py; step auto python3 quality/tools/auto.py; } &
 step offline quality/tools/offline.sh "$app" &
-step contract env HEMOSTAT_APP="$root/$app" python3 quality/tools/contract.py &
+{ step contract env HEMOSTAT_APP="$root/$app" python3 quality/tools/contract.py; step diagnosis env HEMOSTAT_APP="$root/$app" python3 quality/tools/diagnosis.py; } &
 step untrusted env HEMOSTAT_APP="$app" python3 quality/tools/untrusted.py & wait
 bad=0
 for f in "$out"/*.rc; do c=$(cat "$f"); b=$(basename "$f" .rc); [ "$c" = 0 ] || bad=1; echo "$b: exit $c  $(grep -v '^ *$' "$out/$b.log" | tail -1 | cut -c1-200)"; done | tee "$out/summary.txt"

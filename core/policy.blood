@@ -1,0 +1,173 @@
+/// 名前空間ごとの権限の決まり。`.hemostat/policy.json` に「この名前空間の関数は、このサービスを要求しない」と書く。
+/// 見るのは宣言だけなので、テストも実行も要らない。後から加えた関数にも同じ決まりが掛かる。
+/// 分かるのは `needs` に書かれているかどうかまでで、実行時に通信が起きるかは判定しない。
+namespace hemo.policy
+
+pub const PATH: str = ".hemostat/policy.json"
+priv const MAX_BYTES: u64 = 262144
+priv const MAX_RULES: u64 = 200
+
+@derive(Eq, Show, std.Json) pub struct Rule {
+    pub id: str
+    pub space: str
+    pub deny: Vec<str>
+    /// `policy.json` の中の行（1 始まり）
+    pub line: u64 = 0
+}
+/// 読み込んだ決まり。`error` があるときは、書かれた決まりを 1 件も判定に使わない。
+@derive(Eq, Show) pub struct Policy { pub rules: Vec<Rule> = [], pub hash: str = "", pub error: str = "", pub hints: Vec<str> = [] }
+pub fn none() -> Policy { Policy {} }
+
+pub struct Bad { pub message: str }
+
+/// ファイルがなければ決まりなし。読めない、または形が違うときは、黙って無視せず `error` に残す。
+pub fn load(root: str) -> Policy needs { std.sys.Fs } {
+    if !hemo.paths.exists(std.path.join(root, PATH)) { return none() }
+    let real = hemo.paths.inside(root, PATH) catch { hemo.paths.Outside { .. } => { return Policy { error: "${PATH} が作業領域の外を指しています", hash: "outside" } } }
+    let bytes = std.sys.Fs.read_regular_bounded(real, MAX_BYTES) catch { std.sys.IoError { .. } => { return Policy { error: "${PATH} を読み取れません", hash: "unreadable" } } }
+    let text = std.text.from_utf8_lossy(bytes.view_of())
+    let out = Policy { hash: hemo.digest(text) }
+    out.rules = parse(text) catch { Bad { message } => { out.error = message.clone(); return move out } }
+    out.hints = hints(out.rules)
+    move out
+}
+
+/// 書き間違えた項目を見逃すと、決まりが効いていないことに気づけない。知らない項目はすべて誤りにする。
+pub fn parse(text: str) -> Vec<Rule> fails { Bad } {
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => fail Bad { message: "${PATH} が JSON として読めません" } }
+    let r = doc.root()
+    if !r.is_object() { fail Bad { message: "${PATH} の形式が違います" } }
+    // 知らない版の項目を読み違えないよう、形式の番号を先に確かめる。
+    let format: Option<u64> = if r.get("format") is .Some(v) { v.as_u64() } else { .None }
+    if format != .Some(1) { fail Bad { message: "${PATH} の format に対応していません（使えるのは 1 だけです）" } }
+    keys(r, ["format", "rules"], "")?
+    let .Some(rs) = r.get("rules") else { fail Bad { message: "${PATH} に rules がありません" } }
+    if !rs.is_array() { fail Bad { message: "${PATH} の rules が配列ではありません" } }
+    let out: Vec<Rule> = []
+    let it = rs.elems()
+    let n: u64 = 0
+    while it.next(rs) is .Some(e) {
+        n += 1
+        if n > MAX_RULES { fail Bad { message: "${PATH} の規則が ${MAX_RULES} 件を超えています" } }
+        if !e.is_object() { fail Bad { message: "${n} 番目の規則の形式が違います" } }
+        let id = text_of(e, "id")
+        if !is_id(id) { fail Bad { message: "${n} 番目の規則の id が正しくありません（英数字と - _ . で 64 字まで）" } }
+        keys(e, ["id", "namespace", "denyNeeds"], id)?
+        if out.any({ o => o.id == id }) { fail Bad { message: "規則の id が重複しています: ${id}" } }
+        let space = text_of(e, "namespace")
+        if !is_name(space) { fail Bad { message: "規則 ${id} の namespace が正しくありません" } }
+        let deny: Vec<str> = []
+        if e.get("denyNeeds") is .Some(ds) && ds.is_array() {
+            let k = ds.elems()
+            while k.next(ds) is .Some(d) {
+                let s = d.as_str() ?? ""
+                if !is_name(s) { fail Bad { message: "規則 ${id} の denyNeeds に、サービス名ではない値があります" } }
+                if !deny.contains(s) { deny.push(move s) }
+            }
+        }
+        if deny.is_empty() { fail Bad { message: "規則 ${id} の denyNeeds に、禁止するサービス名がありません" } }
+        out.push(Rule { line: line_of(text, id), id: move id, space: move space, deny: move deny })
+    }
+    move out
+}
+
+/// 規則を 1 件書き足す。読めないファイルには書き込まない。
+pub fn add(root: str, space: str, deny: Vec<str>) -> str needs { std.sys.Fs } fails { Bad } {
+    let now = load(root)
+    if !now.error.is_empty() { fail Bad { message: now.error.clone() } }
+    let what = "extra"
+    if deny.len() == 1 { let last = deny[0].split("."); what = std.text.ascii_lower_str(last[last.len() - 1]) }
+    let id = "${space.replace(".", "-")}-no-${what}"
+    if !is_name(space) || deny.is_empty() || deny.any({ d => !is_name(d) }) { fail Bad { message: "規則の内容が正しくありません" } }
+    if id.len() > 60 { id = id[0..60].clone() }
+    let n: u64 = 2
+    let base = id.clone()
+    while now.rules.any({ r => r.id == id }) { id = "${base}-${n}"; n += 1 }
+    now.rules.push(Rule { id: id.clone(), space: space.clone(), deny: deny.clone() })
+    if now.rules.len() > MAX_RULES { fail Bad { message: "${PATH} の規則が ${MAX_RULES} 件を超えています" } }
+    let out = "{\n  \"format\": 1,\n  \"rules\": [\n"
+    for i in 0..now.rules.len() {
+        let r = now.rules[i].clone()
+        out.push("    { \"id\": \"${r.id}\", \"namespace\": \"${r.space}\", \"denyNeeds\": [${std.text.join(["\"${d}\"" for d in r.deny], ", ")}] }${if i + 1 < now.rules.len() { "," } else { "" }}\n")
+    }
+    out.push("  ]\n}\n")
+    let dir = hemo.paths.inside(root, ".hemostat") catch { hemo.paths.Outside { .. } => fail Bad { message: "${PATH} が作業領域の外を指しています" } }
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail Bad { message: "${PATH} を書き込めません" } }
+    let to = hemo.paths.inside(root, PATH) catch { hemo.paths.Outside { .. } => fail Bad { message: "${PATH} が作業領域の外を指しています" } }
+    std.sys.Fs.write_atomic(to, out) catch { std.sys.IoError { .. } => fail Bad { message: "${PATH} を書き込めません" } }
+    move id
+}
+
+priv fn keys(n: std.json.DocNode, known: Vec<str>, id: str) fails { Bad } {
+    let seen: Vec<str> = []
+    let it = n.fields()
+    let place = if id.is_empty() { PATH.clone() } else { "規則 ${id}" }
+    while it.next(n) is .Some(f) {
+        let k = f.key_str()
+        if !known.contains(k) { fail Bad { message: "${place} に知らない項目があります: ${hemo.contract.tidy(k, 40)}" } }
+        if seen.contains(k) { fail Bad { message: "${place} に同じ項目が 2 回あります: ${k}" } }
+        seen.push(move k)
+    }
+}
+priv fn text_of(n: std.json.DocNode, k: str) -> str { if n.get(k) is .Some(v) { v.as_str() ?? "" } else { "" } }
+priv fn is_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 { return false }
+    for i in 0..s.len() { let b = s.byte(i); if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.') { return false } }
+    true
+}
+/// `a.b.C` の形か。
+priv fn is_name(s: str) -> bool {
+    if s.is_empty() || s.len() > 200 { return false }
+    for part in s.split(".") {
+        if part.is_empty() || std.text.is_ascii_digit(part.byte(0)) { return false }
+        for i in 0..part.len() { let b = part.byte(i); if !(std.text.is_ascii_alnum(b) || b == '_') { return false } }
+    }
+    true
+}
+priv fn line_of(text: str, id: str) -> u64 {
+    let n: u64 = 0
+    for l in text.split("\n") { n += 1; if l.contains("\"id\"") && l.contains("\"${id}\"") { return n } }
+    0
+}
+
+priv const KNOWN: [str; 16] = ["std.sys.Net", "std.sys.Dns", "std.sys.Unix", "std.sys.Process", "std.sys.Fs", "std.sys.Env", "std.sys.Stdio", "std.sys.Clock", "std.sys.Random", "std.sys.Tty", "std.sys.Poll", "std.sys.Signals", "std.sys.Threads", "std.sys.Caps", "std.sys.HostTelemetry", "std.sys.TlsRoots"]
+/// 標準のサービスのつもりで書き間違えていそうな名前。判定は止めず、確かめるよう知らせる。
+priv fn hints(rules: Vec<Rule>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in rules { for d in r.deny { if d.starts_with("std.sys.") && !KNOWN.any({ k => k == d }) { out.push("規則 ${r.id} の ${d} は、標準のサービスにない名前です。綴りを確かめてください") } } }
+    move out
+}
+
+/// 決まりに反する宣言 1 つ。
+@derive(Eq, Show) pub struct Hit { pub path: str, pub symbol: str, pub line: u64, pub end: u64, pub service: str, pub via: str = "" }
+/// 規則 1 件を全体に当てはめた結果。
+pub struct Sweep {
+    /// `needs` に、禁止したサービスがそのまま書かれている
+    pub hits: Vec<Hit> = []
+    /// まとめた名前を通して要求している。名前を開かないと分からないので、違反とは分けて知らせる
+    pub veiled: Vec<Hit> = []
+    /// 調べた関数の数
+    pub seen: u64 = 0
+    /// この名前空間かもしれないのに、読み取れなかったファイル
+    pub blind: Vec<str> = []
+    /// `needs` を通さずに触れる先（字句による推定）
+    pub touch: Vec<str> = []
+}
+/// `spaces` は、読み取れなかったファイルと、そこに書かれている名前空間（分からなければ空）。
+pub fn sweep(r: Rule, x: hemo.scope.Index, spaces: Vec<(str, str)>) -> Sweep {
+    let out = Sweep {}
+    for f in x.files {
+        if hemo.verify.is_test(f.path) { continue }
+        for it in f.items {
+            if !(it.kind is .Fn) || it.space != r.space { continue }
+            out.seen += 1
+            for t in it.touch { if !out.touch.contains(t) { out.touch.push(t.clone()) } }
+            for n in it.needs {
+                if r.deny.contains(n) { out.hits.push(Hit { path: f.path.clone(), symbol: it.name.clone(), line: it.line, end: it.end, service: n.clone() }); continue }
+                for b in x.unbundle(it.space, n) { if r.deny.contains(b) { out.veiled.push(Hit { path: f.path.clone(), symbol: it.name.clone(), line: it.line, end: it.end, service: b.clone(), via: n.clone() }) } }
+            }
+        }
+    }
+    for s in spaces { if !hemo.verify.is_test(s.0) && (s.1.is_empty() || s.1 == r.space) { out.blind.push(s.0.clone()) } }
+    move out
+}

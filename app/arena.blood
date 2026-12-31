@@ -6,7 +6,7 @@ pub struct Tried { pub id: u64, pub ask: hemo.ai.Ask, pub raw: str, pub round: u
 pub struct Race { pub key: str, pub left: Vec<hemo.arena.Plan> = [], pub job: Option<Job> = .None, pub running: u64 = 0, pub tried: Vec<Tried> = [], pub plan: Option<hemo.arena.Plan> = .None }
 
 pub fn App.can_compare(a: App) -> bool {
-    a.race is .None && a.talk is .None && !a.s.selected.is_empty() && a.reported_file() is .Some(_) && (a.model_ready() || a.set.engine is .Off && a.demo_ready())
+    a.race is .None && a.talk is .None && a.s.finding(a.s.selected) is .Some(_) && a.reported_file() is .Some(_) && (a.model_ready() || a.set.engine is .Off && a.demo_ready())
 }
 
 fn App.compare(mut a: App) needs { std.sys.Fs, std.sys.Clock } {

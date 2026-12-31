@@ -3,28 +3,32 @@ namespace hemo.demo
 
 pub const INSTRUCTION: str = "出力形式を保って連絡先を伏せる"
 priv const RUN: str = "strix_runs/demo-contacts-log"
+/// 外部の診断結果を含まないデモの場所
+pub const PLAIN: str = "demo/contacts-diagnosis"
 
 pub struct Failed { pub message: str }
 
 /// 作業用の写しを用意する。すでにあれば、利用者の編集を残してそのまま使う。
-pub fn install(home: str) -> str needs { std.sys.Fs } fails { Failed } {
-    let dir = std.path.join(home, "demo/contacts")
-    if !hemo.paths.exists(std.path.join(dir, "package.blood")) { write(dir)? }
+/// `reported` が false なら、外部の診断結果を含まない写しにする。
+pub fn install(home: str, reported: bool = true) -> str needs { std.sys.Fs } fails { Failed } {
+    let dir = std.path.join(home, if reported { "demo/contacts" } else { PLAIN })
+    if !hemo.paths.exists(std.path.join(dir, "package.blood")) { write(dir, reported)? }
     move dir
 }
 
 /// 作り直す。前の写しは消さずに名前を変えて残す。
-pub fn reset(home: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
-    let dir = std.path.join(home, "demo/contacts")
+pub fn reset(home: str, reported: bool = true) -> str needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let dir = std.path.join(home, if reported { "demo/contacts" } else { PLAIN })
     if hemo.paths.exists(dir) {
         std.sys.Fs.rename(dir, "${dir}-${std.sys.Clock.wall().ns / 1000000}") catch { std.sys.IoError { .. } => fail Failed { message: "以前のデモを退避できません" } }
     }
-    write(dir)?
+    write(dir, reported)?
     move dir
 }
 
-priv fn write(dir: str) needs { std.sys.Fs } fails { Failed } {
+priv fn write(dir: str, reported: bool) needs { std.sys.Fs } fails { Failed } {
     for f in FILES {
+        if !reported && f.0.starts_with("strix_runs/") { continue }
         let p = std.path.join(dir, f.0)
         try {
             std.sys.Fs.make_dir_all(std.path.parent(p) ?? dir)?
@@ -33,12 +37,13 @@ priv fn write(dir: str) needs { std.sys.Fs } fails { Failed } {
     }
 }
 
-pub fn is_demo(s: hemo.session.Session) -> bool { s.findings.any { f => f.run == "demo-contacts-log" && f.id == "vuln-0001" } && s.files.contains("src/log.blood") }
+pub fn is_demo(s: hemo.session.Session) -> bool { (s.findings.any { f => f.run == "demo-contacts-log" && f.id == "vuln-0001" } || is_plain(s)) && s.files.contains("src/log.blood") }
+pub fn is_plain(s: hemo.session.Session) -> bool { s.root.ends_with("/${PLAIN}") }
 
 /// デモの指摘とファイルを開いた状態にする。
 pub fn setup(mut s: hemo.session.Session) needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
     s.trusted = true
-    if s.findings.is_empty() {
+    if s.findings.is_empty() && !is_plain(s) {
         let i = hemo.strix.load(std.path.join(s.root, RUN)) catch { hemo.strix.Unreadable { message } => fail Failed { message: message.clone() } }
         let _ = s.merge(i)
     }
@@ -63,17 +68,25 @@ pub fn propose(mut s: hemo.session.Session, key: str) needs { std.sys.Fs, std.sy
 }
 
 /// 収録済みの要件の案。4 件目は、いまのテストでは確かめられないことを含めて見せる。
-pub fn suggest(mut s: hemo.session.Session, key: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
-    s.suggest(key, .Recorded, [
+priv fn wishes() -> Vec<hemo.session.Wish> {
+    [
         hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "メールアドレスは先頭 1 文字とドメイン、電話番号は末尾 4 桁だけを残す", why: "指摘が求める安全な振る舞いです。既存のテストが、合成データの出力全体を比べています。", tests: ["連絡先を伏せて記録する".clone()] }
         hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "利用者 ID と項目の順序は変えない", why: "監視の仕組みが key=value の並びを読むため、直したときに壊してはいけない振る舞いです。", tests: ["項目の順序と利用者 ID は変えない".clone()] }
         hemo.session.Wish { symbol: "contacts.log.line", way: .Powers, text: "ログの整形に、新しい権限を加えない", why: "文字列を作るだけの関数なので、ファイルや通信に触れる必要はありません。" }
         hemo.session.Wish { symbol: "contacts.log.report", way: .Open, text: "日次レポートの全行で連絡先を伏せる", why: "report も line を呼びますが、いまのテストが見ているのは改行の数だけです。" }
-    ])
+    ]
 }
+pub fn suggest(mut s: hemo.session.Session, key: str) -> u64 needs { std.sys.Fs, std.sys.Clock } { s.suggest(key, .Recorded, wishes()) }
+/// 指摘がないときの、関数 1 つ分の収録済みの案。
+pub fn suggest_for(mut s: hemo.session.Session, symbol: str, path: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let own: Vec<hemo.session.Wish> = [w.clone() for w in wishes() if w.symbol == symbol]
+    for w in mut own { if w.why.starts_with("指摘が求める") { w.why = "合成データの出力全体を、既存のテストが比べています。" } }
+    s.suggest("", .Recorded, own, symbol, path)
+}
+pub fn has_wishes(symbol: str) -> bool { symbol == "contacts.log.line" || symbol == "contacts.log.report" }
 
-/// 収録済みのテストがある要件か。
-pub fn has_test(c: hemo.contract.Clause) -> bool { c.symbol == "contacts.log.report" && c.source is .Recorded }
+/// 収録済みのテストがある要件か。利用者が自分で書いた要件でも、同じことを求めていれば使える。
+pub fn has_test(c: hemo.contract.Clause) -> bool { c.symbol == "contacts.log.report" && (c.source is .Recorded || ["伏せ", "mask", "redact"].any({ k => c.text.contains(k) })) }
 /// 収録済みの要件に対応する、収録済みのテスト。
 pub fn propose_test(mut s: hemo.session.Session, key: str, id: str) needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed } {
     let ours = if s.clause(id) is .Some(c) { has_test(c) } else { false }

@@ -4,6 +4,7 @@
   run.py validate              課題自体の確認（元のコードは失敗し、参照解は合格すること）
   run.py auto OUT.json CMD...  落ちるテストを隠して「自動で直す」を実行し、隠したテストで採点する
   run.py contract OUT.json CMD...  要件の案、修正案の比較、採用、検証までを通す
+  run.py diagnose OUT.json CMD...  外部の報告がないデモの 3 関数で、要件の案だけを 1 回ずつ頼む。根拠の正しさは人が採点する
   run.py eval OUT.json CMD...  CMD をモデルとして実行し、初回提案と修復後の合否を記録する
 
 課題のコードはすべて合成したもの。CMD が外部サービスなら、そのコードは外部へ送られる。
@@ -173,7 +174,7 @@ def contract(t, command, base):
         tested = [c for c in rules if not c.startswith("未確認")]
         out.update(asked=lines[0]["clauses"] == [] and len(rules) >= 1, linked=len(tested) >= 1, three=len(arena) == 3 and sum(":Passed:" in a for a in arena) >= 2,
                    clean=any(":Passed:" in a and a.split(":")[3].endswith("/0") for a in arena), after=end["after"] == "Passed",
-                   upheld=not any(c.startswith(("破れている", "対象が")) for c in end["clauses"]) and sum(c.startswith("守られている") for c in end["clauses"]) >= 1,
+                   upheld=not any(c.startswith(("違反", "対象が")) for c in end["clauses"]) and sum(c.startswith("守られている") for c in end["clauses"]) >= 1,
                    rules=rules, arena=arena, end=end["clauses"], notes=[x["note"] for x in lines], code=end["code"])
     else:
         out["notes"] = [(r.stderr or r.stdout)[-600:]]
@@ -240,7 +241,34 @@ def evaluate(path, command, work=None, keys=("first", "repaired", "after", "test
     return 0
 
 
+def diagnose(path, command):
+    """外部の報告がないデモで、関数ごとに要件の案を 1 回だけ頼む。採用も実行もしない。"""
+    command = normalize_command(command)
+    base = pathlib.Path(tempfile.mkdtemp(prefix="hemostat-ai-"))
+
+    def ask(name):
+        home = base / name; home.mkdir()
+        (home / "settings.json").write_text(json.dumps(dict(dark=True, lang="ja", engine="Command", port=1234, model="", command=command, consent=True)))
+        f = home / "s.txt"
+        f.write_text(f"lang ja\nsize 1440 900\nmenu 外部の報告がないデモを開く\nwait\nmenu 調べる関数を選ぶ\ntext {name}\nkey enter\nwait\nclick insp/suggest\nwait\nreport\n")
+        t = time.time()
+        r = subprocess.run([APP, "--script", str(f)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=200)
+        got = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
+        return dict(function=name, seconds=round(time.time() - t, 1), drafts=got[-1]["drafts"] if got else [], note=got[-1]["note"] if got else r.stderr[:400])
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(3) as ex:
+            rows = list(ex.map(ask, ["contacts.log.line", "contacts.log.report", "contacts.main"]))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    pathlib.Path(path).write_text(json.dumps(dict(command=command, blood="v0.0.27", graded="未採点", rows=rows), ensure_ascii=False, indent=1) + "\n")
+    for r in rows: print(r["function"], r["seconds"], "秒", r["note"]); [print("  -", d) for d in r["drafts"]]
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "diagnose":
+        sys.exit(diagnose(sys.argv[2], " ".join(sys.argv[3:])))
     if sys.argv[1] == "validate":
         sys.exit(validate())
     if sys.argv[1] == "contract":

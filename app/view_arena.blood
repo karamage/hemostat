@@ -101,7 +101,7 @@ priv fn entrant(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App,
     if e.stopped() { y = prose(mut f, x, y, w, "この案は、いままで使っていなかった機能に触れます。下の差分を読んでから、試すかどうかを選んでください。", 12.0, .Medium, t.report) + 6.0 }
     if e.result is .Some(v) {
         if e.proven.len() > 0 { y = prose(mut f, x, y, w, "修正前に失敗した ${e.proven.len()} 件のテストが、この案で合格に変わりました。", 12.0, .Medium, t.good) + 4.0 }
-        for id in e.broken { if a.s.clause(id) is .Some(c) { y = prose(mut f, x, y, w, raw("✕ ${f.m.say("破れる要件", .Regular)}: ${c.text}"), 12.0, .Medium, t.bad) + 2.0 } }
+        for id in e.broken { if a.s.clause(id) is .Some(c) { y = prose(mut f, x, y, w, raw("✕ ${f.m.say("違反する要件", .Regular)}: ${c.text}"), 12.0, .Medium, t.bad) + 2.0 } }
         for p in v.problems { y = prose(mut f, x, y, w, "${p.path}:${p.line} ${p.message}", 11.0, .Mono, t.soft) + 2.0 }
         for c in v.cases {
             if !(c.outcome is .Failed) { continue }

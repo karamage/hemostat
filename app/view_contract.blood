@@ -87,16 +87,9 @@ fn contract(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: 
 
 /// 選んでいる指摘の要件。案、採用済み、ほかの指摘から生まれたものの順。
 fn clauses(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32) -> f32 {
-    let y = y0
-    if a.talk is .Some(k) { if k.ask.goal is .Clauses {
-        y = origin(mut f, x, y, "${a.engine_name()}　${(a.now - std.num.min(k.since, a.now)) / 1000} 秒", t.model)
-        y = prose(mut f, x, y, w, "守りたい要件の案を考えています…", 13.0, .Medium, t.text) + 2.0
-        let s = hemo.ai.glimpse(std.text.from_utf8_lossy(k.out.view_of()), true)
-        if !s.is_empty() { y = prose(mut f, x, y, w, raw(s), 12.0, .Regular, t.soft) + 2.0 }
-        y = given(mut f, t, x, y + 4.0, w, k.ask) + 16.0
-    } }
+    let y = thinking(mut f, a, t, x, y0, w)
     let key = a.s.selected.clone()
-    let drafts = a.s.drafted(key)
+    let drafts = a.here_drafts()
     let born = a.s.born(key)
     if !drafts.is_empty() {
         y = label(mut f, t, x, y, "要件の案（未判断 ${drafts.len()}）")
@@ -147,17 +140,8 @@ fn card(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemo
     if !st.why.is_empty() && !(st.status is .Held) && !(draft && st.status is .Unrun) { y = prose(mut f, x, y, w, st.why, 11.0, .Regular, if st.status is .Broken || st.status is .Lost { t.bad } else { t.soft }) + 1.0 }
     if !c.why.is_empty() && (draft || on) { y = prose(mut f, x, y, w, raw(c.why), 11.0, .Regular, t.soft) + 2.0 }
     if c.way is .Powers { y = prose(mut f, x, y, w, if c.needs.is_empty() && c.touch.is_empty() { "確かめ方: 触れる先がないままであること" } else { "確かめ方: 触れる先が増えないこと（基準: ${std.text.join(c.needs, "、")}${if !c.needs.is_empty() && !c.touch.is_empty() { "、" } else { "" }}${std.text.join(c.touch, "、")}）" }, 11.0, .Regular, t.soft) + 2.0 }
-    let caught: Vec<str> = if a.s.seal(id) is .Some(s) { s.caught.clone() } else { [] }
-    let n: u64 = 0
-    for l in c.tests { y = test_line(mut f, a, t, x, y, w, id, l.path, l.name, true, l.caught || caught.contains(l.name), n); n += 1 }
-    // 対象を呼ぶが、要件を確かめるとは認めていないテスト。
-    if !(c.way is .Powers) && (on || c.way is .Open) {
-        if a.s.index.function(c.symbol, c.path) is .Some(at) {
-            let loose = [p for p in a.s.watched.of(at) if !c.tests.any({ l => l.path == a.s.index.path(p) && l.name == a.s.index.item(p).name })]
-            if !loose.is_empty() { y = prose(mut f, x, y + 2.0, w, "この関数を呼ぶテスト（要件を確かめるとは、まだ認めていません）", 11.0, .Regular, t.faint) }
-            for p in loose { if n >= 8 { break }; y = test_line(mut f, a, t, x, y, w, id, a.s.index.path(p).to_owned(), a.s.index.item(p).name, false, false, n); n += 1 }
-        }
-    }
+    if draft { y = grounds(mut f, a, t, x, y, w, id) }
+    y = tests_of(mut f, a, t, x, y, w, c, on || c.way is .Open)
     y += 5.0
     let bx = x
     if draft {
@@ -180,6 +164,23 @@ fn card(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemo
     f.fill(r4(x, y + 9.0, w, 1.0), t.line)
     y + 20.0
 }
+/// 結び付けたテストと、対象を呼ぶがまだ認めていないテスト。比べている行を読んでから選べるようにする。
+fn tests_of(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y0: f32, w: f32, c: hemo.contract.Clause, more: bool) -> f32 {
+    let y = y0
+    let id = c.id.clone()
+    let caught: Vec<str> = if a.s.seal(id) is .Some(s) { s.caught.clone() } else { [] }
+    let n: u64 = 0
+    for l in c.tests { y = test_line(mut f, a, t, x, y, w, id, l.path, l.name, true, l.caught || caught.contains(l.name), n); n += 1 }
+    // 対象を呼ぶが、要件を確かめるとは認めていないテスト。
+    if !(c.way is .Powers) && more {
+        if a.s.index.function(c.symbol, c.path) is .Some(at) {
+            let loose = [p for p in a.s.watched.of(at) if !c.tests.any({ l => l.path == a.s.index.path(p) && l.name == a.s.index.item(p).name })]
+            if !loose.is_empty() { y = prose(mut f, x, y + 2.0, w, "この関数を呼ぶテスト（要件を確かめるとは、まだ認めていません）", 11.0, .Regular, t.faint) }
+            for p in loose { if n >= 8 { break }; y = test_line(mut f, a, t, x, y, w, id, a.s.index.path(p).to_owned(), a.s.index.item(p).name, false, false, n); n += 1 }
+        }
+    }
+    y
+}
 priv fn test_line(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: hemostat.theme.Theme, x: f32, y: f32, w: f32, id: str, path: str, name: str, on: bool, caught: bool, n: u64) -> f32 {
     let what = if on { "外す" } else { "結び付ける" }
     let bw = f.m.width(what, 11.0, .Medium) + 14.0
@@ -194,9 +195,10 @@ priv fn test_line(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.Ap
     let _ = f.text(b.x + 7.0, b.y, 18.0, what, 11.0, .Medium, t.soft)
     ring(mut f, a, t, b, "insp/tie${id}${n}", 4.0)
     f.hit(b, .Tie { id: id.clone(), path: path.clone(), name: name.clone(), on: !on }, "insp/tie${id}${n}", raw("${f.m.say(what, .Regular)} ${name}"))
-    if !caught { return y + 21.0 }
-    let _ = f.text_in(x + 12.0, y + 20.0, 17.0, w - 12.0, "直す前のコードで、失敗することを確かめました", 11.0, .Regular, t.good)
-    y + 38.0
+    let z = asserted(mut f, a, t, x, y + 21.0, w, path, name)
+    if !caught { return z + 1.0 }
+    let _ = f.text_in(x + 12.0, z, 17.0, w - 12.0, "直す前のコードで、失敗することを確かめました", 11.0, .Regular, t.good)
+    z + 18.0
 }
 
 /// 自分の言葉で要件を書く欄。対象の関数を必ず示す。

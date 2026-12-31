@@ -31,3 +31,24 @@ test "壊れた内容と、別の形式を断る" {
     for s in ["", "{", "[]", "{\"runs\":3}", "{\"a\":1}"] { assert (try parse("/s", "a.sarif", "/w", s)) is .Err(_) }
     assert parse("/s", "a.sarif", "/w", "{\"runs\":[{}]}")?[0].run.warnings.len() == 1
 }
+
+fn run_of(rest: str) -> hemo.strix.Run fails { hemo.strix.Unreadable } { parse("/s", "a.sarif", "/w", "{\"runs\":[{\"results\":[]${rest}}]}")?[0].run.clone() }
+
+test "実行の終わり方を、書かれていないときも含めて区別する" {
+    assert run_of("")?.finish() is .Unknown && run_of(",\"invocations\":[]")?.finish() is .Unknown && run_of(",\"invocations\":[{}]")?.finish() is .Unknown
+    assert run_of(",\"invocations\":[{\"executionSuccessful\":true}]")?.finish() is .Complete
+    assert run_of(",\"invocations\":[{\"executionSuccessful\":true},{\"executionSuccessful\":false}]")?.finish() is .Cut
+    let r = run_of(",\"invocations\":[{\"executionSuccessful\":false,\"toolExecutionNotifications\":[{\"level\":\"warning\",\"message\":{\"text\":\"ran out of budget\"}}]}]")?
+    assert r.warnings == ["ran out of budget"]
+}
+
+test "Strix の確認範囲の行は、指摘に混ぜずに分ける。一般の SARIF の扱いは変えない" {
+    let row = "{\"ruleId\":\"strix-coverage/pii\",\"kind\":\"open\",\"level\":\"none\",\"message\":{\"text\":\"pii - left open: log\"},\"properties\":{\"strix\":{\"coverage_outcome\":\"needs_follow_up\",\"risk_area\":\"pii\",\"surface\":\"log\",\"source\":\"agent_reported\"}}}"
+    let clean = row.replace("\"open\"", "\"pass\"").replace("needs_follow_up", "ruled_out")
+    let real = "{\"ruleId\":\"r\",\"kind\":\"open\",\"message\":{\"text\":\"review this\"}}"
+    let i = parse("/s", "a.sarif", "/w", "{\"runs\":[{\"invocations\":[{\"executionSuccessful\":false,\"toolExecutionNotifications\":[{\"message\":{\"text\":\"cut short\"}}]}],\"results\":[${row},${clean},${real}]}]}")?[0]
+    let .Some(c) = i.run.coverage else { assert false; return }
+    assert i.findings.len() == 1 && i.findings[0].id.starts_with("r@") && c.rows.len() == 2 && c.count("needs_follow_up") == 1 && c.rows[0].surface == "log"
+    assert i.run.finish() is .Cut && c.caveats == ["cut short"] && i.run.warnings.is_empty()
+    assert parse("/s", "a.sarif", "/w", ONE)?[0].run.coverage is .None
+}
