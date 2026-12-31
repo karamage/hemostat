@@ -2,14 +2,30 @@
 
 English | [日本語](README.ja.md)
 
-**A macOS app for finding security requirement violations in Blood code, fixing them with AI, and proving the fix with tests.**
+![Platform: macOS 15+ (Apple Silicon)](https://img.shields.io/badge/platform-macOS%2015%2B%20%28Apple%20Silicon%29-111111)
+![Language: Blood v0.0.27](https://img.shields.io/badge/Blood-v0.0.27-9b1c1c)
+![Reports: SARIF 2.1.0 & Strix v1.8.1](https://img.shields.io/badge/reports-SARIF%202.1.0%20%7C%20Strix%20v1.8.1-2563eb)
+![CLI: hemotool](https://img.shields.io/badge/CLI-hemotool-374151)
+![UI: English & Japanese](https://img.shields.io/badge/UI-English%20%7C%20%E6%97%A5%E6%9C%AC%E8%AA%9E-4b5563)
 
-Select a function and write a one-sentence rule such as "Mask email addresses and phone numbers" to check whether your current code violates it.
-If you have a report from a scanner, you can also import it and start directly from the reported line.
-Either way, Hemostat proposes changes and runs the same tests before and after the fix.
-You decide which hunks to accept, one by one.
+**A native macOS security remediation IDE and headless CLI for the [Blood](https://github.com/anomalyco/blood) programming language.**
 
-![After the fix. 2 of 3 tests passed before the fix, and 3 of 3 pass after the fix](docs/images/after.png)
+Hemostat finds violations of security rules and declared capabilities (`needs`), imports SARIF 2.1.0 and Strix scan reports, helps you review AI-proposed fixes hunk by hunk, and proves every fix with before/after tests.
+
+Select a function and write a one-sentence rule such as "Mask email addresses and phone numbers" to check whether your current Blood code violates it.
+If you have a report from a scanner, import it read-only and start directly from the reported line.
+Either way, Hemostat runs the same type checks and tests before and after each change, and you decide which hunks to accept one by one.
+
+![Hemostat macOS security IDE after fixing a Blood logging finding: 2 of 3 tests passed before the fix, and 3 of 3 pass after the fix](docs/images/after.png)
+
+| Capability | What Hemostat provides |
+|---|---|
+| Built-in security diagnosis | Check one-sentence function rules and namespace `needs` capability policies without an external scanner |
+| SARIF & Strix import | Load SARIF 2.1.0 `.sarif` files and Strix v1.8.1 folders read-only and jump straight to the reported Blood line |
+| Human-in-the-loop AI fixes | Generate regression tests and compare 3 fix strategies in AI Patch Arena (`⌘K`, `⌥⌘A`); nothing changes until you accept each hunk |
+| Before/after test proof | Verify in a scratch copy that a previously failing test now passes unchanged, then export redacted Markdown and JSON evidence |
+| Headless CI CLI (`hemotool`) | Enforce `.hemostat/` security contracts and permission policies in terminal and CI without opening the app |
+| Local-first defaults | AI is disabled by default (`Nothing leaves this Mac`); supports Claude Code or a local OpenAI-compatible server on `127.0.0.1` |
 
 ## Contents
 
@@ -25,6 +41,7 @@ You decide which hunks to accept, one by one.
 - [Headless CLI (`hemotool`)](#headless-cli-hemotool)
 - [Data handling and safety](#data-handling-and-safety)
 - [Troubleshooting](#troubleshooting)
+- [FAQ](#faq)
 - [Development](#development)
 
 ## When to use Hemostat
@@ -103,7 +120,7 @@ Click **Check before the fix**.
 Of the 3 tests, `masks contacts in log output` fails.
 In the bottom panel, you can compare the expected and actual values.
 
-![Before the fix. One test fails, highlighting the unmasked email address and phone number](docs/images/before.png)
+![Hemostat before-fix verification view: 1 of 3 Blood tests fails, highlighting unmasked email and phone values](docs/images/before.png)
 
 ### 2. Skip rules for now
 
@@ -119,7 +136,7 @@ The demo pre-fills the instruction, so click **Propose** inside the dialog.
 
 Three hunks appear. Red lines are removed; green lines are added.
 
-![Proposal view with Accept and Reject buttons for each hunk](docs/images/proposal.png)
+![Hemostat hunk-by-hunk proposal diff view with Accept and Reject buttons for each change](docs/images/proposal.png)
 
 | Hunk | Change | Choice |
 |---|---|---|
@@ -162,7 +179,7 @@ From the menu bar, choose **File → Open the demo without an outside report** t
 4. Click **Check with tests**. Hemostat reports **Violations: 1** and displays expected vs. actual values side by side, redacting contact values in the actual output.
 5. Fix the issue using **Compare fixes** or **Propose**, then click **Check with tests** again.
 
-![Diagnosis view showing one violation for masking contacts, with expected and actual output on the right](docs/images/diagnosis.png)
+![Hemostat built-in security diagnosis view showing one rule violation for masking contacts, with expected and actual test output on the right](docs/images/diagnosis.png)
 
 Violations are also added to **Findings**, where you can resolve them with the same workflow as imported reports.
 
@@ -323,7 +340,7 @@ Regression tests that touch the real OS environment are rejected.
 Each rule consists of a target function, a one-sentence specification, and how it is verified.
 Open **Rules** (`⌘8`) on the left to see all project rules ordered by those needing attention first.
 
-![Rules view showing 4 rules marked as Upheld, Violated, and Open](docs/images/contract.png)
+![Hemostat AI Security Contract view showing 4 project security rules marked as Upheld, Violated, and Open](docs/images/contract.png)
 
 | State | Meaning |
 |---|---|
@@ -358,7 +375,7 @@ Adopted rules are also included when asking AI for fixes.
 
 Hemostat compares line diff counts, type check, test results, upheld rules, added access, and added error types side by side.
 
-![Compare fixes view showing 2 of 3 candidates passing tests and rules](docs/images/arena.png)
+![Hemostat AI Patch Arena comparing 3 fix strategies side by side, with 2 of 3 passing Blood tests and security rules](docs/images/arena.png)
 
 - Candidates that request new capabilities are not executed until you click **Read it, run it**.
 - Choosing a candidate opens it as a normal proposal where you still accept or reject individual hunks and re-verify.
@@ -517,6 +534,28 @@ Even without Blood installed, you can still read code and findings.
 ### Distributing to other Macs
 
 `dist/Hemostat.app` is ad-hoc signed for local use and is not notarized by Apple, so it is not ready for redistribution.
+
+## FAQ
+
+### Can I use Hemostat with TypeScript, Python, Rust, or Go?
+
+No. Hemostat works exclusively on projects written in the [Blood](https://github.com/anomalyco/blood) programming language (currently targeting Blood v0.0.27), because its type checks, test runner, caller lookup, and `needs` / `fails` capability inspection rely directly on the Blood compiler and LSP.
+
+### Does Hemostat send my source code to an AI provider by default?
+
+No. AI integration is off by default, and the bottom-right status bar confirms `Nothing leaves this Mac`. You can try the bundled demo, run built-in diagnosis, import SARIF/Strix reports, edit code manually, verify fixes, and run `hemotool` in CI with zero network calls. When you opt into AI, you can use an external CLI command (such as Claude Code) or a local OpenAI-compatible server on `127.0.0.1`.
+
+### Does Hemostat automatically edit files or modify tests to pass?
+
+Never. Every AI response is presented as a hunk-by-hunk diff proposal and is never written to disk until you accept hunks and press **Save**. Hemostat automatically discards AI replies that modify existing tests, touch files that were not sent, or target an outdated code version.
+
+### How does Hemostat work with Strix and SARIF scanners?
+
+Hemostat imports Strix v1.8.1 result folders (`run.json` and `vulnerabilities.json`) and standard SARIF 2.1.0 (`.sarif`) files read-only. It maps each finding to its Blood source line, lets you link unlocated findings manually, verifies fixes before and after, and exports redacted Markdown and JSON remediation records without modifying the original scan output.
+
+### Can I enforce Hemostat security rules in CI?
+
+Yes. Commit `.hemostat/contract/` and `.hemostat/policy.json` to Git and run `hemotool diagnose . --json` (read-only permission policy check) or `hemotool diagnose . --verify --trust --strict` (full test verification) in CI. See [Running in CI](#running-in-ci) for security notes on untrusted pull requests.
 
 ## Development
 
