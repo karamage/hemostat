@@ -1,149 +1,113 @@
-# Hemostat
+# [![Hemostat](docs/images/social.jpg)](https://karamage.github.io/hemostat/)
 
-English | [日本語](README.ja.md)
+<p align="center">
+  <a href="https://github.com/karamage/hemostat/releases/latest/download/Hemostat.dmg"><strong>Get DMG</strong></a> ·
+  <a href="#getting-started">Setup</a> ·
+  <a href="https://karamage.github.io/hemostat/#workflow">Demo</a> ·
+  <a href="#contents">Docs</a> ·
+  <a href="README.ja.md">日本語</a>
+  <br>
+  <sub>macOS 15+ · Apple Silicon · Blood v0.0.27</sub>
+</p>
 
-![Platform: macOS 15+ (Apple Silicon)](https://img.shields.io/badge/platform-macOS%2015%2B%20%28Apple%20Silicon%29-111111)
-![Language: Blood v0.0.27](https://img.shields.io/badge/Blood-v0.0.27-9b1c1c)
-![Reports: SARIF 2.1.0 & Strix v1.8.1](https://img.shields.io/badge/reports-SARIF%202.1.0%20%7C%20Strix%20v1.8.1-2563eb)
-![CLI: hemotool](https://img.shields.io/badge/CLI-hemotool-374151)
-![UI: English & Japanese](https://img.shields.io/badge/UI-English%20%7C%20%E6%97%A5%E6%9C%AC%E8%AA%9E-4b5563)
+**Hemostat** is a native macOS IDE and [CLI](#headless-cli-hemotool) for AI penetration testing of [Blood](https://github.com/anomalyco/blood) code.
+It runs AI-generated tests and checks proposed fixes in an isolated copy on your Mac. You review each change and decide what to save.
 
-**An AI penetration testing IDE and headless CLI for the [Blood](https://github.com/anomalyco/blood) programming language, native on macOS.**
+## One test. Two outcomes.
 
-Open a project and press **Start pentest**. An AI model reads your code from an attacker's point of view, writes an attack for each weakness it suspects, and runs that attack in an isolated copy on your Mac.
-Only attacks that succeed are reported as **Proven**. Hemostat then asks for a fix and checks, in the copy, that the attack no longer works and no other test broke.
+In the [shop demo](demo-shop/), one test fails because an invoice download can read files outside the invoice folder.
+After the fix, the download blocks those files and still returns valid invoices. Run the same suite again and **all six tests pass**.
 
-You review the attack test and the fix hunk by hunk, run the same tests before and after, and confirm. Nothing in your project changes until you accept and save it.
+![The invoice fix in Hemostat. The bottom panel compares 5 of 6 tests passing before the fix with 6 of 6 after it.](docs/images/pentest-fixed.png)
 
-![Hemostat pentest result: five attacks succeeded against the bundled shop demo, each with a verified fix, next to a map of the attack surface](docs/images/pentest.png)
-
-| Capability | What Hemostat provides |
-|---|---|
-| AI penetration testing | Map the attack surface, hunt for unknown weaknesses, prove each with a failing attack test in an OS sandbox, and verify a fix (`⌥⌘P`) |
-| Built-in security diagnosis | Check one-sentence function rules and namespace `needs` capability policies without an external scanner |
-| SARIF & Strix import | Load SARIF 2.1.0 `.sarif` files and Strix v1.8.1 folders read-only and jump straight to the reported Blood line |
-| Human-in-the-loop AI fixes | Generate regression tests and compare 3 fix strategies in AI Patch Arena (`⌘K`, `⌥⌘A`); nothing changes until you accept each hunk |
-| Before/after test proof | Verify in a scratch copy that a previously failing test now passes unchanged, then export redacted Markdown and JSON evidence |
-| Headless CI CLI (`hemotool`) | Run the same pentest in CI with JSON or SARIF output, and enforce `.hemostat/` security contracts and permission policies in terminal and CI without opening the app |
-| Local-first defaults | AI is disabled by default (`Nothing leaves this Mac`); supports Claude Code or a local OpenAI-compatible server on `127.0.0.1` |
-
-## Contents
-
-- [When to use Hemostat](#when-to-use-hemostat)
-- [Getting started](#getting-started)
-- [Run a pentest](#run-a-pentest)
-- [Fix an imported report (demo)](#fix-an-imported-report-demo)
-- [Diagnose without an outside report](#diagnose-without-an-outside-report)
-- [Language switching (English / Japanese)](#language-switching-english--japanese)
-- [Around the window](#around-the-window)
-- [Use on your own project](#use-on-your-own-project)
-- [Using AI](#using-ai)
-- [Feature reference](#feature-reference)
-- [Headless CLI (`hemotool`)](#headless-cli-hemotool)
-- [Data handling and safety](#data-handling-and-safety)
-- [Troubleshooting](#troubleshooting)
-- [FAQ](#faq)
-- [Development](#development)
-- [License](#license)
+**[Try it on your Mac](#try-it-on-the-bundled-shop)** · AI is off by default. The demo uses recorded AI replies, so you can run the tests without an account.
 
 ## When to use Hemostat
 
-Use it before you ship, to answer "what could someone do to this code?" with evidence instead of a list of guesses:
+**[Trace a finding to its source](#use-on-your-own-project)**<br>
+Open a SARIF 2.1.0 or Strix v1.8.1 report and jump to the relevant line of Blood. The report stays read-only.
 
-1. Start a pentest and watch weaknesses move from hypothesis to proven, or get rejected.
-2. Open a proven weakness to read how it is reached, the attack test, and what actually happened.
-3. Accept the attack test as a regression test, then review the verified fix.
-4. Run the same tests before and after to confirm the result changed.
-5. Export the report, or the record for a single weakness.
+**[Compare fixes in AI Patch Arena](#compare-fixes-ai-patch-arena)**<br>
+Test three patches in separate copies. Compare the diffs, test results and new permissions before choosing one.
 
-If you already have a scanner report, import it and start from step 4 of the same workflow.
+**[Prevent regressions with security rules](#keep-rules-over-time-ai-security-contract)**<br>
+Link a rule such as “Keep only the last four digits of phone numbers” to a test. Hemostat flags it for review when related code changes.
 
-After the fix, you can save the rule you want to keep—such as "Keep only the last 4 digits of phone numbers"—in your project.
-If related code changes later, Hemostat flags the rule for recheck.
-
-### Supported code
-
-**Hemostat only works on code written in the [Blood](https://github.com/anomalyco/blood) programming language.**
-It cannot be used on TypeScript, Python, or other language projects.
-Hemostat itself is written in Blood v0.0.27.
-
-### What Hemostat does not do
-
-Hemostat is a tool for fixing your own code or code you have permission to modify. It does not:
-
-- Attack live systems. Attacks are Blood tests that call functions in a copy of your source code. Hemostat never connects to a host, URL, or running service. To test a deployed system, use a separate tool such as [Strix](https://github.com/usestrix/strix) and import its results.
-- Prove that code is safe. "Nothing found" means no attack succeeded in the code that was examined. Dependencies, configuration, and infrastructure are out of scope.
-- Execute commands or open links embedded in imported reports.
-
-### Terminology
-
-| Term | Meaning |
-|---|---|
-| Hypothesis | A weakness the AI suspects. It is not a finding until its attack succeeds |
-| Proven | A weakness whose attack test failed on the current code, and that a separate review did not refute |
-| Attack test | A Blood test that asserts the safe behavior; it fails while the weakness exists |
-| Finding | One issue from an imported scan report, or one violation detected by built-in diagnosis |
-| Regression test | A test that checks whether a fixed problem comes back |
-| Proposal | A candidate code change; your code does not change until you accept hunks |
-| Verification | Running the Blood type checker and test suite |
-| Rule / Requirement | A one-sentence specification you want to keep upholding after the fix |
-| Access (`needs`) | Capabilities such as files or network declared in Blood code for a function |
-| Copy (scratch copy) | A temporary copy of the project folder used to run verification safely |
+**[Check permissions with hemotool](#headless-cli-hemotool)**<br>
+Check declared permissions against project policies in your terminal or CI. Get a JSON report without running project code.
 
 ## Getting started
 
 ### Requirements
 
-- Apple Silicon Mac with macOS 15 or later
-- Xcode Command Line Tools 16.3 or later (install with `xcode-select --install` if missing)
-- Internet access for initial toolchain setup
+Apple Silicon Mac · macOS 15+ · Xcode Command Line Tools 16.3+
 
-The macOS and Command Line Tools versions are required by Blood v0.0.27.
+Blood v0.0.27 requires these versions. Run `xcode-select --install` if the tools are missing.
+The initial download needs an internet connection.
 
 ### Download the app
 
-1. Download [**Hemostat.dmg**](https://github.com/karamage/hemostat/releases/latest/download/Hemostat.dmg), open it, and drag Hemostat to Applications. It is signed with a Developer ID and notarized by Apple.
-2. Install Blood v0.0.27, which Hemostat uses to run attacks and tests:
+1. Open [**Hemostat.dmg**](https://github.com/karamage/hemostat/releases/latest/download/Hemostat.dmg) and drag Hemostat to Applications. The app is Developer ID signed and notarized by Apple.
+2. Install Blood v0.0.27 in Terminal so Hemostat can run tests.
 
-```sh
-curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.27 --no-default
-```
+   ```sh
+   curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.27 --no-default
+   ```
 
-`--no-default` adds v0.0.27 under `~/.blood/toolchains/` and leaves any Blood version you already use as the default.
-
-If Hemostat was open while you installed Blood, reopen it.
+   `--no-default` adds the toolchain under `~/.blood/toolchains/` and keeps your current default version.
+3. Open Hemostat, or relaunch it if it was already running. The [shop demo](#try-it-on-the-bundled-shop) opens on first launch.
 
 ### Build from source
 
-Run from this repository folder:
+From the repository root, run these commands to build the app locally. For the CLI alone, see [hemotool](#headless-cli-hemotool).
 
 ```sh
-scripts/setup.sh      # Installs Blood v0.0.27 into .toolchain/ (~250 MB; does not modify PATH)
+scripts/setup.sh      # Installs Blood v0.0.27 into .toolchain/ (~250 MB, no PATH changes)
 scripts/package.sh    # Builds dist/Hemostat.app
 open dist/Hemostat.app
 ```
 
-After the first time, you only need `open dist/Hemostat.app`.
+## Contents
 
-You do not need an AI provider, account, or Strix installed to try the bundled demo.
+| Task | Guides |
+|---|---|
+| Start | [Setup](#getting-started) · [Window layout](#around-the-window) · [English / Japanese](#language-switching-english--japanese) |
+| Try a demo | [Shop pentest](#run-a-pentest) · [Fix an imported finding](#fix-an-imported-report-demo) · [Diagnose without a report](#diagnose-without-an-outside-report) |
+| Your project | [Run a pentest](#run-it-on-your-own-project) · [Import a report](#use-on-your-own-project) · [Configure AI](#using-ai) |
+| Reference | [Features](#feature-reference) · [Shortcuts](#key-shortcuts) · [CLI](#headless-cli-hemotool) · [CI](#running-in-ci) · [Terminology](#terminology) |
+| Help | [Scope](#supported-code) · [Data and safety](#data-handling-and-safety) · [Troubleshooting](#troubleshooting) · [FAQ](#faq) |
+| Project | [Development](#development) · [Quality reports](quality/README.md) · [Security policy](SECURITY.md) · [License](#license) |
 
 ## Run a pentest
 
 ### Try it on the bundled shop
 
-On first launch, Hemostat opens in English on the **Pentest** screen with a small shop project.
-Click **Start pentest**. It takes well under a minute.
+**01 · Inspect the results**
 
-> [!NOTE]
-> In this demo the AI replies are recorded, so nothing is sent anywhere. The attacks and the fix checks really run on your Mac.
+On first launch, click **Start pentest** on the **Pentest** tab. Hemostat checks 10 functions and reproduces 5 weaknesses.
+The demo uses recorded AI replies. The tests and fix checks run on your Mac without contacting an AI provider.
 
-Select a weakness on the left to open its record:
+![Shop results showing 10 functions examined, 5 proven weaknesses and a verified fix for each](docs/images/pentest.png)
 
-![Hemostat weakness record for a path traversal: severity, claim, cited source lines, and the attack test that succeeded](docs/images/pentest-proof.png)
+**02 · Read the evidence**
 
-Click **Fix this weakness** and follow the blue button. You accept the attack test, run it before the fix, review the verified fix, and run it again:
+Select **Path traversal through the invoice file name**. The record shows the source lines in [`invoices.blood`](demo-shop/src/invoices.blood) and two tests.
+One checks that a download stays inside the invoice folder. The other checks that a valid invoice still opens.
 
-![Hemostat after fixing a path traversal: the attack test failed before the fix and passes after it](docs/images/pentest-fixed.png)
+![The invoice record shows the failed boundary check and the passing test for a valid invoice](docs/images/pentest-proof.png)
+
+**03 · Verify the fix**
+
+Click **Fix this weakness** and follow the blue button. Accept the regression test and run it before the fix.
+Review the proposed change, accept it and run the same tests again.
+
+| Invoice download | Before | After |
+|---|---|---|
+| Blocks files outside the invoice folder | Fail | Pass |
+| Returns a valid invoice | Pass | Pass |
+| **Full suite** | **5/6 passed** | **6/6 passed** |
+
+[Compare the results in the IDE](docs/images/pentest-fixed.png). To keep the change, choose **Mark as confirmed** and **Save all**.
 
 ### Run it on your own project
 
@@ -217,6 +181,13 @@ This lets you practice keeping only the changes you actually want when a proposa
 
 Click **Verify the fix**.
 All 3 tests pass, and Hemostat shows **Evidence: tests that failed before the fix and pass after it: 1**.
+
+<details>
+<summary>Compare the failing and passing tests in the IDE</summary>
+
+![The contacts demo now passes all three tests, including the check for masked email and phone values](docs/images/after.png)
+
+</details>
 
 ### 6. Confirm and save
 
@@ -494,11 +465,14 @@ Option-click adds multiple carets.
 
 ## Headless CLI (`hemotool`)
 
-`hemotool` runs the same importing, contract checks, diagnosis, and verification from the terminal or CI.
+Build `hemotool` from the repository root with the [same prerequisites as the app](#requirements).
+The first check reads the bundled contacts demo and prints JSON without running project code.
 
 ```sh
+scripts/setup.sh
 scripts/blood.sh build cli --release -o .build/hemotool
 export HEMOSTAT_BLOOD="$PWD/.toolchain/blood-0.0.27/blood"
+.build/hemotool diagnose demo --json
 ```
 
 | Command | Description |
@@ -550,7 +524,7 @@ failed	masks contacts in log output
 
 ### Running in CI
 
-Commit `.hemostat/` to Git so CI enforces the same rules and policies:
+Commit `.hemostat/` to Git so CI enforces the same rules and policies. The examples assume `hemotool` is on `PATH`.
 
 ```sh
 hemotool pentest . --trust --ai "claude" --fail-on high --sarif > pentest.sarif   # Block on proven high-severity weaknesses
@@ -561,6 +535,20 @@ hemotool diagnose . --verify --trust --strict            # Verify rules with tes
 `pentest` sends source code to the AI command and needs its credentials. `--verify` executes tests from the change on the CI runner. In repositories accepting external pull requests, run it in a job without secrets.
 
 ## Data handling and safety
+
+### Supported code
+
+**Hemostat only works on code written in the [Blood](https://github.com/anomalyco/blood) programming language.**
+It cannot be used on TypeScript, Python, or other language projects.
+Hemostat itself is written in Blood v0.0.27.
+
+### What Hemostat does not do
+
+Hemostat is a tool for fixing your own code or code you have permission to modify. It does not:
+
+- Attack live systems. Attacks are Blood tests that call functions in a copy of your source code. Hemostat never connects to a host, URL, or running service. To test a deployed system, use a separate tool such as [Strix](https://github.com/usestrix/strix) and import its results.
+- Prove that code is safe. "Nothing found" means no attack succeeded in the code that was examined. Dependencies, configuration, and infrastructure are out of scope.
+- Execute commands or open links embedded in imported reports.
 
 ### Where Hemostat writes
 
@@ -587,6 +575,21 @@ You can override the state directory with `HEMOSTAT_HOME`.
 - **Evidence** only means that a test which failed before the fix now passes after the fix. A human must review whether the test genuinely covers the issue.
 - Passing tests do not prove the same issue cannot occur on another code path.
 - Pentest tests, and regression tests that touch the OS through test doubles such as `MemFs`, run in an OS sandbox. Ordinary verification runs in the Blood VM, which refuses OS access. Treat both as safeguards, not as permission to open untrusted code.
+
+### Terminology
+
+| Term | Meaning |
+|---|---|
+| Hypothesis | A weakness the AI suspects. It is not a finding until its attack succeeds |
+| Proven | A weakness whose attack test failed on the current code, and that a separate review did not refute |
+| Attack test | A Blood test that asserts the safe behavior; it fails while the weakness exists |
+| Finding | One issue from an imported scan report, or one violation detected by built-in diagnosis |
+| Regression test | A test that checks whether a fixed problem comes back |
+| Proposal | A candidate code change; your code does not change until you accept hunks |
+| Verification | Running the Blood type checker and test suite |
+| Rule / Requirement | A one-sentence specification you want to keep upholding after the fix |
+| Access (`needs`) | Capabilities such as files or network declared in Blood code for a function |
+| Copy (scratch copy) | A temporary copy of the project folder used to run verification safely |
 
 ## Troubleshooting
 
@@ -655,6 +658,7 @@ Yes. Commit `.hemostat/contract/` and `.hemostat/policy.json` to Git and run `he
 | `demo/` | English demo for fixing an imported report, with recorded proposals |
 | `demo-ja/` | Japanese bundled demo and recorded proposals (run `python3 scripts/embed-demo.py` after editing `demo/` or `demo-ja/`) |
 | `assets/words.tsv` | Japanese/English UI & CLI dictionary (run `python3 scripts/words.py` after editing) |
+| [`docs/`](docs/) | GitHub Pages site, including the artwork and demo used in this README |
 | `docs/images/` | English screenshots (`docs/images/ja/` holds Japanese screenshots) |
 | `plans/` | Design and implementation plans |
 | `quality/` | Acceptance test harnesses and recorded results |
