@@ -56,8 +56,8 @@ def judge(rows, home):
     if len(rows) != 12: return [f"報告が {len(rows)} 件"]
     want(rows[0]["clauses"] == [], "案は、採用するまで要件にしない")
     want(len(rows[1]["clauses"]) == 4, "4 件を採用")
-    want(count(2, "破れている") == 1 and count(2, "守られている") == 2 and count(2, "未確認") == 1, "直す前の状態")
-    want(count(4, "未確認") == 0 and count(4, "破れている") == 2, "テストを採用すると、未確認ではなくなる")
+    want(count(2, "違反") == 1 and count(2, "守られている") == 2 and count(2, "未確認") == 1, "直す前の状態")
+    want(count(4, "未確認") == 0 and count(4, "違反") == 2, "テストを採用すると、未確認ではなくなる")
     arena = rows[5]["arena"]
     want(len(arena) == 3 and "4/0" in arena[0] and "4/0" in arena[1] and not arena[2].endswith("/0"), "比べた 3 案の実測")
     want(count(7, "守られている") == 4, "直した後は 4 件とも守られている")
@@ -97,7 +97,7 @@ def main():
         src.write_text(src.read_text().replace("mask_email(e.email)", "e.email"))
         code, got = tool(home)
         ok = code == 1 and isinstance(got, dict) and got["bad"] >= 1
-        print("ok" if ok else "NG", "hemotool: 破れていれば 1", "" if ok else (code, got)); ng |= not ok
+        print("ok" if ok else "NG", "hemotool: 違反があれば 1", "" if ok else (code, got)); ng |= not ok
     finally:
         shutil.rmtree(base, ignore_errors=True)
     return ng

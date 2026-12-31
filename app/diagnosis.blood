@@ -1,0 +1,256 @@
+/// セキュリティ診断の操作。取り込んだ指摘がなくても、関数、要件、権限の規則のどれかを選べば調べ始められる。
+/// 開いただけでは、コードの実行も AI の呼び出しもしない。
+namespace hemostat.app
+
+/// 関数の一覧から作る、少し重いまとめ。索引が変わったときだけ作り直す。
+pub struct Board { pub learned: u64, pub spots: Vec<hemo.diagnosis.Spot> = [], pub spaces: Vec<hemo.diagnosis.Space> = [] }
+/// テスト 1 件が比べている行。人が期待値を読んで、要件との対応を判断するために使う。
+pub struct Asserted { pub path: str, pub name: str, pub lines: Vec<(u64, str)> }
+
+pub const SPOTS: u64 = 12
+
+/// 選んでいるものが、内蔵の診断の対象か。取り込んだ指摘なら false。
+pub fn App.on_case(a: App) -> bool {
+    let key = a.s.selected.clone()
+    if a.s.finding(key) is .Some(_) { a.s.is_ours(key) } else { a.s.has_case(key) }
+}
+/// 調べている関数の名前とファイル。
+pub fn App.case_symbol(a: App) -> Option<(str, str)> {
+    let key = a.s.selected.clone()
+    if key.is_empty() { return .None }
+    if a.s.aim is .Some(m) { if m.key == key { return .Some((m.symbol.clone(), m.path.clone())) } }
+    if a.s.verdict(key) is .Some(r) { if !r.symbol.is_empty() && r.line > 0 { return .Some((r.symbol.clone(), r.path.clone())) } }
+    .None
+}
+/// 調べている関数の、まだ採否を決めていない案。
+pub fn App.case_drafts(a: App) -> Vec<str> { if a.on_case() { if a.case_symbol() is .Some(c) { return a.s.drafted_at(c.0) } }; [] }
+/// 選んでいる指摘か関数の案。
+pub fn App.here_drafts(a: App) -> Vec<str> { if a.on_case() { a.case_drafts() } else { a.s.drafted(a.s.selected) } }
+
+/// 右の欄に根拠を出す。
+fn App.show_case(mut a: App) {
+    a.insp = .Finding
+    a.scroll[2] = 0.0
+    a.insp_open = true
+    if a.narrow() { a.side_open = false }
+    a.derived = false
+    a.dirty = true
+}
+
+/// 判定を選び、対象の宣言と根拠を開く。
+fn App.go_row(mut a: App, key: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.s.exam.row(key) else { return }
+    let r = a.s.exam.rows[i].clone()
+    let to = a.s.row_key(r)
+    let top = a.scroll[1]
+    a.s.aim = .None
+    a.go_finding(to)
+    a.scroll[1] = top
+    a.clause = if r.kind is .Clause { r.rule.clone() } else { "" }
+    if a.on_case() { a.show_case() } else { a.show_contract() }
+    if r.line > 0 { a.go_symbol(r.symbol, r.path) } else if r.kind is .Policy && r.state is .Blocked && a.s.files.contains(r.path) { let _ = a.goto(r.path, 0, 0) }
+}
+
+/// 関数を選ぶ。すでに要件があれば、先に見るべき判定を開く。
+fn App.aim_at(mut a: App, symbol: str, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    if a.s.index.function(symbol, path) is .None { a.say("${symbol} は、いまのコードに見つかりません", .Info); return }
+    let own: Option<str> = .None
+    if a.s.drafted_at(symbol).is_empty() { for r in a.s.exam.rows { if own is .None && r.kind is .Clause && r.symbol == symbol { own = .Some(r.key.clone()) } } }
+    if own is .Some(k) { a.go_row(k); return }
+    let top = a.scroll[1]
+    a.s.aim = .Some(hemo.session.Aim { key: hemo.diagnosis.aim_key(path, symbol), symbol: symbol.clone(), path: path.clone() })
+    a.go_finding(hemo.diagnosis.aim_key(path, symbol))
+    a.scroll[1] = top
+    a.show_case()
+    a.go_symbol(symbol, path)
+}
+
+/// 関数を一覧から選ばせる。`space` が空なら、すべての関数。
+fn App.pick_function(mut a: App, space: str) needs { std.sys.Fs } {
+    let all: Vec<Choice> = []
+    for f in a.s.index.files {
+        if hemo.verify.is_test(f.path) { continue }
+        for i in f.items {
+            if !(i.kind is .Fn) || !space.is_empty() && i.space != space { continue }
+            all.push(Choice { title: i.name.clone(), detail: if i.needs.is_empty() { "${f.path}:${i.line + 1}" } else { std.text.join(i.needs, "、") }, act: .Target { symbol: i.name.clone(), path: f.path.clone() } })
+        }
+    }
+    if all.is_empty() { a.say("調べられる関数がありません", .Info); return }
+    a.open_modal(.Pick { list: .Functions })
+    a.listing = move all
+    a.refill()
+}
+
+/// 名前空間に掛ける規則を選ばせる。いま宣言している権限は、選ぶとすぐ違反になることを添える。
+fn App.pick_rule(mut a: App, space: str) needs { std.sys.Fs } {
+    let used: Vec<str> = []
+    if a.board is .Some(b) { for s in b.spaces { if s.name == space { for n in s.needs { used.push(n.name.clone()) } } } }
+    let all: Vec<Choice> = []
+    let rest: Vec<str> = []
+    let kinds: [(str, str); 5] = [("std.sys.Net", "通信を禁止する"), ("std.sys.Process", "外部プログラムの起動を禁止する"), ("std.sys.Fs", "ファイルの読み書きを禁止する"), ("std.sys.Env", "環境変数の読み取りを禁止する"), ("std.sys.Dns", "名前解決を禁止する")]
+    for k in kinds {
+        let ruled = a.s.policy.rules.any { r => r.space == space && r.deny.contains(k.0) }
+        if ruled { continue }
+        let on = used.contains(k.0)
+        if !on { rest.push(k.0.clone()) }
+        all.push(Choice { title: a.word(k.1), detail: if on { "${k.0}（いま宣言しています）" } else { k.0.clone() }, act: .Forbid { space: space.clone(), deny: [k.0.clone()] } })
+    }
+    if rest.len() > 1 { all.insert(0, Choice { title: a.word("いま宣言していない権限を、まとめて禁止する"), detail: "${rest.len()} 件", act: .Forbid { space: space.clone(), deny: rest.clone() } }) catch { _ => {} } }
+    if all.is_empty() { a.say("${space} に加えられる規則はもうありません", .Info); return }
+    a.open_modal(.Pick { list: .Rules })
+    a.listing = move all
+    a.refill()
+}
+fn App.forbid(mut a: App, space: str, deny: Vec<str>) needs { std.sys.Fs, std.sys.Clock } {
+    let id = hemo.policy.add(a.s.root, space, deny) catch { hemo.policy.Bad { message } => { a.say(message.clone(), .Bad); return } }
+    let _ = a.s.poll_disk()
+    a.derived = false
+    a.surface()
+    let hit: Option<str> = .None
+    for r in a.s.exam.rows { if hit is .None && r.rule == id { hit = .Some(r.key.clone()) } }
+    if hit is .Some(k) { a.go_row(k) }
+    a.say("規則を ${hemo.policy.PATH} に加えました。後から足した関数にも、同じ規則を当てます", .Good)
+    a.later()
+}
+
+/// いまの診断の違反を、指摘の一覧にも出す。新しく見つかった数を返す。
+fn App.surface(mut a: App) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let new = a.s.exam.rows.any { r => r.state is .Violated && (a.s.finding(a.s.row_key(r)) is .None || a.s.status(a.s.row_key(r)) is .Confirmed) }
+    if !new { return 0 }
+    let m = a.s.absorb()
+    a.derived = false
+    a.later()
+    m.added
+}
+/// 編集で、禁止した権限の宣言が増えたとき。テストを待たずに分かる。
+fn App.watch_rules(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let first = ""
+    for r in a.s.exam.rows { if first.is_empty() && r.kind is .Policy && r.state is .Violated && a.s.finding(a.s.row_key(r)) is .None { first = r.why.clone() } }
+    let n = a.surface()
+    if n > 0 && !first.is_empty() { a.say("権限の規則に違反しました。${first}", .Bad) }
+}
+
+/// 要件を手で書く。診断から来たときは、選んだ関数に付ける。
+fn App.write_for(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    if a.case_symbol() is .Some(c) {
+        let here = if a.here_symbol() is .Some(h) { h.0 == c.1 && h.1 == c.0 } else { false }
+        if !here { a.go_symbol(c.0, c.1) }
+    }
+    a.act(.WriteClause)
+}
+
+// ---- AI と収録済みの案 ----
+
+/// 案を頼むと渡すファイル。画面に出すものと、実際に送るものを必ず同じにする。
+pub fn App.case_files(a: App) -> Vec<str> {
+    let .Some(c) = a.case_symbol() else { return [] }
+    let out: Vec<str> = [c.1.clone()]
+    if a.s.index.function(c.0, c.1) is .Some(at) { for t in a.s.watched.of(at) { let p: str = a.s.index.path(t).to_owned(); if out.len() < 5 && !out.contains(p) { out.push(move p) } } }
+    move out
+}
+pub fn App.can_draft(a: App) -> bool {
+    let .Some(c) = a.case_symbol() else { return false }
+    a.on_case() && a.talk is .None && (a.model_ready() || a.set.engine is .Off && a.demo_ready() && hemo.demo.has_wishes(c.0))
+}
+fn App.request_case(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(c) = a.case_symbol() else { a.say("調べる関数を選んでください", .Info); return }
+    if a.set.engine is .Off {
+        if !a.demo_ready() || !hemo.demo.has_wishes(c.0) { a.say("要件の案を作るには AI の設定が必要です。「要件を自分で書く」なら、AI なしで使えます", .Info); return }
+        let n = hemo.demo.suggest_for(mut a.s, c.0, c.1)
+        a.drafted(n, 0)
+        return
+    }
+    a.go_symbol(c.0, c.1)
+    let text = if a.english() { "Propose the requirements this function must keep" } else { "この関数が守るべき要件を挙げる" }
+    let .Some(k) = a.ask_for(text, .File) else { return }
+    if k.path != c.1 { return }
+    k.goal = .Clauses
+    k.subject = c.0.clone()
+    k.symbols = [c.0.clone()]
+    k.finding = ""
+    k.problems.clear()
+    k.refs.clear()
+    for p in a.case_files() { if p != c.1 { if a.s.text_of(p) is .Some(t) { k.refs.push(hemo.ai.Part { path: p.clone(), text: t.replace("\r\n", "\n") }) } } }
+    k.contract = [ "${x.symbol}: ${x.text}" for x in a.s.clauses if x.symbol == c.0 ]
+    let p = hemo.ai.prompt(k)
+    if a.send(p, .Edit, move k, 0) { a.show_case() }
+}
+/// 案が届いた。採用するまでは、プロジェクトにも判定にも加えない。
+fn App.drafted(mut a: App, n: u64, dropped: u64) {
+    a.derived = false
+    a.show_case()
+    let more = if dropped > 0 { "。根拠がコードに見つからない ${dropped} 件は外しました" } else { "" }
+    a.say(if n > 0 { "要件の案が ${n} 件あります。根拠とテストの期待値を読んで、1 件ずつ採用か却下を選んでください${more}" } else { "新しい要件の案はありませんでした。採用済みの要件と重なっています${more}" }, if n > 0 { .Good } else { .Info })
+    a.later()
+}
+
+// ---- 次の一歩 ----
+
+/// 指摘になっていない対象について、いま行うべき操作をひとつだけ示す。
+fn App.case_step(a: App) -> Option<Step> {
+    if !a.on_case() { return .None }
+    let .Some(c) = a.case_symbol() else {
+        return if a.s.verdict(a.s.selected) is .Some(r) { if r.kind is .Clause { .Some(Step { text: "要件から外す", act: .Retire { id: r.rule.clone() }, why: "対象の関数が見つかりません。名前を変えただけなら、新しい名前の関数に要件を登録し直します" }) } else { .None } } else { .None }
+    }
+    let n = a.s.drafted_at(c.0).len()
+    if n > 0 { return .Some(Step { text: "要件の案を見る", act: .ShowInsp { tab: .Finding }, why: "要件の案が ${n} 件あります。残したいものだけを採用します" }) }
+    if a.s.current(a.s.selected) is .Some(p) { if a.s.works[p.0].proposals[p.1].count(.Pending) > 0 { return .Some(Step { text: "次の変更を見る", act: .NextHunk, why: "テストの案です。確かめたい振る舞いになっているかを読んで、「採用」か「却下」を選びます" }) } }
+    let .Some(r) = a.s.verdict(a.s.selected) else {
+        return .Some(Step { text: "要件を書く", act: .WriteFor, why: "この関数が守ることを 1 文で決めると、いまのコードが違反しているかを調べられます" })
+    }
+    if r.kind is .Policy { return .None }
+    let id = r.rule.clone()
+    match r.state {
+        .Unproven => {
+            let .Some(x) = a.s.clause(id) else { return .None }
+            if a.model_ready() || a.set.engine is .Off && a.demo_ready() && hemo.demo.has_test(x) { return .Some(Step { text: "要件のテストを作る", act: .TestFor { id }, why: "この要件を確かめるテストが、まだありません。いまあるテストで足りるなら、期待値を読んで結び付けます" }) }
+            .Some(Step { text: "結び付けるテストを選ぶ", act: .ShowInsp { tab: .Finding }, why: "この要件を確かめるテストが、まだ決まっていません。期待値を読んで、要件を確かめているものだけを結び付けます" })
+        }
+        .Kept => {
+            if a.s.open.any({ b => b.dirty() }) { return .Some(Step { text: "すべて保存", act: .SaveAll, why: "守られていることを確かめました。編集は、保存するとプロジェクトのファイルに書き込まれます" }) }
+            if a.can(.Inscribe) { return .Some(Step { text: "合格を記録に残す", act: .Inscribe, why: "守られていることを確かめました。合格した版を、プロジェクトの要件に書き足します" }) }
+            .None
+        }
+        .Blocked => .Some(Step { text: "もう一度確かめる", act: .CheckContract, why: r.why.clone() })
+        _ => .Some(Step { text: "テストで確かめる", act: .CheckContract, why: "型検査とテストを写しの中で実行します。元のフォルダには何も書き込みません" })
+    }
+}
+
+// ---- 描画の前の用意 ----
+
+/// 画面に出す分だけ、テストの本文から比べている行を読む。
+fn App.read_asserts(mut a: App) needs { std.sys.Fs } {
+    a.asserted.clear()
+    let want: Vec<(u64, u64)> = []
+    let symbols: Vec<(str, str)> = []
+    if a.case_symbol() is .Some(c) { symbols.push(c.clone()) }
+    let ids = a.here_drafts()
+    if !a.on_case() { for id in a.s.born(a.s.selected) { ids.push(id.clone()) } }
+    if !a.clause.is_empty() { ids.push(a.clause.clone()) }
+    for id in ids {
+        let .Some(c) = a.s.clause(id) else { continue }
+        symbols.push((c.symbol.clone(), c.path.clone()))
+        for t in c.tests { if a.s.index.test(t.path, t.name) is .Some(p) { if !want.contains(p) { want.push(p) } } }
+    }
+    for s in symbols { if a.s.index.function(s.0, s.1) is .Some(at) { for p in a.s.watched.of(at) { if !want.contains(p) && want.len() < 24 { want.push(p) } } } }
+    for p in want {
+        let path: str = a.s.index.path(p).to_owned()
+        let .Some(t) = a.s.text_of(path) else { continue }
+        a.asserted.push(Asserted { path: move path, name: a.s.index.item(p).name.clone(), lines: hemo.diagnosis.asserts(t, a.s.index.item(p)) })
+    }
+}
+fn App.fill_board(mut a: App) {
+    if !(a.side is .Diagnosis) || !a.side_open { return }
+    if a.board is .Some(b) { if b.learned == a.s.learned { return } }
+    a.board = .Some(Board { learned: a.s.learned, spots: hemo.diagnosis.spots(a.s.index, a.s.watched, a.s.clauses, SPOTS), spaces: hemo.diagnosis.spaces(a.s.index, a.s.clauses) })
+}
+
+/// 診断全体の記録を書き出す。
+fn App.export_exam(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let _ = a.s.learn()
+    let d = hemo.report.dossier(a.s, std.time.format_rfc3339(std.sys.Clock.wall()))
+    let ps = hemo.report.export_dossier(a.s, a.english(), d) catch { hemo.session.Failed { message } => { a.say(message.clone(), .Bad); return } }
+    if ps.is_empty() { return }
+    a.out.push(.Reveal { path: ps[0].clone() })
+    a.say("診断の記録を ${hemo.session.REPORTS}/${std.path.file_name(ps[0]) ?? ""} と JSON に書き出しました", .Good)
+}

@@ -7,6 +7,9 @@ const USAGE: str = """
   hemotool verify <フォルダ> --trust [--json]     型検査と回帰テストを写しの中で実行する
   hemotool contract <フォルダ> --trust [--strict] [--json]
                                                   採用済みの要件が、いまのコードで守られているかを確かめる
+  hemotool diagnose <フォルダ> [--verify --trust] [--strict] [--json]
+                                                  外部の報告書がなくても、要件と権限の決まりへの違反を調べる
+                                                  何も付けなければ読むだけで、コードは実行しない
 """
 
 @derive(std.Json) struct Row { key: str, id: str, run: str, severity: str, title: str, file: str, line: u64, place: str }
@@ -17,13 +20,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
     let json = false
     let trust = false
     let strict = false
+    let run = false
     let i: u64 = 0
     while std.sys.Env.arg(i) is .Some(a) {
         i += 1
-        match a { "--json" => json = true, "--trust" => trust = true, "--strict" => strict = true, _ => { if a.starts_with("-") { return usage() }; words.push(a.clone()) } }
+        match a { "--json" => json = true, "--trust" => trust = true, "--strict" => strict = true, "--verify" => run = true, _ => { if a.starts_with("-") { return usage() }; words.push(a.clone()) } }
     }
-    if words.len() != 2 { return usage() }
-    match words[0] { "findings" => findings(words[1], json), "verify" => verify(words[1], trust, json), "contract" => contract(words[1], trust, strict, json), _ => usage() }
+    if words.len() != 2 || run && words[0] != "diagnose" { return usage() }
+    match words[0] { "findings" => findings(words[1], json), "verify" => verify(words[1], trust, json), "contract" => contract(words[1], trust, strict, json), "diagnose" => diagnose(words[1], run, trust, strict, json), _ => usage() }
 }
 
 fn usage() -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln(USAGE); 2 }
@@ -33,13 +37,7 @@ fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${s}\n") catch
 fn findings(dir: str, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     let root = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("フォルダを開けません"); return 2 } }
     let out = Listing { runs: 0, skipped: 0, warnings: [], findings: [] }
-    let all: Vec<hemo.strix.Import> = []
-    for p in hemo.strix.discover(root) { all.push(hemo.strix.load(p) catch { hemo.strix.Unreadable { message } => { out.warnings.push(message.clone()); continue } }) }
-    for p in hemo.sarif.discover(root) {
-        let more = hemo.sarif.load(p, root) catch { hemo.strix.Unreadable { message } => { out.warnings.push(message.clone()); continue } }
-        for i in more { all.push(i.clone()) }
-    }
-    for got in all {
+    for got in outer(root, mut out.warnings) {
         out.runs += 1
         out.skipped += got.run.skipped
         for w in got.run.warnings { out.warnings.push(w.clone()) }
@@ -59,6 +57,17 @@ fn findings(dir: str, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
         std.sys.Stdio.eprintln("${out.findings.len()} 件（実行 ${out.runs} 件、読み飛ばし ${out.skipped} 件）")
     }
     if out.runs == 0 { 2 } else { 0 }
+}
+
+/// フォルダの中にある外部の報告を読む。読めなかったものは理由を残す。
+fn outer(root: str, mut warnings: Vec<str>) -> Vec<hemo.strix.Import> needs { std.sys.Fs } {
+    let all: Vec<hemo.strix.Import> = []
+    for p in hemo.strix.discover(root) { all.push(hemo.strix.load(p) catch { hemo.strix.Unreadable { message } => { warnings.push(message.clone()); continue } }) }
+    for p in hemo.sarif.discover(root) {
+        let more = hemo.sarif.load(p, root) catch { hemo.strix.Unreadable { message } => { warnings.push(message.clone()); continue } }
+        for i in more { all.push(i.clone()) }
+    }
+    move all
 }
 
 fn place(root: str, l: hemo.finding.Location) -> str needs { std.sys.Fs } {
@@ -136,6 +145,77 @@ fn contract(dir: str, trust: bool, strict: bool, json: bool) -> u8 needs { std.s
         std.sys.Stdio.eprintln("型検査 ${out.check}、守られている ${out.held} 件、未確認 ${out.open} 件、要対応 ${out.bad} 件")
     }
     if out.bad > 0 || strict && out.open > 0 || !(got.1.check is .Passed) { 1 } else { 0 }
+}
+
+@derive(std.Json) struct Counts { violated: u64, blocked: u64, stale: u64, unproven: u64, unrun: u64, claimed: u64, kept: u64 }
+@derive(std.Json) struct Diagnosis {
+    format: str
+    /// 調べたのは、いつもディスクに保存された内容
+    saved: bool
+    clear: bool
+    done: str
+    counts: Counts
+    edition: hemo.diagnosis.Edition
+    scope: hemo.diagnosis.Scope
+    outside: Vec<hemo.report.Outside>, rows: Vec<hemo.diagnosis.Row>
+    ran: Option<hemo.diagnosis.Ran>
+    spaces: Vec<hemo.diagnosis.Space>
+    spots: Vec<hemo.diagnosis.Spot>
+}
+
+/// 外部の報告書なしで診断する。`--verify --trust` がそろったときだけ、型検査とテストを写しの中で動かす。
+fn diagnose(dir: str, verify: bool, trust: bool, strict: bool, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    if verify && !trust { std.sys.Stdio.eprintln("--verify はこのフォルダのテストを実行します。中身を信頼できる場合だけ --trust も付けてください"); return 2 }
+    let s = hemo.session.glance(dir) catch { hemo.session.Failed { message } => { std.sys.Stdio.eprintln(message); return 2 } }
+    if !(s.files.any { f => f.ends_with(".blood") }) { std.sys.Stdio.eprintln("Blood のファイルがありません"); return 2 }
+    if !s.policy.error.is_empty() { std.sys.Stdio.eprintln("設定の誤り: ${hemo.redact.clean(s.policy.error)}"); return 2 }
+    let e = s.exam.clone()
+    if verify {
+        let .Some(t) = session(dir, true) else { return 2 }
+        let .Some(got) = run(mut t, .Contract) else { return 2 }
+        t.record(got.0, got.1.clone())
+        if t.last_exam() is .Some(i) { e = t.exams[i].clone() }
+    }
+    let ok = e.clear(strict)
+    // 外部の報告は別に数える。終了値にも、上の件数にも入れない。
+    let warned: Vec<str> = []
+    let outside: Vec<hemo.report.Outside> = [hemo.report.outside(i.run) for i in outer(s.root, mut warned)]
+    let spots = hemo.diagnosis.spots(s.index, s.watched, s.clauses, 10)
+    if json {
+        let c = Counts { violated: e.count(.Violated), blocked: e.count(.Blocked), stale: e.count(.Stale), unproven: e.count(.Unproven), unrun: e.count(.Unrun), claimed: e.count(.Claimed), kept: e.count(.Kept) }
+        for r in mut e.rows { r.why = hemo.redact.clean(r.why); for p in mut r.proofs { p.name = hemo.redact.clean(p.name) } }
+        say(std.json.encode(Diagnosis { format: "hemostat-diagnosis-1", saved: true, clear: ok, done: e.done.label(), counts: c, edition: e.edition.clone(), scope: e.scope.clone(), rows: e.rows.clone(), ran: e.ran.clone(), outside: outside.clone(), spaces: hemo.diagnosis.spaces(s.index, s.clauses), spots }))
+        return if ok { 0 } else { 1 }
+    }
+    let q = e.scope.clone()
+    say("対象	${q.files} ファイル、関数 ${q.functions}、テスト ${q.tests}	版 ${e.edition.short()}（保存済みの内容）")
+    for r in e.rows {
+        say(hemo.redact.clean("${r.state.label()}	${if r.path.is_empty() { r.rule.clone() } else if r.line > 0 { "${r.path}:${r.line}" } else { r.path.clone() }}	${r.text}	${r.why}"))
+        for p in r.proofs { if p.outcome is .Failed && !(p.expected.is_empty() && p.actual.is_empty()) { say("  期待値	${p.expected}"); say("  実測値	${p.actual}") } }
+        if r.state is .Kept { continue }
+        for g in r.gaps { say("  未確認	${hemo.redact.clean(g)}") }
+        if !r.next.is_empty() { say("  次	${r.next}") }
+    }
+    if e.rows.is_empty() {
+        say("要件未登録\tこのプロジェクトには、守る要件も権限の決まりもまだありません")
+        for p in spots { say("  候補	${p.path}:${p.line}	${p.symbol}	${std.text.join(p.why, "、")}") }
+    }
+    for o in outside {
+        say("外部の報告（上の判定には数えていません）	${o.source}	${o.name}	${o.finish}")
+        if o.coverage is .Some(c) { for k in hemo.strix.OUTCOMES { if c.count(k) > 0 { say("  ${hemo.strix.outcome_label(k)}	${c.count(k)}") } }; for g in c.caveats { say("  注意	${hemo.redact.clean(g)}") } }
+    }
+    for w in warned { std.sys.Stdio.eprintln("注意: ${w}") }
+    for p in q.unread { std.sys.Stdio.eprintln("構文を読み取れません: ${p}") }
+    for p in q.missed { std.sys.Stdio.eprintln("調べていません: ${p}") }
+    for p in q.bad { std.sys.Stdio.eprintln("読み取れない要件: ${p}") }
+    for p in q.hints { std.sys.Stdio.eprintln("注意: ${p}") }
+    if e.ran is .Some(r) {
+        std.sys.Stdio.eprintln("型検査 ${r.check.label()}、テスト ${r.tests.label()} ${r.passed} / ${r.total}")
+        for n in r.others { std.sys.Stdio.eprintln(hemo.redact.clean("要件に結び付いていないテストが不合格: ${n}")) }
+        if !r.note.is_empty() { std.sys.Stdio.eprintln(r.note) }
+    }
+    std.sys.Stdio.eprintln("診断 ${e.done.label()}: 違反 ${e.count(.Violated)} 件、守られている ${e.count(.Kept)} 件、まだ言えない ${e.pending()} 件")
+    if ok { 0 } else { 1 }
 }
 
 fn exec(program: str, args: Vec<str>, dir: str, secs: u64) -> (hemo.verify.End, str, str) needs { std.sys.Process } {

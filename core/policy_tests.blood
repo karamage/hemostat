@@ -1,0 +1,19 @@
+namespace hemo.policy
+
+test "規則を画面から加えても、いまある規則を失わず、読めない設定は書き換えない" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        let a = add("/w", "app.log", ["std.sys.Net".clone()])?
+        let b = add("/w", "app.log", ["std.sys.Net".clone()])?
+        let c = add("/w", "app.log", ["std.sys.Fs".clone(), "std.sys.Env".clone()])?
+        let got = load("/w")
+        assert got.error == "" && got.rules.len() == 3
+        assert a == "app-log-no-net" && b == "app-log-no-net-2" && c == "app-log-no-extra"
+        assert got.rules[2].deny.len() == 2 && got.rules[0].space == "app.log"
+        assert (try add("/w", "app log", ["std.sys.Net".clone()])) is .Err(_) && (try add("/w", "app", [])) is .Err(_)
+        assert load("/w").rules.len() == 3
+        std.sys.Fs.write("/w/.hemostat/policy.json", b"{ broken")?
+        assert (try add("/w", "app.log", ["std.sys.Net".clone()])) is .Err(_)
+        assert std.sys.Fs.read_text("/w/.hemostat/policy.json")? == "{ broken"
+    }
+}

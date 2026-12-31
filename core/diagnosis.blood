@@ -1,0 +1,529 @@
+/// 内蔵の診断。コードの索引、採用済みの要件、権限の決まり、検証の記録から、要件ごとの判定を組み立てる。
+/// ここでは何も読み書きせず、何も起動しない。画面と CLI が同じ関数を使うので、同じ入力なら同じ結果になる。
+/// 合格と言うのは、いまの版で確かめたものだけ。未登録、未確認、読めなかった範囲は、必ずそのまま結果に残す。
+namespace hemo.diagnosis
+
+/// 内蔵の診断が出した指摘の出所。実行のたびに変えないので、確かめ直しても指摘が増えない。
+pub const SOURCE: str = "hemostat"
+pub const RUN: str = "security-diagnosis"
+pub const KEEP: u64 = 40
+
+@derive(Copy, Eq, Show, std.Json) pub enum State { Violated, Blocked, Stale, Unproven, Unrun, Claimed, Kept }
+pub fn State.label(s: State) -> str {
+    match s { .Violated => "違反", .Blocked => "判定不能", .Stale => "要再確認", .Unproven => "未確認", .Unrun => "未実行", .Claimed => "記録では合格", .Kept => "守られている" }
+}
+/// 小さいほど、先に人が見るべき状態。
+pub fn State.rank(s: State) -> u64 { match s { .Violated => 0, .Blocked => 1, .Stale => 2, .Unproven => 3, .Unrun => 4, .Claimed => 5, .Kept => 6 } }
+
+@derive(Copy, Eq, Show, std.Json) pub enum Kind { Clause, Policy }
+/// 根拠の種類。押すと、それぞれの場所が開く。
+@derive(Copy, Eq, Show, std.Json) pub enum Face { Code, Test, Rule }
+/// 根拠の参照先。`line` は 1 始まり、分からなければ 0。
+@derive(Eq, Show, std.Json) pub struct Ref { pub face: Face, pub path: str, pub line: u64 = 0, pub name: str = "", pub note: str = "" }
+
+/// 要件を確かめるテスト 1 件。`hash` はテストの側だけの指紋で、テストを書き換えると変わる。
+@derive(Eq, Show, std.Json) pub struct Proof {
+    pub path: str
+    pub name: str
+    pub line: u64 = 0
+    pub hash: str = ""
+    pub outcome: hemo.verify.Outcome = .NotRun
+    /// 連絡先や鍵らしい値を伏せたもの
+    pub expected: str = ""
+    pub actual: str = ""
+    /// テストが比べている内容。人が要件との対応を判断するために読む
+    pub asserts: Vec<str> = []
+}
+
+/// 判定 1 件。`key` は実行をまたいで同じ要件を指す。
+@derive(Eq, Show, std.Json) pub struct Row {
+    pub key: str
+    pub kind: Kind
+    /// 要件か規則の ID
+    pub rule: str
+    pub text: str
+    pub state: State
+    pub why: str = ""
+    pub path: str = ""
+    pub symbol: str = ""
+    /// 宣言の行（1 始まり）
+    pub line: u64 = 0
+    pub end: u64 = 0
+    pub refs: Vec<Ref> = []
+    pub proofs: Vec<Proof> = []
+    /// まだ確かめていないこと
+    pub gaps: Vec<str> = []
+    /// 確かめ方、または次にすること
+    pub next: str = ""
+    pub changed: Vec<str> = []
+    /// 要件に関わるコードの指紋
+    pub version: str = ""
+    /// 元になった外部の指摘
+    pub finding: str = ""
+}
+/// 内蔵の診断の指摘としての鍵。
+pub fn key_of(id: str) -> str { hemo.finding.key(SOURCE, RUN, id) }
+/// 要件がまだない関数を調べるときの、作業記録の鍵。
+pub fn aim_key(path: str, symbol: str) -> str { key_of("fn:${path}|${symbol}") }
+
+/// どの内容を調べたか。要件の書き換えと、テストだけの書き換えも見分ける。
+@derive(Eq, Show, std.Json) pub struct Edition {
+    pub all: str = ""
+    pub code: str = ""
+    pub tests: str = ""
+    pub package: str = ""
+    pub rules: str = ""
+    /// 保存していない編集を含むファイル
+    pub unsaved: Vec<str> = []
+}
+pub fn Edition.short(e: Edition) -> str { e.all[0..std.num.min(e.all.len(), 8)].clone() }
+/// コンパイラとテストの結果が、そのまま当てはまるか。
+pub fn Edition.runs_as(a: Edition, b: Edition) -> bool { a.code == b.code && a.tests == b.tests && a.package == b.package }
+
+@derive(Eq, Show, std.Json) pub struct Scope {
+    pub files: u64 = 0
+    pub functions: u64 = 0
+    pub tests: u64 = 0
+    /// 構文を読み取れなかったファイル
+    pub unread: Vec<str> = []
+    /// 大きさや文字コードのために開けなかったファイル
+    pub missed: Vec<str> = []
+    /// 読み取れない要件のファイル
+    pub bad: Vec<str> = []
+    /// `policy.json` の誤り
+    pub policy: str = ""
+    pub hints: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show, std.Json) pub enum Done { Complete, Partial, Stopped, Failed }
+pub fn Done.label(d: Done) -> str { match d { .Complete => "完了", .Partial => "読めない範囲あり", .Stopped => "中断", .Failed => "実行できず" } }
+
+/// コンパイラとテストを動かした結果。要件に結び付いていないテストの失敗も、ここに残す。
+@derive(Eq, Show, std.Json) pub struct Ran {
+    pub at: str = ""
+    pub toolchain: str = ""
+    pub check: hemo.verify.Outcome = .NotRun
+    pub tests: hemo.verify.Outcome = .NotRun
+    pub passed: u64 = 0
+    pub total: u64 = 0
+    pub others: Vec<str> = []
+    pub note: str = ""
+}
+
+/// 診断 1 回。
+@derive(Eq, Show, std.Json) pub struct Exam {
+    pub id: str = ""
+    pub edition: Edition = Edition {}
+    pub scope: Scope = Scope {}
+    pub done: Done = .Complete
+    pub rows: Vec<Row> = []
+    pub ran: Option<Ran> = .None
+    /// 実行している間にコードが変わった。履歴には残すが、いまの結果としては使わない
+    pub moved: bool = false
+    /// 採用した修正を除いた姿など、いま開いている内容とは違う写しで行った
+    pub altered: bool = false
+}
+pub fn none() -> Exam { Exam {} }
+pub fn Exam.count(e: Exam, s: State) -> u64 { e.rows.count { r => r.state == s } }
+/// まだ合格とも違反とも言えない件数。
+pub fn Exam.pending(e: Exam) -> u64 { e.rows.count { r => !(r.state is .Violated || r.state is .Kept) } }
+pub fn Exam.row(e: Exam, key: str) -> Option<u64> { e.rows.find_index { r => r.key == key } }
+
+/// 検査が最後まで終わり、違反がないか。`strict` では、確かめていないものを残さないことも求める。
+pub fn Exam.clear(e: Exam, strict: bool) -> bool {
+    if !(e.done is .Complete) || e.count(.Violated) > 0 || e.count(.Blocked) > 0 { return false }
+    if !strict { return true }
+    let quiet = if e.ran is .Some(r) { r.tests is .Passed } else { true }
+    !e.rows.is_empty() && e.pending() == 0 && quiet
+}
+
+/// 索引のほかに、呼び出し側が集めて渡すもの。
+pub struct Ground {
+    pub stamps: Vec<hemo.verify.Stamp> = []
+    pub unsaved: Vec<str> = []
+    pub missed: Vec<str> = []
+    pub bad: Vec<str> = []
+}
+
+priv fn is_package(p: str) -> bool { p.ends_with("package.blood") || p.ends_with("workspace.blood") || p.ends_with(".lock") || p.ends_with(".blood-toolchain") }
+
+pub fn edition(g: Ground, clauses: Vec<hemo.contract.Clause>, policy: hemo.policy.Policy) -> Edition {
+    let (code, tests, package) = ("", "", "")
+    for s in g.stamps {
+        if hemo.sarif.is_name(s.path) { continue }
+        let line = "${s.path}\n${s.hash}\n"
+        if is_package(s.path) { package.push(line) } else if hemo.verify.is_test(s.path) { tests.push(line) } else { code.push(line) }
+    }
+    // 合格の記録を書き足しただけでは、別の版にしない。
+    let rules = policy.hash.clone()
+    let cs = [c.clone() for c in clauses]
+    cs.sort_by { a, b => std.text.cmp(a.id, b.id) }
+    for c in mut cs { c.proof = .None; for t in mut c.tests { t.caught = false }; rules.push(hemo.contract.encode(c)) }
+    for b in g.bad { rules.push(b) }
+    let e = Edition { code: hemo.digest(code), tests: hemo.digest(tests), package: hemo.digest(package), rules: hemo.digest(rules), unsaved: g.unsaved.clone() }
+    e.all = hemo.digest("${e.code}${e.tests}${e.package}${e.rules}")
+    move e
+}
+
+/// いま分かっていることだけで判定する。コンパイラもテストも動かさない。
+pub fn examine(g: Ground, x: hemo.scope.Index, w: hemo.scope.Watched, clauses: Vec<hemo.contract.Clause>, seals: Vec<hemo.contract.Seal>, policy: hemo.policy.Policy, past: Vec<Exam>) -> Exam {
+    let out = Exam { edition: edition(g, clauses, policy) }
+    out.scope = Scope { files: x.files.len() + g.missed.len(), missed: g.missed.clone(), bad: g.bad.clone(), policy: policy.error.clone(), hints: policy.hints.clone() }
+    for f in x.files {
+        if !f.ok { out.scope.unread.push(f.path.clone()) }
+        for i in f.items { if i.kind is .Test { out.scope.tests += 1 } else if i.kind is .Fn && !hemo.verify.is_test(f.path) { out.scope.functions += 1 } }
+    }
+    if !out.scope.unread.is_empty() || !out.scope.missed.is_empty() || !out.scope.bad.is_empty() || !policy.error.is_empty() { out.done = .Partial }
+    for c in clauses {
+        let seal: Option<hemo.contract.Seal> = if (seals.find_index { s => s.id == c.id }) is .Some(i) { .Some(seals[i].clone()) } else { .None }
+        out.rows.push(clause_row(x, w, c, seal))
+    }
+    // 名前空間が分からないファイルは、どの規則の対象にもなりうる。
+    let blind = [(f.path.clone(), f.space.clone()) for f in x.files if !f.ok]
+    for m in g.missed { if m.ends_with(".blood") { blind.push((m.clone(), "")) } }
+    for r in policy.rules { for q in policy_rows(r, x, blind) { out.rows.push(q.clone()) } }
+    recall(mut out, past)
+    // 同じ内容のテストが、前の診断で失敗している。
+    for r in mut out.rows { if backing(r, past) is .Turned { .. } { r.gaps.retain { g => g != UNSEEN } } }
+    settle_order(mut out)
+    move out
+}
+priv fn settle_order(mut e: Exam) { e.rows.sort_by { a, b => if a.state != b.state { if a.state.rank() < b.state.rank() { .Less } else { .Greater } } else { .Equal } } }
+
+const UNSEEN: str = "このテストが失敗するところを、まだ見ていません。違反を見つけられるテストかは分かりません"
+priv fn clause_row(x: hemo.scope.Index, w: hemo.scope.Watched, c: hemo.contract.Clause, seal: Option<hemo.contract.Seal>) -> Row {
+    let r = Row { key: c.id.clone(), kind: .Clause, rule: c.id.clone(), text: hemo.contract.tidy(c.text, 400), state: .Unproven, path: c.path.clone(), symbol: c.symbol.clone(), finding: c.finding.clone() }
+    r.refs.push(Ref { face: .Rule, path: hemo.contract.file_of(c), line: 1, name: c.id.clone(), note: hemo.session.clause_source(c.source) })
+    let st = hemo.contract.stand(x, c, seal)
+    let blind = if x.file(c.path) is .Some(f) { !x.files[f].ok } else { false }
+    let at = x.function(c.symbol, c.path)
+    if at is .Some(p) {
+        r.path = x.path(p).to_owned()
+        r.line = x.item(p).line + 1
+        r.end = x.item(p).end + 1
+        r.refs.push(Ref { face: .Code, path: r.path.clone(), line: r.line, name: c.symbol.clone() })
+    }
+    let twins = x.namesakes(c.symbol)
+    let here = if at is .Some(p) { x.files[p.0].items.count { i => i.kind is .Fn && i.name == c.symbol } } else { 0 }
+    if at is .Some(_) && twins > 1 && (here > 1 || r.path != c.path) {
+        // 同じ名前が並んでいるときに片方を選ぶと、別の関数の結果を見せてしまう。
+        r.state = .Blocked
+        r.why = "同じ名前の関数が ${twins} つあり、どれを指すか決められません"
+        r.next = "要件を外し、確かめたい関数を開いて登録し直します"
+        return move r
+    }
+    r.state = match st.status { .Broken => .Violated, .Lost => .Blocked, .Stale => if blind { .Blocked } else { .Stale }, .Open => .Unproven, .Unrun => .Unrun, .Claimed => .Claimed, .Held => .Kept }
+    r.why = st.why.clone()
+    r.changed = st.changed.clone()
+    if hemo.contract.shot(x, c) is .Some(k) { r.version = k.version.clone() }
+    for t in c.tests {
+        let p = Proof { path: t.path.clone(), name: t.name.clone() }
+        if x.test(t.path, t.name) is .Some(i) {
+            p.line = x.item(i).line + 1
+            p.hash = test_hash(x, i)
+            r.refs.push(Ref { face: .Test, path: t.path.clone(), line: p.line, name: t.name.clone() })
+        }
+        r.proofs.push(move p)
+    }
+    if c.way is .Powers {
+        if r.state is .Unrun || r.state is .Stale { r.why = "触れる先は、採用したときから増えていません。型検査を通すと確定します" }
+        r.gaps.push("呼び出し先は名前から推定しています。関数を値として渡す呼び出しは追えません")
+    }
+    if c.way is .Test && r.state is .Kept {
+        r.gaps.push("テストに書いた入力以外では確かめていません")
+        let caught: Vec<str> = if seal is .Some(s) { s.caught.clone() } else { [] }
+        if !c.tests.any({ t => t.caught || caught.contains(t.name) }) { r.gaps.push(UNSEEN.clone()) }
+    }
+    if r.state is .Unproven && at is .Some(p) {
+        let near = w.of(p)
+        if near.is_empty() { r.gaps.push("この関数を呼ぶテストがありません") }
+        for t in near { r.refs.push(Ref { face: .Test, path: x.path(t).to_owned(), line: x.item(t).line + 1, name: x.item(t).name.clone(), note: "この関数を呼びますが、要件を確かめるとは認められていません" }) }
+    }
+    r.next = if r.state is .Stale && r.proofs.any({ p => p.hash.is_empty() }) { "消えたテストを戻すか、別のテストを結び付けます" } else { next_step(r.state, r.kind) }
+    move r
+}
+priv fn next_step(s: State, k: Kind) -> str {
+    match s {
+        .Violated => if k is .Policy { "宣言を外すか、この名前空間で必要な権限かを見直します" } else { "コードを直し、同じテストで確かめ直します" }
+        .Blocked => "読めるようにしてから、もう一度診断します"
+        .Unproven => "期待値を読んでテストを結び付けるか、確かめるテストを作ります"
+        .Stale | .Unrun | .Claimed => "「テストで確かめる」で、いまの版を確かめます"
+        .Kept => "関わるコードかテストが変わると、要再確認に戻ります"
+    }
+}
+
+/// テストの側だけの指紋。補助の関数も含め、テストを弱めると変わる。直した本体の変更では変わらない。
+priv fn test_hash(x: hemo.scope.Index, at: (u64, u64)) -> str {
+    let hs: Vec<str> = []
+    for p in x.closure([at]) { if hemo.verify.is_test(x.path(p)) { hs.push("${x.item(p).name}\n${x.item(p).hash}") } }
+    hs.sort()
+    hemo.digest(std.text.join(hs, "\n"))[0..16].clone()
+}
+
+/// 違反と「開かないと分からないもの」は宣言ごとに、問題のない規則は 1 件にまとめる。
+priv fn policy_rows(r: hemo.policy.Rule, x: hemo.scope.Index, blind: Vec<(str, str)>) -> Vec<Row> {
+    let sweep = hemo.policy.sweep(r, x, blind)
+    let out: Vec<Row> = []
+    let services = std.text.join(r.deny, "、")
+    let text = "${r.space} は ${services} を要求しない"
+    let rule = Ref { face: .Rule, path: hemo.policy.PATH, line: r.line, name: r.id.clone() }
+    for h in sweep.hits {
+        out.push(Row {
+            key: "policy:${r.id}|${h.path}|${h.symbol}|${h.service}", kind: .Policy, rule: r.id.clone(), text: text.clone(), state: .Violated, why: "${h.symbol} が ${h.service} を要求すると宣言しています"
+            path: h.path.clone(), symbol: h.symbol.clone(), line: h.line + 1, end: h.end + 1, next: next_step(.Violated, .Policy)
+            refs: [Ref { face: .Code, path: h.path.clone(), line: h.line + 1, name: h.symbol.clone() }, rule.clone()], gaps: ["宣言の有無だけを見ています。実行時にこの権限を使うかは確かめていません".clone()]
+        })
+    }
+    for h in sweep.veiled {
+        out.push(Row {
+            key: "policy:${r.id}|${h.path}|${h.symbol}|${h.via}|${h.service}", kind: .Policy, rule: r.id.clone(), text: text.clone(), state: .Unproven, why: "${h.symbol} が要求する ${h.via} は、${h.service} を含むまとめた名前です"
+            path: h.path.clone(), symbol: h.symbol.clone(), line: h.line + 1, end: h.end + 1, next: "必要なサービスを 1 つずつ宣言するか、規則に ${h.via} を加えます"
+            refs: [Ref { face: .Code, path: h.path.clone(), line: h.line + 1, name: h.symbol.clone() }, rule.clone()]
+        })
+    }
+    if !sweep.blind.is_empty() {
+        let q = Row { key: "policy:${r.id}|unread", kind: .Policy, rule: r.id.clone(), text: text.clone(), state: .Blocked, why: "この名前空間かもしれないファイルを読み取れません: ${sweep.blind[0]}${if sweep.blind.len() > 1 { " など ${sweep.blind.len()} 件" } else { "" }}", path: sweep.blind[0].clone(), next: next_step(.Blocked, .Policy), refs: [rule.clone()] }
+        for b in sweep.blind { q.refs.push(Ref { face: .Code, path: b.clone() }) }
+        out.push(move q)
+    }
+    if !out.is_empty() { return move out }
+    let one = Row { key: "policy:${r.id}", kind: .Policy, rule: r.id.clone(), text, state: .Kept, why: "${sweep.seen} 個の関数の宣言に、禁止した権限はありません", refs: [rule], next: "関数を加えたときも、同じ規則で調べます", gaps: ["宣言の有無だけを見ています。実行時にこの権限を使うかは確かめていません".clone()] }
+    if sweep.seen == 0 { one.state = .Unproven; one.why = "この名前空間の関数がまだありません"; one.next = "名前空間の綴りを確かめます" }
+    if !sweep.touch.is_empty() { one.gaps.push("needs を通さずに触れる先があります: ${std.text.join(sweep.touch, "、")}") }
+    out.push(move one)
+    move out
+}
+
+/// 同じ版で確かめた記録があれば、期待値と実測値、確かめられなかった理由を引き継ぐ。
+priv fn recall(mut e: Exam, past: Vec<Exam>) {
+    for r in mut e.rows {
+        if !(r.kind is .Clause) || r.version.is_empty() { continue }
+        let k = past.len()
+        while k > 0 {
+            k -= 1
+            if past[k].altered { continue }
+            let .Some(i) = past[k].row(r.key) else { continue }
+            let was = past[k].rows[i].clone()
+            if was.version != r.version { continue }
+            let same = was.proofs.len() == r.proofs.len() && was.proofs.any { p => !(p.outcome is .NotRun) }
+            if same && (r.state is .Violated || r.state is .Kept) && was.state == r.state { r.proofs = was.proofs.clone(); break }
+            if past[k].edition.runs_as(e.edition) && r.state is .Unrun && (was.state is .Blocked || was.state is .Unrun) && past[k].ran is .Some(_) { r.state = was.state; r.why = was.why.clone(); r.next = was.next.clone(); break }
+        }
+    }
+}
+
+/// 検証の結果を、実行を始めた時点の判定に重ねる。実行されなかったテストは、合格にも違反にもしない。
+pub fn Exam.apply(mut e: Exam, clauses: Vec<hemo.contract.Clause>, shots: Vec<hemo.contract.Shot>, r: hemo.verify.Result) {
+    let ran = Ran { at: r.at.clone(), toolchain: r.toolchain.clone(), check: r.check, tests: r.tests, passed: r.count(.Passed), total: r.cases.len(), note: hemo.redact.clean(r.note) }
+    let tied: Vec<str> = []
+    for c in clauses { for t in c.tests { tied.push("${t.path}\n${t.name}") } }
+    for c in r.cases { if c.outcome is .Failed && !tied.contains("${c.path}\n${c.name}") { ran.others.push(c.name.clone()) } }
+    let cut = r.check is .Stopped || r.check is .TimedOut || r.tests is .Stopped || r.tests is .TimedOut
+    if cut { e.done = .Stopped } else if !(r.check is .Passed) || r.tests is .NotRun && !r.cases.is_empty() { e.done = .Failed }
+    // 起動に失敗した、件数が食い違う、などで結果を 1 件も読めなかったとき。
+    if r.check is .Passed && r.tests is .Failed && r.cases.is_empty() { e.done = .Failed }
+    e.ran = .Some(move ran)
+    for n in 0..e.rows.len() {
+        if !(e.rows[n].kind is .Clause) { continue }
+        let row = e.rows[n].clone()
+        for p in mut row.proofs {
+            let .Some(i) = r.cases.find_index({ c => c.name == p.name && c.path == p.path }) else { p.outcome = .NotRun; continue }
+            p.outcome = r.cases[i].outcome
+            p.expected = hemo.redact.clean(r.cases[i].expected)
+            p.actual = hemo.redact.clean(r.cases[i].actual)
+        }
+        e.rows[n] = row.clone()
+        let .Some(ci) = clauses.find_index({ c => c.id == row.rule }) else { continue }
+        let .Some(si) = shots.find_index({ s => s.id == row.rule }) else { continue }
+        if row.state is .Blocked || row.state is .Unproven { continue }
+        let v = hemo.contract.judge(clauses[ci], shots[si], r)
+        match v.0 {
+            .Held => { row.state = .Kept; row.why = "いまの版で確かめました" }
+            .Broken => { row.state = .Violated; row.why = v.1.clone() }
+            .Unknown => {
+                if row.state is .Violated || row.state is .Kept { continue }
+                if cut { row.state = .Unrun; row.why = "検証を中断したため、確かめていません" }
+                else if !(r.check is .Passed) { row.state = .Blocked; row.why = "型検査に失敗したため、確かめられません" }
+                else {
+                    row.state = .Unrun
+                    let miss = [p.name.clone() for p in row.proofs if !(p.outcome is .Passed || p.outcome is .Failed)]
+                    row.why = if miss.is_empty() { "対象のテストが実行されませんでした" } else { "対象のテストが実行されませんでした: ${miss[0]}" }
+                }
+            }
+        }
+        row.next = if row.state is .Blocked { "型の誤りを直してから、もう一度確かめます" } else { next_step(row.state, row.kind) }
+        if !(row.state is .Kept) { row.gaps.retain { g => !g.starts_with("テストに書いた入力") && !g.starts_with("このテストが失敗する") } }
+        else if clauses[ci].way is .Test {
+            if !row.gaps.any({ g => g.starts_with("テストに書いた入力") }) { row.gaps.push("テストに書いた入力以外では確かめていません") }
+        }
+        e.rows[n] = move row
+    }
+    settle_order(mut e)
+}
+
+/// 合格が、直ったことの裏付けになるか。
+@derive(Eq, Show) pub enum Backing {
+    /// 違反を見た記録がない
+    None
+    /// 同じテストが、違反のあったコードで失敗していた
+    Turned { name: str, at: str }
+    /// 違反を見たときから、テストの側が変わっている
+    Loosened { name: str, at: str }
+}
+pub fn backing(r: Row, past: Vec<Exam>) -> Backing {
+    if !(r.state is .Kept) || r.proofs.is_empty() { return .None }
+    let loose: Backing = .None
+    let k = past.len()
+    while k > 0 {
+        k -= 1
+        let .Some(i) = past[k].row(r.key) else { continue }
+        if !(past[k].rows[i].state is .Violated) { continue }
+        let at: str = if past[k].ran is .Some(x) { x.at.clone() } else { "" }
+        for p in past[k].rows[i].proofs {
+            if !(p.outcome is .Failed) { continue }
+            // 失敗したテストが、同じ中身のまま、いま合格しているか。
+            if r.proofs.any({ q => q.name == p.name && q.path == p.path && q.hash == p.hash && q.outcome is .Passed }) { return .Turned { name: p.name.clone(), at } }
+            if loose is .None { loose = .Loosened { name: p.name.clone(), at: at.clone() } }
+        }
+    }
+    move loose
+}
+
+/// 2 回の診断の間に、判定が変わった要件。
+@derive(Eq, Show) pub struct Shift { pub key: str, pub text: str, pub was: State, pub now: State }
+pub fn shifts(a: Exam, b: Exam) -> Vec<Shift> {
+    let out: Vec<Shift> = []
+    for r in b.rows { if a.row(r.key) is .Some(i) { if a.rows[i].state != r.state { out.push(Shift { key: r.key.clone(), text: r.text.clone(), was: a.rows[i].state, now: r.state }) } } }
+    move out
+}
+
+// ---- 指摘への変換 ----
+
+/// 違反を、取り込んだ報告と同じ形の指摘にする。元の外部の指摘がある要件は、その指摘で扱うので二重に出さない。
+pub fn import(e: Exam, x: hemo.scope.Index, read: Vec<(str, str)>, outer: Vec<str>) -> hemo.strix.Import {
+    let out = hemo.strix.Import { run: hemo.strix.Run { source: SOURCE, name: RUN, status: if e.done is .Complete { "completed" } else { "incomplete" } } }
+    if e.ran is .Some(r) { out.run.ended = r.at.clone() }
+    for r in e.rows {
+        if !(r.state is .Violated) || !r.finding.is_empty() && outer.contains(r.finding) || out.findings.any({ f => f.id == r.key }) { continue }
+        let f = hemo.finding.Finding { key: key_of(r.key), source: SOURCE, run: RUN, id: r.key.clone(), title: if r.kind is .Policy { "${r.symbol} が、禁止した権限を要求している" } else { "要件に反している: ${r.text}" }, severity: .High }
+        let snippet = ""
+        for t in read { if t.0 == r.path && r.line > 0 { let ls = t.1.split("\n"); if r.line <= ls.len() { snippet = std.text.join([l.clone() for l in ls[r.line - 1..std.num.min(r.end, ls.len())]], "\n") } } }
+        f.locations.push(hemo.finding.Location { file: r.path.clone(), start: r.line, end: std.num.max(r.end, r.line), snippet: hemo.redact.clean(snippet), label: "対象の宣言" })
+        put(mut f, "守る要件", r.text)
+        put(mut f, "違反の根拠", r.why)
+        for p in r.proofs { if p.outcome is .Failed { put(mut f, "期待値と実測値", "${p.name}\n期待値  ${p.expected}\n実測値  ${p.actual}") } }
+        put(mut f, "まだ確かめていないこと", std.text.join([ "・${g}" for g in r.gaps ], "\n"))
+        put(mut f, "確かめ方", r.next)
+        f.facts.push(hemo.finding.Section { name: "規則", body: r.rule.clone() })
+        f.facts.push(hemo.finding.Section { name: "報告元", body: "内蔵の診断" })
+        f.notes.push("深刻度は一律に「高」としています。影響の大きさは判定していません")
+        f.digest = hemo.digest("${r.key}\n${r.text}\n${r.why}\n${r.path}")
+        out.findings.push(move f)
+    }
+    out.run.restored = out.findings.len()
+    move out
+}
+priv fn put(mut f: hemo.finding.Finding, name: str, body: str) { if !body.is_empty() { f.sections.push(hemo.finding.Section { name: name.clone(), body: body.clone() }) } }
+
+// ---- 関数の一覧と、要件を決める候補 ----
+
+/// 名前空間 1 つの宣言のまとめ。権限を持つことや、エラー型があることは、それだけでは問題にしない。
+@derive(Eq, Show, std.Json) pub struct Space { pub name: str, pub functions: u64 = 0, pub pure: u64 = 0, pub needs: Vec<Tally> = [], pub fails: Vec<Tally> = [], pub ruled: u64 = 0 }
+@derive(Eq, Show, std.Json) pub struct Tally { pub name: str, pub count: u64 }
+priv fn tally(mut v: Vec<Tally>, name: str) { if (v.find_index { t => t.name == name }) is .Some(i) { v[i].count += 1 } else { v.push(Tally { name: name.clone(), count: 1 }) } }
+
+pub fn spaces(x: hemo.scope.Index, clauses: Vec<hemo.contract.Clause>) -> Vec<Space> {
+    let out: Vec<Space> = []
+    let at: Map<str, u64> = Map.new()
+    let ruled: Set<str> = Set.new()
+    for c in clauses { let _ = ruled.insert(c.symbol.clone()) }
+    for f in x.files {
+        if hemo.verify.is_test(f.path) { continue }
+        for i in f.items {
+            if !(i.kind is .Fn) { continue }
+            let k = at.lookup(i.space) ?? out.len()
+            if k == out.len() { out.push(Space { name: i.space.clone() }); at.insert(i.space.clone(), k) }
+            out[k].functions += 1
+            if i.needs.is_empty() { out[k].pure += 1 }
+            if ruled.contains(i.name) { out[k].ruled += 1 }
+            for n in i.needs { tally(mut out[k].needs, n) }
+            for n in i.fails { tally(mut out[k].fails, n) }
+        }
+    }
+    for s in mut out { s.needs.sort_by { a, b => std.text.cmp(a.name, b.name) }; s.fails.sort_by { a, b => std.text.cmp(a.name, b.name) } }
+    out.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    move out
+}
+
+/// 要件がまだない関数のうち、先に決めるとよさそうなもの。名前と宣言からの推定で、問題があるという意味ではない。
+@derive(Eq, Show, std.Json) pub struct Spot { pub symbol: str, pub path: str, pub line: u64, pub why: Vec<str>, pub score: u64 }
+priv const SECRETS: [str; 21] = ["email", "mail", "phone", "tel", "password", "passwd", "passphrase", "secret", "token", "credential", "credentials", "apikey", "cookie", "ssn", "birthday", "birthdate", "iban", "cvv", "jwt", "otp", "auth"]
+priv const RISKS: [(str, str); 6] = [("std.sys.Net", "通信"), ("std.sys.Unix", "通信"), ("std.sys.Dns", "通信"), ("std.sys.Process", "外部プログラムの起動"), ("std.sys.Fs", "ファイルの読み書き"), ("std.sys.Env", "環境変数")]
+
+/// 名前の一部が、秘密や連絡先を表す語か。
+priv fn secret_word(s: str) -> bool { std.text.ascii_lower_str(s).split("_").any({ w => SECRETS.any({ q => q == w }) }) }
+/// 秘密や連絡先を表す名前の値だけを取り出す。`e.email` や `access_token` を拾い、`tokens` や `mailbox` は拾わない。
+priv fn secrets_in(uses: Vec<str>, fns: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for u in uses {
+        let tail: str = if hemo.rfind(u, ".") is .Some(d) { u[d + 1..u.len()].clone() } else { u.clone() }
+        let low = std.text.ascii_lower_str(tail)
+        if secret_word(low) && !out.contains(low) && !fns.contains(tail) { out.push(move low) }
+    }
+    out.sort()
+    move out
+}
+
+pub fn spots(x: hemo.scope.Index, w: hemo.scope.Watched, clauses: Vec<hemo.contract.Clause>, max: u64) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    // `mask_email` のような関数の名前は、値ではないので数えない。
+    let fns: Vec<str> = []
+    let g = x.graph()
+    for f in x.files { for i in f.items { if i.kind is .Fn { let n: str = i.short(); if secret_word(n) { fns.push(move n) } } } }
+    let held: Vec<Vec<str>> = []
+    for f in x.files { for i in f.items { held.push(if i.kind is .Fn { secrets_in(i.uses, fns) } else { [] }) } }
+    for f in 0..x.files.len() {
+        if hemo.verify.is_test(x.files[f].path) { continue }
+        for i in 0..x.files[f].items.len() {
+            let it = x.item((f, i))
+            if !(it.kind is .Fn) || clauses.any({ c => c.symbol == it.name }) { continue }
+            let s = Spot { symbol: it.name.clone(), path: x.files[f].path.clone(), line: it.line + 1, why: [], score: 0 }
+            let own = held[g.id((f, i))].clone()
+            if !own.is_empty() { s.score += 6; s.why.push("${std.text.join([o.clone() for o in own[0..std.num.min(own.len(), 3)]], "、")} という名前の値を扱う") }
+            let risks: Vec<str> = []
+            for r in RISKS { if it.needs.any({ n => n == r.0 }) && !risks.contains(r.1) { risks.push(r.1.clone()) } }
+            if !risks.is_empty() { s.score += 2 + risks.len(); s.why.push("${std.text.join(risks, "、")}の権限を求める") }
+            if s.score > 0 && w.of((f, i)).is_empty() { s.score += 1; s.why.push("呼ぶテストがない") }
+            if s.score > 0 && it.open { s.score += 1 }
+            if s.score == 0 {
+                // 自分では扱わなくても、呼び出し先が扱うなら、出口になる。
+                for p in g.closure((f, i)) {
+                    if p == (f, i) || !(x.item(p).kind is .Fn) || held[g.id(p)].is_empty() { continue }
+                    s.score = if it.open { 4 } else { 1 }
+                    s.why.push("${x.item(p).name} を通じて、${held[g.id(p)][0]} という名前の値を扱う")
+                    break
+                }
+            }
+            // 起点の関数は値を渡すだけのことが多いので、処理をする関数を先に並べる。
+            if s.score > 3 && it.short() == "main" { s.score = 3 }
+            if s.score > 0 { out.push(move s) }
+        }
+    }
+    out.sort_by { a, b => if a.score != b.score { if a.score > b.score { .Less } else { .Greater } } else { std.text.cmp(a.symbol, b.symbol) } }
+    if out.len() > max { out.truncate(max) }
+    move out
+}
+
+/// テストの本文から、比べている行を抜き出す。人が期待値を読んで、要件との対応を認めるために使う。
+pub fn asserts(source: str, item: hemo.scope.Item) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let n: u64 = 0
+    for l in source.split("\n") {
+        if n >= item.line && n <= item.end {
+            let at = hemo.find(l, "assert ")
+            if at is .Some(i) { if l[0..i].trim_view().is_empty() || l[0..i].trim_view().ends_with("{") { out.push((n + 1, hemo.redact.clean(l[i..l.len()].trim()))) } }
+        }
+        n += 1
+    }
+    move out
+}

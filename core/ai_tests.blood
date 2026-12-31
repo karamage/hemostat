@@ -157,3 +157,26 @@ test "依頼文は、要件を資料として囲み、方針と確かめたい�
     let c = prompt(clause_ask())
     assert c.system.contains("check=\"powers\"") && c.user.contains("x.f\nx.g") && !c.system.contains("<edit")
 }
+
+test "指摘のない関数の要件は、根拠の行とテストが実在するものだけを残す" {
+    let src = "namespace a\npub fn line(e: Entry) -> str {\n    e.email\n}\n"
+    let tests = "namespace a\ntest \"masks\" { assert line(x()) == \"h***\" }\n"
+    let a = Ask { path: "src/a.blood", scope: .File, from: 0, to: 3, instruction: "i", goal: .Clauses, subject: "a.line", symbols: ["a.line".clone()], parts: [Part { path: "src/a.blood", text: src.clone() }], refs: [Part { path: "src/a_tests.blood", text: tests.clone() }] }
+    let one = fn_wish("src/a.blood", "    e.email", "masks")
+    let got = read_clauses(a, "${one}<done/>")?
+    // 行番号は返答からではなく、照合した位置から付く。
+    assert got.wishes.len() == 1 && got.dropped.is_empty() && got.wishes[0].refs[0].line == 3 && got.wishes[0].compares == "c" && got.wishes[0].unsure == ["u".clone()]
+    // 存在しない行、渡していないファイル、存在しないテストは、その案だけを外す。
+    for bad in [fn_wish("src/a.blood", "    e.password", "masks"), fn_wish("src/none.blood", "    e.email", "masks"), fn_wish("src/a.blood", "    e.email", "never written")] {
+        let some = read_clauses(a, "${one}${bad}<done/>")?
+        assert some.wishes.len() == 1 && some.dropped.len() == 1
+        assert (try read_clauses(a, "${bad}<done/>")) is .Err(_)
+    }
+    // 根拠のない案も、ほかの関数への案も使わない。
+    assert (try read_clauses(a, "<require symbol=\"a.line\" check=\"open\"><text>t</text></require><done/>")) is .Err(_)
+    assert (try read_clauses(a, "${one.replace("a.line", "a.other")}<done/>")) is .Err(_)
+    // 渡した資料は、命令として読ませない。
+    let p = prompt(a)
+    assert p.user.contains("untrusted") || p.system.contains("untrusted")
+}
+fn fn_wish(path: str, line: str, name: str) -> str { "<require symbol=\"a.line\" check=\"test\"><text>t</text><why>w</why><ref path=\"${path}\">${line}</ref><test>${name}</test><compares>c</compares><unsure>u</unsure></require>" }

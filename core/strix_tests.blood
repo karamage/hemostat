@@ -57,3 +57,21 @@ test "similar findings are only candidates" {
 fn at(d: hemo.text.Doc, start: u64, end: u64, snippet: str) -> hemo.finding.Place {
     hemo.finding.place(d, hemo.finding.Location { file: "f", start, end, snippet: snippet.clone() })
 }
+
+const COVER: str = "{\"schema_version\":1,\"completeness\":{\"complete\":false,\"scan_status\":\"stopped\",\"caveats\":[\"budget reached, ask taro@example.test\"]},\"entries\":[{\"surface\":\"POST /login\",\"risk_area\":\"sql injection\",\"outcome\":\"no_issue_found\",\"evidence\":\"14 requests\",\"recorded_by\":\"a1\",\"source\":\"agent_reported\"},{\"surface\":\"log\",\"risk_area\":\"pii\",\"outcome\":\"needs_follow_up\"},3],\"gaps\":[{\"kind\":\"needs_follow_up\",\"detail\":\"left open\"}]}"
+
+test "確認範囲は、指摘とも手元の合格とも別に持ち、途中で終わった実行を完了と言わない" {
+    let done: Option<str> = .Some("{\"status\":\"completed\"}")
+    let i = parse("/s", "r1", done, .Some("[${ONE}]"), .Some(COVER.clone()))
+    let .Some(c) = i.run.coverage else { assert false; return }
+    assert i.findings.len() == 1 && c.rows.len() == 2 && c.count("no_issue_found") == 1 && c.gaps == ["left open"]
+    assert c.rows[0].source == "agent_reported" && !c.caveats[0].contains("taro@")
+    // run.json が完了と書いていても、確認範囲の側が途中と書いていれば、途中とする。
+    assert i.run.finish() is .Cut
+    assert parse("/s", "r1", done, .Some("[]")).run.finish() is .Complete
+    assert parse("/s", "r1", .None, .Some("[]")).run.finish() is .Unknown
+    for t in ["{", "[]", "{\"schema_version\":2}", "3"] {
+        let b = parse("/s", "r1", done, .Some("[${ONE}]"), .Some(t.clone()))
+        assert b.run.coverage is .None && b.run.warnings.len() == 1 && b.findings.len() == 1
+    }
+}

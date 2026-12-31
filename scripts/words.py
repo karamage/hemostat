@@ -54,13 +54,14 @@ def collect(paths):
 
 
 # 開発用の台本の知らせ、AI への依頼文、デモの収録文は訳さない。
-SKIP = re.compile("依頼の形式が違います|台本を読めません|^{}: (不明な|開いている|押せる|メニュー|画面に|コードに|収まらない)|画像を保存できません|開いているファイルがありません$|出力形式を保って|メールアドレスは先頭|監視の仕組みは|ログ以外の出力先|^You are |Reply with exactly|^日本語で$|既存のテストが、合成|^連絡先を伏せて|利用者 ID と項目|監視の仕組みが|項目の順序と利用者|^ログの整形に|^文字列を作るだけ|^日次レポートの|^report も line|^2 人分の|^改行の数だけ|^line の中で|^伏せ終えた値|^Masked を|^1 行を作る処理|^4 桁以上|^（復元用$")
+SKIP = re.compile("依頼の形式が違います|台本を読めません|^{}: (不明な|開いている|押せる|メニュー|画面に|コードに|収まらない)|画像を保存できません|開いているファイルがありません$|出力形式を保って|メールアドレスは先頭|監視の仕組みは|ログ以外の出力先|^You are |Reply with exactly|^日本語で$|既存のテストが、合成|^連絡先を伏せて|利用者 ID と項目|監視の仕組みが|項目の順序と利用者|^ログの整形に|^文字列を作るだけ|^日次レポートの|^report も line|^2 人分の|^改行の数だけ|^line の中で|^伏せ終えた値|^Masked を|^1 行を作る処理|^4 桁以上|^（復元用$|^指摘が求める$|^伏せ$|^テストに書いた入力$|^このテストが失敗する$")
 
 
 def main():
     """assets/words.tsv から core/words_data.blood を作り、訳のない文言があれば失敗する。"""
     root = pathlib.Path(__file__).resolve().parent.parent
-    pairs = [l.rstrip("\n").split("\t") for l in open(root / "assets/words.tsv")]
+    # 改行を含む文言は、表の中では \\n と書く。
+    pairs = [[c.replace("\\n", "\n") for c in l.rstrip("\n").split("\t")] for l in open(root / "assets/words.tsv")]
     table = {}
     bad = []
     for ja, en in pairs:
@@ -68,10 +69,10 @@ def main():
         if ja.count("{}") != en.count("{}"): bad.append(f"差し込みの数が違う: {ja}")
         if JA.search(en.replace("日本語", "")): bad.append(f"訳に日本語が残っている: {ja}")
         table[ja] = en
-    files = [root / x for x in ("app/app.blood", "app/flow.blood", "app/multi.blood", "app/mention.blood", "app/reach.blood", "app/contract.blood", "app/arena.blood", "app/view.blood", "app/view_contract.blood", "app/view_arena.blood", "app/menu.blood", "app/main.blood", "core/demo.blood", "core/scope.blood", "core/contract.blood", "core/arena.blood", "core/lens.blood", "core/finding.blood", "core/verify.blood", "core/ai.blood", "core/local.blood", "core/session.blood", "core/store.blood", "core/strix.blood", "core/report.blood", "core/guard.blood", "core/map.blood", "core/sarif.blood")]
+    files = [root / x for x in ("app/app.blood", "app/flow.blood", "app/multi.blood", "app/mention.blood", "app/reach.blood", "app/contract.blood", "app/diagnosis.blood", "app/arena.blood", "app/view.blood", "app/view_contract.blood", "app/view_diagnosis.blood", "app/view_arena.blood", "app/menu.blood", "app/main.blood", "core/demo.blood", "core/scope.blood", "core/contract.blood", "core/diagnosis.blood", "core/policy.blood", "core/arena.blood", "core/lens.blood", "core/finding.blood", "core/verify.blood", "core/ai.blood", "core/local.blood", "core/session.blood", "core/store.blood", "core/strix.blood", "core/report.blood", "core/guard.blood", "core/map.blood", "core/sarif.blood")]
     for s in collect(files):
         if s not in table and not SKIP.search(s): bad.append(f"訳がない: {s!r}")
-    q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$")
+    q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$").replace("\n", "\\n")
     exact = [(a, b) for a, b in table.items() if "{}" not in a]
     # 固定の文字が多い型から順に当てはめる。
     forms = sorted([(a, b) for a, b in table.items() if "{}" in a], key=lambda x: -len(x[0].replace("{}", "")))

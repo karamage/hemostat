@@ -1,0 +1,19 @@
+ok ja-dark-1024 14.5 秒 
+ok ja-dark-1440 15.3 秒 
+ok ja-light-1024 15.3 秒 
+ok ja-light-1440 15.4 秒 
+ok en-dark-1024 14.3 秒 
+ok en-dark-1440 14.9 秒 
+ok en-light-1024 14.8 秒 
+ok en-light-1440 14.8 秒 
+ok 手入力と AI 支援 {"手入力": {"最初の根拠までの操作": 6, "秒": 2.3, "AI の呼び出し": 0}, "AI 支援（固定応答）": {"最初の根拠までの操作": 6, "秒": 3.2, "AI の呼び出し": 1}} 
+ok hemotool: 守られていれば --strict でも 0 
+ok hemotool: 読むだけなら実行も書き込みもしない 
+ok hemotool: 確かめていなければ --strict で 1 
+ok hemotool: 違反があれば 1、連絡先は出さない 
+ok hemotool: 型エラーなら 1 で、合格に数えない 
+ok hemotool: 禁止した宣言がなければ 0 
+ok hemotool: 禁止した宣言は 1 件で、同じ入力なら同じ結果 
+ok hemotool: 設定が壊れていれば 2 
+ok hemotool: --trust なしの --verify は 2 
+ok hemotool: 中断した外部の診断を別に示す 

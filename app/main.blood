@@ -144,8 +144,8 @@ fn Loop.effects(mut k: Loop, mut sh: ui.Window) needs { std.sys.Fs, std.sys.Cloc
 
 /// 別のフォルダへ切り替える。いまの作業状態は先に保存する。
 fn Loop.reopen(mut k: Loop, d: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
-    if d != "reset" { k.app.persist() }
-    let to: Option<str> = if d.is_empty() || d == "reset" { .None } else { .Some(d.clone()) }
+    if !d.starts_with("reset") { k.app.persist() }
+    let to: Option<str> = if d.is_empty() || d == "reset" { .None } else if d.starts_with("reset:") { .Some(d[6..d.len()].clone()) } else { .Some(d.clone()) }
     let next = hemostat.app.open(k.app.home, to, k.app.blood, k.app.self_path, k.app.w, k.app.h) catch { hemo.session.Failed { message } => { k.app.say(message, .Bad); return } }
     k.jobs.stop_all()
     k.app = move next
@@ -343,7 +343,8 @@ fn Loop.script(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, path: st
             "lang" => { k.app.set.lang = arg.clone() }
             "theme" => { if k.app.set.dark != (arg == "dark") { k.app.act(.Theme) } }
             "click" => {
-                let hit = k.frame.hits.find_index { h => h.key == arg || h.label == arg }
+                // `~` を付けると、読み上げの名前に含まれる語で選ぶ。`|` で区切ると、いま押せるほうを選ぶ。
+                let hit = k.frame.hits.find_index { h => arg.split("|").any({ q => h.key == q }) || h.label == arg || arg.len() > 1 && arg.starts_with("~") && h.label.contains(arg[1..arg.len()]) }
                 let .Some(i) = hit else { std.sys.Stdio.eprintln("${n}: 押せる場所がありません: ${arg}"); return 1 }
                 let r = k.frame.hits[i].r
                 k.app.pointer_down(k.frame, r.x + r.w / 2.0, r.y + r.h / 2.0, false, false)
@@ -431,7 +432,19 @@ fn Loop.bench(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, path: str
             picked.push(std.sys.Clock.now() - from)
         }
     }
-    let out = "{\"lines\":${lines},\"findings\":${n},\"typing_us\":${micros(typed)},\"select_us\":${micros(picked)},\"pause_us\":${micros(paused)}}\n"
+    // 診断の欄を開いたまま打つ。手を止めた直後は、判定と候補も作り直す。
+    k.app.act(.ShowSide { tab: .Diagnosis })
+    k.app.focus = .Editor
+    let (along, judged): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0u64..80u64 {
+        k.app.now = ms()
+        let from = std.sys.Clock.now()
+        k.app.text("b")
+        if i % 4 == 3 { let _ = k.app.tick(k.app.now + 300) } else { let _ = k.app.tick(k.app.now) }
+        k.draw(mut sh, mut scene, true)
+        if i % 4 == 3 { judged.push(std.sys.Clock.now() - from) } else { along.push(std.sys.Clock.now() - from) }
+    }
+    let out = "{\"lines\":${lines},\"findings\":${n},\"typing_us\":${micros(typed)},\"select_us\":${micros(picked)},\"pause_us\":${micros(paused)},\"diag_typing_us\":${micros(along)},\"diag_pause_us\":${micros(judged)}}\n"
     std.sys.Fs.write_atomic(path, out) catch { std.sys.IoError { .. } => { return 1 } }
     0
 }
