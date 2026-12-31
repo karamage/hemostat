@@ -44,6 +44,7 @@ You review the attack test and the fix hunk by hunk, run the same tests before a
 - [Troubleshooting](#troubleshooting)
 - [FAQ](#faq)
 - [Development](#development)
+- [License](#license)
 
 ## When to use Hemostat
 
@@ -650,4 +651,8 @@ quality/tools/round.sh 1      # Full acceptance suite (~4 min)
 ```
 
 Measurement results, unevaluated areas, and known limitations are documented in [quality/README.md](quality/README.md).
+
+## License
+
+Hemostat is released under the [MIT License](LICENSE).
 Third-party software notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

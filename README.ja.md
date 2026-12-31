@@ -44,6 +44,7 @@
 - [困ったとき](#困ったとき)
 - [よくある質問](#よくある質問)
 - [開発する](#開発する)
+- [ライセンス](#ライセンス)
 
 ## どんなときに使うか
 
@@ -659,4 +660,8 @@ quality/tools/round.sh 1      # 受け入れ基準の確認一式（4 分弱）
 ```
 
 測定結果、未評価の項目、既知の制約は [quality/README.md](quality/README.md) にあります。
+
+## ライセンス
+
+Hemostat は [MIT License](LICENSE) で公開しています。
 使用している第三者のソフトウェアは [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にあります。
