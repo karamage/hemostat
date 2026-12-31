@@ -28,24 +28,24 @@ test "the demo runs from the finding to a confirmed record" {
         assert s.act(key, 0, 1, .Reject)?
         assert s.act(key, 0, 2, .Accept)?
         assert s.open[0].doc.text().contains("mask_email(e.email)")
-        assert s.open[0].doc.text().contains("1 日分の記録をまとめる")
+        assert s.open[0].doc.text().contains("single day's log")
         assert !std.sys.Fs.read_text("${s.root}/src/log.blood")?.contains("mask_email")
         let q = s.prepare(key, .After)?
         s.record(q, result(true))
         s.confirm(key)?
         assert s.status(key) is .Confirmed
         let .Some(r) = hemo.report.build(mut s, key) else { assert false; return }
-        let md = hemo.report.markdown(r)
-        assert md.contains("mask_email") && md.contains("収録済みの提案") && md.contains("却下")
-        assert !md.contains("守り続ける要件")
+        let md = hemo.report.markdown(r, true)
+        assert md.contains("mask_email") && md.contains("Recorded proposal") && md.contains("Rejected")
+        assert !md.contains("Requirements to keep")
         assert hemo.demo.suggest(mut s, key) == 4
         for id in s.drafted(key) { s.adopt_clause(id)? }
         let .Some(z) = hemo.report.build(mut s, key) else { assert false; return }
         // テストのない要件は、確かめていないこととして書く。
-        assert z.rules.len() == 4 && hemo.report.markdown(z).contains("要件: 日次レポートの全行で連絡先を伏せる (未確認)")
+        assert z.rules.len() == 4 && hemo.report.markdown(z, true).contains("Rules: Mask contacts across all lines of the daily report (Open)")
         assert !md.contains("hanako@example.test") && !md.contains("090-0000-0199")
         assert !hemo.report.json(r).contains("hanako@example.test")
-        let out = hemo.report.export(s, false, r)?
+        let out = hemo.report.export(s, true, r)?
         assert out.len() == 2 && hemo.paths.within(s.root, out[0])
         // 確認後の編集は、確認済みのまま残さない。
         let _ = s.open[0].doc.replace(hemo.text.Range { start: hemo.text.pos(0, 0), end: hemo.text.pos(0, 0) }, "// x\n", .Other, 0)

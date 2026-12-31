@@ -1,0 +1,37 @@
+/// 操作ログの 1 行を作る。
+namespace contacts.log
+
+pub struct Entry { action: str, user: str, email: str, phone: str }
+
+/// 監視の仕組みが `key=value` の並びを読むため、項目の順序と名前は変えない。
+pub fn line(e: Entry) -> str {
+    "action=${e.action} user=${e.user} email=${mask_email(e.email)} phone=${mask_phone(e.phone)}"
+}
+
+/// 日次の記録をまとめる。
+pub fn report(entries: Vec<Entry>) -> str {
+    let out = ""
+    for e in entries {
+        out.push(line(e))
+        out.push("\n")
+    }
+    out
+}
+
+/// 先頭 1 文字とドメインだけを残す。`@` がなければ全体を伏せる。
+fn mask_email(s: str) -> str {
+    let at = s.find("@") ?? 0
+    if at == 0 { return "***" }
+    let first = std.text.next_grapheme(s, 0)
+    "${s[0..first]}***${s[at..s.len()]}"
+}
+
+/// 下 4 桁だけを残す。桁数が足りなければ全体を伏せる。
+fn mask_phone(s: str) -> str {
+    let digits: Vec<u8> = []
+    for i in 0..s.len() { if std.text.is_ascii_digit(s.byte(i)) { digits.push(s.byte(i)) } }
+    if digits.len() < 8 { return "***" }
+    let out = "***-****-"
+    for i in (digits.len() - 4)..digits.len() { out.push_byte(digits[i]) }
+    out
+}

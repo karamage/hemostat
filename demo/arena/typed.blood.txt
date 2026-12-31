@@ -1,9 +1,9 @@
-/// 操作ログの 1 行を作る。
+/// Format one line of the activity log.
 namespace contacts.log
 
 pub struct Entry { action: str, user: str, email: str, phone: str }
 
-/// 伏せ終えた値。この型でしかログに書けないので、伏せ忘れは型検査で見つかる。
+/// A masked value. Log formatting only accepts this type, so unmasked values fail type checking.
 pub struct Masked { priv shown: str }
 
 pub fn Masked.email(s: str) -> Masked {
@@ -20,14 +20,14 @@ pub fn Masked.phone(s: str) -> Masked {
     Masked { shown: "***-****-${digits[digits.len() - 4..digits.len()]}" }
 }
 
-/// 監視の仕組みが `key=value` の並びを読むため、項目の順序と名前は変えない。
+/// Monitoring parses the `key=value` order, so keep field names and order unchanged.
 pub fn line(e: Entry) -> str { format(e.action, e.user, Masked.email(e.email), Masked.phone(e.phone)) }
 
 priv fn format(action: str, user: str, email: Masked, phone: Masked) -> str {
     "action=${action} user=${user} email=${email.shown} phone=${phone.shown}"
 }
 
-/// 1 日分の記録をまとめる。
+/// Combine entries into a single day's log.
 pub fn report(entries: Vec<Entry>) -> str {
     let out = ""
     for e in entries {

@@ -1,4 +1,4 @@
-test "日次レポートの全行で連絡先を伏せる" {
+test "masks contacts across all lines of the daily report" {
     let other = Entry { action: "logout", user: "u-2001", email: "taro@example.test", phone: "080-0000-0142" }
     assert report([sample(), other]) == "action=login user=u-1042 email=h***@example.test phone=***-****-0199\naction=logout user=u-2001 email=t***@example.test phone=***-****-0142\n"
 }

@@ -988,3 +988,30 @@ coverage.json に確認範囲の一覧がありません	coverage.json has no li
 残っている範囲	Left open
 要件を登録していない関数については、何も判定していません	Functions without rules are not judged at all
 左の一覧から判定か関数を選ぶと、守る要件、根拠、まだ確かめていないことをここで確かめられます。	Select a result or a function on the left to see the rule, the evidence and what is still unchecked.
+日本語	日本語
+フォルダを開けません	Could not open the folder
+注意: {}	Note: {}
+{} 件（実行 {} 件、読み飛ばし {} 件）	{} findings ({} runs, {} skipped)
+作業領域の外	Outside workspace
+ファイルなし	File missing
+報告時から行が移動	Moved since report
+報告時と内容が違う	Changed since report
+行が範囲外	Line out of range
+Blood v0.0.27 が見つかりません。HEMOSTAT_BLOOD で指定してください	Blood v0.0.27 was not found. Set HEMOSTAT_BLOOD to its path
+このフォルダのテストを実行します。中身を信頼できる場合だけ --trust を付けてください	This runs tests from the folder. Pass --trust only if you trust its contents
+{} に要件がありません	No requirements in {}
+読み取れない要件: {}	Unreadable requirement: {}
+型検査 {}、守られている {} 件、未確認 {} 件、要対応 {} 件	Type check {}, {} kept, {} unproven, {} need attention
+--verify はこのフォルダのテストを実行します。中身を信頼できる場合だけ --trust も付けてください	--verify runs tests from the folder. Pass --trust as well only if you trust its contents
+Blood のファイルがありません	No Blood files found
+設定の誤り: {}	Configuration error: {}
+{} ファイル、関数 {}、テスト {}	{} files, {} functions, {} tests
+版 {}（保存済みの内容）	Version {} (saved on disk)
+次	Next
+このプロジェクトには、守る要件も権限の決まりもまだありません	This project has no requirements or permission policies yet
+候補	Candidate
+外部の報告（上の判定には数えていません）	Outside report (not counted above)
+調べていません: {}	Not checked: {}
+型検査 {}、テスト {} {} / {}	Type check {}, tests {} {} / {}
+要件に結び付いていないテストが不合格: {}	Unlinked test failed: {}
+診断 {}: 違反 {} 件、守られている {} 件、まだ言えない {} 件	Diagnosis {}: {} violated, {} kept, {} pending

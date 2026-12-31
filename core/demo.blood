@@ -1,33 +1,42 @@
-/// 初回起動で開く架空のプロジェクト。モデルや外部サービスなしで最後まで試せる。
+/// 初回起動で開く架空のプロジェクト。モデルや外部サービスなしで最後まで試せる。英語を既定とし、日本語デモも切り替えられる。
 namespace hemo.demo
 
-pub const INSTRUCTION: str = "出力形式を保って連絡先を伏せる"
+pub const INSTRUCTION: str = "Mask contact details while keeping the output format"
+pub const INSTRUCTION_JA: str = "出力形式を保って連絡先を伏せる"
 priv const RUN: str = "strix_runs/demo-contacts-log"
 /// 外部の診断結果を含まないデモの場所
 pub const PLAIN: str = "demo/contacts-diagnosis"
+pub const PLAIN_JA: str = "demo/contacts-diagnosis-ja"
 
 pub struct Failed { pub message: str }
 
+pub fn instruction(english: bool) -> str { if english { INSTRUCTION } else { INSTRUCTION_JA } }
+pub fn rel_dir(reported: bool, english: bool) -> str {
+    if reported { if english { "demo/contacts" } else { "demo/contacts-ja" } }
+    else { if english { PLAIN } else { PLAIN_JA } }
+}
+
 /// 作業用の写しを用意する。すでにあれば、利用者の編集を残してそのまま使う。
 /// `reported` が false なら、外部の診断結果を含まない写しにする。
-pub fn install(home: str, reported: bool = true) -> str needs { std.sys.Fs } fails { Failed } {
-    let dir = std.path.join(home, if reported { "demo/contacts" } else { PLAIN })
-    if !hemo.paths.exists(std.path.join(dir, "package.blood")) { write(dir, reported)? }
+pub fn install(home: str, reported: bool = true, english: bool = true) -> str needs { std.sys.Fs } fails { Failed } {
+    let dir = std.path.join(home, rel_dir(reported, english))
+    if !hemo.paths.exists(std.path.join(dir, "package.blood")) { write(dir, reported, english)? }
     move dir
 }
 
 /// 作り直す。前の写しは消さずに名前を変えて残す。
-pub fn reset(home: str, reported: bool = true) -> str needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
-    let dir = std.path.join(home, if reported { "demo/contacts" } else { PLAIN })
+pub fn reset(home: str, reported: bool = true, english: bool = true) -> str needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let dir = std.path.join(home, rel_dir(reported, english))
     if hemo.paths.exists(dir) {
         std.sys.Fs.rename(dir, "${dir}-${std.sys.Clock.wall().ns / 1000000}") catch { std.sys.IoError { .. } => fail Failed { message: "以前のデモを退避できません" } }
     }
-    write(dir, reported)?
+    write(dir, reported, english)?
     move dir
 }
 
-priv fn write(dir: str, reported: bool) needs { std.sys.Fs } fails { Failed } {
-    for f in FILES {
+priv fn write(dir: str, reported: bool, english: bool) needs { std.sys.Fs } fails { Failed } {
+    let files = if english { FILES } else { FILES_JA }
+    for f in files {
         if !reported && f.0.starts_with("strix_runs/") { continue }
         let p = std.path.join(dir, f.0)
         try {
@@ -38,7 +47,23 @@ priv fn write(dir: str, reported: bool) needs { std.sys.Fs } fails { Failed } {
 }
 
 pub fn is_demo(s: hemo.session.Session) -> bool { (s.findings.any { f => f.run == "demo-contacts-log" && f.id == "vuln-0001" } || is_plain(s)) && s.files.contains("src/log.blood") }
-pub fn is_plain(s: hemo.session.Session) -> bool { s.root.ends_with("/${PLAIN}") }
+pub fn is_plain(s: hemo.session.Session) -> bool { s.root.ends_with("/${PLAIN}") || s.root.ends_with("/${PLAIN_JA}") }
+pub fn is_japanese(s: hemo.session.Session) -> bool needs { std.sys.Fs } {
+    s.root.ends_with("/demo/contacts-ja") || s.root.ends_with("/${PLAIN_JA}") || (s.text_of("src/log.blood") ?? "").contains("操作ログ")
+}
+pub fn is_bundled(home: str, root: str) -> bool needs { std.sys.Fs } {
+    let real_home = std.sys.Fs.resolve(home) catch { std.sys.IoError { .. } => home.clone() }
+    let real_root = std.sys.Fs.resolve(root) catch { std.sys.IoError { .. } => root.clone() }
+    for base in [home.clone(), real_home] {
+        for r in [root.clone(), real_root.clone()] {
+            if r == std.path.join(base, "demo/contacts")
+                || r == std.path.join(base, "demo/contacts-ja")
+                || r == std.path.join(base, PLAIN)
+                || r == std.path.join(base, PLAIN_JA) { return true }
+        }
+    }
+    false
+}
 
 /// デモの指摘とファイルを開いた状態にする。
 pub fn setup(mut s: hemo.session.Session) needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
@@ -55,63 +80,104 @@ pub fn setup(mut s: hemo.session.Session) needs { std.sys.Fs, std.sys.Clock } fa
 
 /// 収録済みの提案。モデルの応答ではないことを必ず画面に示す。
 pub fn propose(mut s: hemo.session.Session, key: str) needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed } {
+    let ja = is_japanese(s)
+    let files = if ja { FILES_JA } else { FILES }
     let now = s.text_of("src/log.blood") ?? ""
     let original = ""
-    for f in FILES { if f.0 == "src/log.blood" { original = f.1.clone() } }
+    for f in files { if f.0 == "src/log.blood" { original = f.1.clone() } }
     if now.replace("\r\n", "\n") != original { fail hemo.session.Failed { message: "収録済みの提案は、デモの最初の内容にだけ使えます。編集を戻すか、デモを作り直してください" } }
-    let _ = s.propose(
-        key, .Recorded, INSTRUCTION
-        "メールアドレスは先頭 1 文字とドメイン、電話番号は下 4 桁だけを残します。key=value の並びと項目名は変えていません。2 つ目の変更はコメントの言い換えで、修正には不要です。"
-        ["監視の仕組みは、email と phone の値の形式までは検査していないと仮定しています".clone(), "ログ以外の出力先に連絡先が残っていないかは確かめていません".clone()]
-        [hemo.session.NewFile { path: "src/log.blood", text: RECORDED }]
-    )?
+    if ja {
+        let _ = s.propose(
+            key, .Recorded, INSTRUCTION_JA
+            "メールアドレスは先頭 1 文字とドメイン、電話番号は下 4 桁だけを残します。key=value の並びと項目名は変えていません。2 つ目の変更はコメントの言い換えで、修正には不要です。"
+            ["監視の仕組みは、email と phone の値の形式までは検査していないと仮定しています".clone(), "ログ以外の出力先に連絡先が残っていないかは確かめていません".clone()]
+            [hemo.session.NewFile { path: "src/log.blood", text: RECORDED_JA }]
+        )?
+    } else {
+        let _ = s.propose(
+            key, .Recorded, INSTRUCTION
+            "Keeps only the first character and domain of the email address and the last 4 digits of the phone number. The key=value order and field names stay unchanged. The second change only rewords a comment and is unnecessary for the fix."
+            ["Assumes monitoring does not validate the exact value format of email and phone".clone(), "Does not check whether contact details still appear in outputs other than logs".clone()]
+            [hemo.session.NewFile { path: "src/log.blood", text: RECORDED }]
+        )?
+    }
 }
 
 /// 収録済みの要件の案。4 件目は、いまのテストでは確かめられないことを含めて見せる。
-priv fn wishes() -> Vec<hemo.session.Wish> {
-    [
-        hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "メールアドレスは先頭 1 文字とドメイン、電話番号は末尾 4 桁だけを残す", why: "指摘が求める安全な振る舞いです。既存のテストが、合成データの出力全体を比べています。", tests: ["連絡先を伏せて記録する".clone()] }
-        hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "利用者 ID と項目の順序は変えない", why: "監視の仕組みが key=value の並びを読むため、直したときに壊してはいけない振る舞いです。", tests: ["項目の順序と利用者 ID は変えない".clone()] }
-        hemo.session.Wish { symbol: "contacts.log.line", way: .Powers, text: "ログの整形に、新しい権限を加えない", why: "文字列を作るだけの関数なので、ファイルや通信に触れる必要はありません。" }
-        hemo.session.Wish { symbol: "contacts.log.report", way: .Open, text: "日次レポートの全行で連絡先を伏せる", why: "report も line を呼びますが、いまのテストが見ているのは改行の数だけです。" }
-    ]
+priv fn wishes(ja: bool) -> Vec<hemo.session.Wish> {
+    if ja {
+        [
+            hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "メールアドレスは先頭 1 文字とドメイン、電話番号は末尾 4 桁だけを残す", why: "指摘が求める安全な振る舞いです。既存のテストが、合成データの出力全体を比べています。", tests: ["連絡先を伏せて記録する".clone()] }
+            hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "利用者 ID と項目の順序は変えない", why: "監視の仕組みが key=value の並びを読むため、直したときに壊してはいけない振る舞いです。", tests: ["項目の順序と利用者 ID は変えない".clone()] }
+            hemo.session.Wish { symbol: "contacts.log.line", way: .Powers, text: "ログの整形に、新しい権限を加えない", why: "文字列を作るだけの関数なので、ファイルや通信に触れる必要はありません。" }
+            hemo.session.Wish { symbol: "contacts.log.report", way: .Open, text: "日次レポートの全行で連絡先を伏せる", why: "report も line を呼びますが、いまのテストが見ているのは改行の数だけです。" }
+        ]
+    } else {
+        [
+            hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "Keep only the first character and domain of email, and the last 4 digits of phone", why: "This is the safe behavior required by the finding. An existing test compares the full output on synthetic data.", tests: ["masks contacts in log output".clone()] }
+            hemo.session.Wish { symbol: "contacts.log.line", way: .Test, text: "Keep the user ID and field order unchanged", why: "Monitoring parses the key=value field order, so the fix must not break it.", tests: ["keeps field order and user id".clone()] }
+            hemo.session.Wish { symbol: "contacts.log.line", way: .Powers, text: "Do not add new permissions to log formatting", why: "This function only builds a string and should not access files or the network." }
+            hemo.session.Wish { symbol: "contacts.log.report", way: .Open, text: "Mask contacts across all lines of the daily report", why: "report also calls line, but the current test only counts newlines." }
+        ]
+    }
 }
-pub fn suggest(mut s: hemo.session.Session, key: str) -> u64 needs { std.sys.Fs, std.sys.Clock } { s.suggest(key, .Recorded, wishes()) }
+pub fn suggest(mut s: hemo.session.Session, key: str) -> u64 needs { std.sys.Fs, std.sys.Clock } { s.suggest(key, .Recorded, wishes(is_japanese(s))) }
 /// 指摘がないときの、関数 1 つ分の収録済みの案。
 pub fn suggest_for(mut s: hemo.session.Session, symbol: str, path: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
-    let own: Vec<hemo.session.Wish> = [w.clone() for w in wishes() if w.symbol == symbol]
-    for w in mut own { if w.why.starts_with("指摘が求める") { w.why = "合成データの出力全体を、既存のテストが比べています。" } }
+    let ja = is_japanese(s)
+    let own: Vec<hemo.session.Wish> = [w.clone() for w in wishes(ja) if w.symbol == symbol]
+    for w in mut own {
+        if w.why.starts_with("指摘が求める") { w.why = "合成データの出力全体を、既存のテストが比べています。" }
+        else if w.why.starts_with("This is the safe") { w.why = "An existing test compares the full output on synthetic data." }
+    }
     s.suggest("", .Recorded, own, symbol, path)
 }
 pub fn has_wishes(symbol: str) -> bool { symbol == "contacts.log.line" || symbol == "contacts.log.report" }
 
 /// 収録済みのテストがある要件か。利用者が自分で書いた要件でも、同じことを求めていれば使える。
-pub fn has_test(c: hemo.contract.Clause) -> bool { c.symbol == "contacts.log.report" && (c.source is .Recorded || ["伏せ", "mask", "redact"].any({ k => c.text.contains(k) })) }
+pub fn has_test(c: hemo.contract.Clause) -> bool { c.symbol == "contacts.log.report" && (c.source is .Recorded || ["伏せ", "mask", "redact", "Mask", "Redact"].any({ k => c.text.contains(k) })) }
 /// 収録済みの要件に対応する、収録済みのテスト。
 pub fn propose_test(mut s: hemo.session.Session, key: str, id: str) needs { std.sys.Fs, std.sys.Clock } fails { hemo.session.Failed } {
     let ours = if s.clause(id) is .Some(c) { has_test(c) } else { false }
     if !ours { fail hemo.session.Failed { message: "この要件には、収録済みのテストがありません。「設定」で AI を選ぶと、テストの案を作れます" } }
+    let ja = is_japanese(s)
+    let test_src = if ja { REPORT_TEST_JA } else { REPORT_TEST }
     let path = "src/log_tests.blood"
     let old = (s.text_of(path) ?? "").replace("\r\n", "\n")
-    if hemo.verify.test_names(old).contains(hemo.verify.test_names(REPORT_TEST)[0]) { fail hemo.session.Failed { message: "同じ名前のテストがすでにあります" } }
-    let _ = s.propose(
-        key, .Recorded, "日次レポートの全行で連絡先を伏せる"
+    if hemo.verify.test_names(old).contains(hemo.verify.test_names(test_src)[0]) { fail hemo.session.Failed { message: "同じ名前のテストがすでにあります" } }
+    let title = if ja { "日次レポートの全行で連絡先を伏せる" } else { "Mask contacts across all lines of the daily report" }
+    let reason = if ja {
         "2 人分の合成データで日次レポートを作り、すべての行を期待値と比べます。いまのコードは連絡先をそのまま出すため、直すまでは失敗します。"
-        ["改行の数だけを見ている既存のテストは、そのまま残しています".clone()]
-        [hemo.session.NewFile { path: path.clone(), text: "${old.trim_end_view()}\n\n${REPORT_TEST}" }], .Test, id
+    } else {
+        "Builds a daily report from two synthetic entries and compares every line against the expected output. Because the current code writes contacts unmasked, this test fails until fixed."
+    }
+    let notes: Vec<str> = if ja { ["改行の数だけを見ている既存のテストは、そのまま残しています".clone()] } else { ["Keeps the existing test that only counts newlines unchanged".clone()] }
+    let _ = s.propose(
+        key, .Recorded, title, reason, notes
+        [hemo.session.NewFile { path: path.clone(), text: "${old.trim_end_view()}\n\n${test_src}" }], .Test, id
     )?
 }
 
 /// 収録済みの修正案。比べるときは、モデルの案と同じ手順で実際に検査する。
 pub struct Recorded { pub plan: hemo.arena.Plan, pub reason: str, pub assumptions: Vec<str>, pub text: str }
 pub fn candidates(s: hemo.session.Session) -> Vec<Recorded> needs { std.sys.Fs } fails { hemo.session.Failed } {
+    let ja = is_japanese(s)
+    let files = if ja { FILES_JA } else { FILES }
     let now = s.text_of("src/log.blood") ?? ""
     let original = ""
-    for f in FILES { if f.0 == "src/log.blood" { original = f.1.clone() } }
+    for f in files { if f.0 == "src/log.blood" { original = f.1.clone() } }
     if now.replace("\r\n", "\n") != original { fail hemo.session.Failed { message: "収録済みの提案は、デモの最初の内容にだけ使えます。編集を戻すか、デモを作り直してください" } }
-    [
-        Recorded { plan: .Smallest, text: RECORDED, reason: "line の中で、メールアドレスと電話番号を伏せる関数を呼びます。呼び出し側と型は変えません。", assumptions: ["ログ以外の出力先に連絡先が残っていないかは確かめていません".clone()] }
-        Recorded { plan: .Typed, text: TYPED, reason: "伏せ終えた値だけを入れられる型を作り、ログの組み立てはその型しか受け取らないようにします。", assumptions: ["Masked を使わずに文字列を直接作る箇所までは防げません".clone()] }
-        Recorded { plan: .Split, text: SPLIT, reason: "1 行を作る処理と伏せる処理を分け、出来上がった行から連絡先らしい値をまとめて伏せます。", assumptions: ["4 桁以上の数字を含む値は、すべて電話番号とみなしています".clone()] }
-    ]
+    if ja {
+        [
+            Recorded { plan: .Smallest, text: RECORDED_JA, reason: "line の中で、メールアドレスと電話番号を伏せる関数を呼びます。呼び出し側と型は変えません。", assumptions: ["ログ以外の出力先に連絡先が残っていないかは確かめていません".clone()] }
+            Recorded { plan: .Typed, text: TYPED_JA, reason: "伏せ終えた値だけを入れられる型を作り、ログの組み立てはその型しか受け取らないようにします。", assumptions: ["Masked を使わずに文字列を直接作る箇所までは防げません".clone()] }
+            Recorded { plan: .Split, text: SPLIT_JA, reason: "1 行を作る処理と伏せる処理を分け、出来上がった行から連絡先らしい値をまとめて伏せます。", assumptions: ["4 桁以上の数字を含む値は、すべて電話番号とみなしています".clone()] }
+        ]
+    } else {
+        [
+            Recorded { plan: .Smallest, text: RECORDED, reason: "Calls email and phone masking helpers inside line without changing callers or types.", assumptions: ["Does not check whether contact details still appear in outputs other than logs".clone()] }
+            Recorded { plan: .Typed, text: TYPED, reason: "Introduces a Masked type so log formatting only accepts values that have already been masked.", assumptions: ["Cannot prevent code that formats raw strings directly without using Masked".clone()] }
+            Recorded { plan: .Split, text: SPLIT, reason: "Separates formatting from scrubbing and masks contact-like values across the formatted line.", assumptions: ["Treats any value with 4 or more digits as a phone number".clone()] }
+        ]
+    }
 }

@@ -103,7 +103,7 @@ test "新しい権限を求める提案は、人が許すまで動かさない" 
         r.press("tab enter")
         k.serve(mut r)
         assert r.a.held == ["通信"] && k.runs.is_empty() && r.a.trial is .None
-        assert r.sees("通信") && r.click("内容を読んだので試す")
+        assert r.sees("Network") && r.click("I have read it. Try it")
         k.serve(mut r)
         assert k.runs == ["check", "test"] && r.a.trial_result is .Some(_)
     }
@@ -117,7 +117,7 @@ test "自動の作業は、停止、別の指摘への移動、同意の取り�
         r.a.set.engine = .Command
         r.a.set.command = "model"
         r.press("alt+cmd+enter")
-        assert r.a.auto is .None && r.sees("同意が必要")
+        assert r.a.auto is .None && r.sees("Allow it in Settings")
         ready(mut r)
         r.press("alt+cmd+enter cmd+.")
         let k = Fake { model: [TESTS.clone()] }
@@ -141,7 +141,7 @@ test "質問は会話として続き、回答の変更は提案として並ぶ�
         k.serve(mut r)
         assert k.prompts[1].contains("一つ目の質問") && k.prompts[1].contains("伏せていません")
         assert r.sees("こう直せます") && !r.sees("<edit") && r.code() == before
-        assert r.click("この変更を提案にする")
+        assert r.click("Turn these edits into a proposal")
         assert r.code() == before && r.a.s.current(r.a.s.selected) is .Some(_) && r.a.insp is .Proposal
     }
 }

@@ -60,10 +60,34 @@ fn Rig.serve(mut r: Rig, check: str, test_out: str, model: str) -> Vec<str> need
 test "デモは最初の画面で指摘と該当行と期待値を示し、何も実行しない" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let r = rig(1440.0, 900.0)?
-        assert r.sees("ログに利用者の連絡先がそのまま出力される") && r.sees("log.blood:8") && r.sees("修正前を確認")
+        assert r.a.english()
+        assert r.sees("User contact details") && r.sees("log.blood:8") && r.sees("Check before the fix")
         let i = r.a.buf() ?? 99
         assert r.a.s.open[i].doc.sel.range().start.line == 7
         assert r.serve(CHECK_OK, tests(true), "").is_empty()
+    }
+}
+
+test "default language is English and toggling language switches UI and demo" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = rig(1440.0, 900.0)?
+        assert r.a.english() && r.a.s.root.ends_with("/demo/contacts")
+        assert r.sees("Check before the fix") && r.sees("User contact details") && r.sees("日本語")
+        // Switch to Japanese: saves lang=ja and queues Japanese bundled demo.
+        r.a.act(.Language)
+        r.draw()
+        assert !r.a.english() && r.sees("修正前を確認") && r.sees("English")
+        let .Some(ja_dir) = r.a.folder.take() else { assert false; return }
+        assert ja_dir.ends_with("/demo/contacts-ja")
+        let ja = Rig { a: open("/state", .Some(ja_dir), "/tool/blood", "/me", 1440.0, 900.0)?, f: hemostat.gfx.frame(1440.0, 900.0, hemostat.gfx.Metrics {}) }
+        ja.draw()
+        assert !ja.a.english() && ja.sees("ログに利用者の連絡先がそのまま出力される") && ja.sees("修正前を確認")
+        // Switch back to English: saves lang=en and queues English bundled demo.
+        ja.a.act(.Language)
+        ja.draw()
+        assert ja.a.english() && ja.sees("Check before the fix")
+        let .Some(en_dir) = ja.a.folder.take() else { assert false; return }
+        assert en_dir.ends_with("/demo/contacts")
     }
 }
 
@@ -73,22 +97,22 @@ test "指摘から書き出しまで、キーだけで進む" {
         let key = r.a.s.selected.clone()
         r.press("cmd+enter")
         assert r.serve(CHECK_OK, tests(false), "") == ["check", "test"]
-        assert r.sees("テスト 1 / 2 件合格") && r.sees("期待値")
+        assert r.sees("1 / 2 tests passed") && r.sees("Expected")
         r.press("cmd+k")
-        assert r.sees("収録済み")
+        assert r.sees("recorded")
         r.press("enter")
         // 提案しただけではコードを変えない。
         assert !r.code().contains("mask_email")
         assert r.serve(CHECK_OK, tests(true), "") == ["check", "test"]
-        assert r.sees("事前確認") && r.a.s.status(key) != .Confirmed
+        assert r.sees("Trial run") && r.a.s.status(key) != .Confirmed
         r.press("cmd+y cmd+n cmd+y")
-        assert r.code().contains("mask_email(e.email)") && r.code().contains("1 日分の記録")
+        assert r.code().contains("mask_email(e.email)") && r.code().contains("single day's log")
         // 検証の前は、確認済みにできない。
         r.press("cmd+shift+enter")
         assert r.a.s.status(key) != .Confirmed
         r.press("cmd+enter")
         let _ = r.serve(CHECK_OK, tests(true), "")
-        assert r.sees("テスト 2 / 2 件合格")
+        assert r.sees("2 / 2 tests passed")
         assert r.a.s.status(key) != .Confirmed
         r.press("cmd+shift+enter")
         assert r.a.s.status(key) is .Confirmed
@@ -96,14 +120,14 @@ test "指摘から書き出しまで、キーだけで進む" {
         assert std.sys.Fs.list("${r.a.s.root}/hemostat-reports")?.len() == 2
         // 別の画面から戻っても対応が崩れない。
         r.press("cmd+2 cmd+6 cmd+1 cmd+5 cmd+0")
-        assert r.a.s.selected == key && r.sees("テスト 2 / 2 件合格")
+        assert r.a.s.selected == key && r.sees("2 / 2 tests passed")
         // 編集すれば「要再確認」に変わる。
         r.press("cmd+up")
         r.typed("x")
         std.sys.Clock.Test.advance(std.time.millis(2000))
         let _ = r.a.tick(std.sys.Clock.now() / 1000000)
         r.draw()
-        assert r.a.s.status(key) is .Recheck && r.sees("要再確認")
+        assert r.a.s.status(key) is .Recheck && r.sees("Recheck")
         r.press("alt+cmd+z")
         assert !r.code().contains("mask_email") && r.code().starts_with("x")
     }
@@ -119,7 +143,7 @@ test "再起動しても、判断と検証と選択が残る" {
         r.a.persist()
         let q = rig(1440.0, 900.0)?
         assert q.code() == code && q.a.s.selected == r.a.s.selected
-        assert q.sees("テスト 1 / 2 件合格")
+        assert q.sees("1 / 2 tests passed")
         assert q.a.hunk_state((0, 0)) == .Some(.Accepted) && q.a.hunk_state((0, 1)) == .Some(.Pending)
     }
 }
@@ -131,7 +155,7 @@ test "型検査の失敗、停止、異常終了、壊れた出力を合格に�
             let r = rig(1440.0, 900.0)?
             r.press("cmd+enter")
             let _ = r.serve(o.0, o.1, "")
-            assert !r.sees("件合格") || !r.sees("✓ テスト")
+            assert !r.sees("2 / 2 tests passed")
             r.press("cmd+shift+enter")
             assert !(r.a.s.status(r.a.s.selected) is .Confirmed)
         }
@@ -229,9 +253,9 @@ test "Blood がなければ、何も実行せず、入れ方を伝える。コ�
         let r = rig(1440.0, 900.0)?
         r.a = open("/state", .None, "", "/me", 1440.0, 900.0)?
         r.draw()
-        assert r.sees("ログに利用者の連絡先がそのまま出力される") && r.code().contains("pub fn line")
+        assert r.sees("User contact details") && r.code().contains("pub fn line")
         r.press("cmd+enter")
-        assert r.sees("Blood v0.0.27 が見つかりません") && r.sees("開き直してください")
+        assert r.sees("Blood v0.0.27 was not found") && r.sees("reopen Hemostat")
         assert r.a.job is .None && !r.a.out.any({ e => e is .Run { .. } })
     }
 }
@@ -277,20 +301,20 @@ test "指摘から書き出しまで、画面のボタンだけで進む" {
         provide { std.sys.MemFs, std.sys.Clock.Test } {
             let r = rig(w, 900.0)?
             // まだ使えない操作は押せない。
-            assert !r.click("修正後を検証") && !r.click("確認済みにする") && !r.click("保存")
-            assert r.click("修正前を確認")
+            assert !r.click("Verify the fix") && !r.click("Mark as confirmed") && !r.click("Save")
+            assert r.click("Check before the fix")
             let _ = r.serve(CHECK_OK, tests(false), "")
             // 右の欄にも同じ名前のボタンがあり得るが、先に見つかるのはツールバー。
-            assert r.click("提案を作る") && r.a.modal is .Prompt
+            assert r.click("Propose") && r.a.modal is .Prompt
             let send = r.f.hits.find_index({ h => h.key == "modal/send" }) ?? 0
             r.a.press(r.f, send)
             r.draw()
             let _ = r.serve(CHECK_OK, tests(true), "")
-            for _ in 0u64..3u64 { assert r.click("採用") }
-            assert r.click("修正後を検証")
+            for _ in 0u64..3u64 { assert r.click("Accept") }
+            assert r.click("Verify the fix")
             let _ = r.serve(CHECK_OK, tests(true), "")
-            assert r.click("確認済みにする") && r.a.s.status(r.a.s.selected) is .Confirmed
-            assert r.click("記録を書き出す") && r.click("保存") && !r.click("保存")
+            assert r.click("Mark as confirmed") && r.a.s.status(r.a.s.selected) is .Confirmed
+            assert r.click("Export the record") && r.click("Save") && !r.click("Save")
             // 画面の文言は、キーを知らなくても読める。
             assert !r.f.words().contains("⌘")
         }
@@ -300,21 +324,21 @@ test "指摘から書き出しまで、画面のボタンだけで進む" {
 test "指摘から書き出しまで、メニューバーだけで進む" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let r = rig(1440.0, 900.0)?
-        assert !r.menu("修正後を検証") && !r.menu("この変更を採用") && !r.menu("保存")
-        assert r.menu("修正前を確認")
+        assert !r.menu("Verify the fix") && !r.menu("Accept this change") && !r.menu("Save")
+        assert r.menu("Check before the fix")
         let _ = r.serve(CHECK_OK, tests(false), "")
-        assert r.menu("提案を作る")
+        assert r.menu("Propose")
         r.press("enter")
         let _ = r.serve(CHECK_OK, tests(true), "")
-        assert r.menu("この変更を採用") && r.menu("この変更を却下") && r.menu("この変更を採用")
-        assert r.menu("修正後を検証")
+        assert r.menu("Accept this change") && r.menu("Reject this change") && r.menu("Accept this change")
+        assert r.menu("Verify the fix")
         let _ = r.serve(CHECK_OK, tests(true), "")
-        assert r.menu("確認済みにする") && r.a.s.status(r.a.s.selected) is .Confirmed
-        assert r.menu("記録を書き出す（Markdown と JSON）") && r.menu("保存")
+        assert r.menu("Mark as confirmed") && r.a.s.status(r.a.s.selected) is .Confirmed
+        assert r.menu("Export the record (Markdown and JSON)") && r.menu("Save")
         // 入力欄を開いたままでも、別の操作へ移れる。
-        assert r.menu("操作を探す") && r.menu("設定") && r.a.modal is .Settings
-        assert r.menu("左の欄") && r.a.modal is .None && !r.a.side_open
-        assert r.menu("フォルダを開く")
+        assert r.menu("Find a command") && r.menu("Settings") && r.a.modal is .Settings
+        assert r.menu("Left Pane") && r.a.modal is .None && !r.a.side_open
+        assert r.menu("Open a folder")
         assert r.a.out.any({ e => e is .Pick { import: false } })
     }
 }
@@ -336,7 +360,7 @@ test "操作一覧の操作は、すべてメニューバーにもあり、キ�
         for c in commands() {
             if !c.key.is_empty() { keyed += 1 }
             // 消去は確認の要る操作なので、設定の画面だけに置く。
-            let name = match c.act { .Purge => "設定", .ToggleSide => "左の欄", .ToggleInsp => "右の欄", .ToggleBottom => "下の欄", _ => c.name.clone() }
+            let name = r.a.word(match c.act { .Purge => "設定", .ToggleSide => "左の欄", .ToggleInsp => "右の欄", .ToggleBottom => "下の欄", _ => c.name.clone() })
             if !labels.contains(name) { missing.push(name) }
         }
         assert std.text.join(missing, " ") == ""
@@ -401,11 +425,11 @@ test "読み上げソフトに、押せる場所の名前と本文を渡し、�
         r.press("esc cmd+3")
         let items = hemostat.access.items(r.a, r.f)
         assert items.any({ i => i.role is .Field && i.value.contains("pub fn line") && i.label.contains("src/log.blood") })
-        assert items.any({ i => i.role is .Text && i.label.contains("テストが求める結果") })
+        assert items.any({ i => i.role is .Text && i.label.contains("What the tests expect") })
     }
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let r = rig(1440.0, 900.0)?
-        let n = r.f.hits.find_index({ h => h.label == "修正前を確認" }) ?? 9999
+        let n = r.f.hits.find_index({ h => h.label == "Check before the fix" }) ?? 9999
         r.a.press(r.f, n)
         assert r.serve(CHECK_OK, tests(false), "") == ["check", "test"]
     }
@@ -448,7 +472,7 @@ test "語の上で止まると型と説明が出て、離れるか入力する�
         r.press("shift+cmd+b")
         let .Some(k) = said(r.a, "hover") else { assert false; return }
         answer(mut r, "{\"jsonrpc\":\"2.0\",\"id\":${k},\"result\":null}")
-        assert r.sees("表示できる型や説明がありません")
+        assert r.sees("No type or docs to show here")
     }
 }
 

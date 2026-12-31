@@ -4,10 +4,9 @@ root=$(cd "$(dirname "$0")/../.." && pwd -P)
 app=${1:-$root/.build/hemostat}
 home=$(mktemp -d)
 cat > "$home/demo.txt" <<'T'
-lang ja
 key cmd+enter
 wait
-expect テスト 2 / 3 件合格
+expect 2 / 3 tests passed
 key cmd+k
 key enter
 wait
@@ -16,10 +15,10 @@ key cmd+n
 key cmd+y
 key cmd+enter
 wait
-expect テスト 3 / 3 件合格
+expect 3 / 3 tests passed
 key cmd+shift+enter
 key cmd+e
-expect 確認済み
+expect Confirmed
 T
 rule='(version 1)(allow default)(deny network* (remote ip) (with send-signal SIGKILL))'
 # 遮断そのものが働いていることを先に確かめる。

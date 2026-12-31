@@ -32,10 +32,10 @@ def one(case, out, base):
     s = f"lang {lang}\ntheme {theme}\nsize {w} {h}\nwait\n"
     s += step("menu " + ("外部の報告がないデモを開く" if ja else "Open the demo without an outside report") + f";wait;lang {lang};theme {theme};size {w} {h}")
     s += step(f"menu {pick};text log.line;key enter")
-    s += step(nxt + ";text メールと電話番号を伏せる;key enter")
-    s += step("click ~" + ("結び付ける" if ja else "Link") + " 連絡先を伏せて記録する")
+    s += step(nxt + ";text " + ("メールと電話番号を伏せる" if ja else "Mask email and phone") + ";key enter")
+    s += step("click ~" + ("結び付ける 連絡先を伏せて記録する" if ja else "Link masks contacts in log output"))
     s += step(nxt)
-    s += step(f"menu {pick};text log.report;key enter;" + nxt + ";text 全行で連絡先を伏せる;key enter")
+    s += step(f"menu {pick};text log.report;key enter;" + nxt + ";text " + ("全行で連絡先を伏せる" if ja else "Mask contacts across all lines") + ";key enter")
     s += step("key shift+cmd+r")
     s += step(nxt)
     s += step("key cmd+0;key shift+cmd+y")
@@ -166,7 +166,9 @@ def commands(home):
     (run / "run.json").write_text('{"status":"stopped"}')
     (run / "vulnerabilities.json").write_text("[]")
     code, got, _ = tool(home, "--verify", "--trust")
-    want(code == 0 and got["counts"]["kept"] == 2 and len(got["outside"]) == 1 and got["outside"][0]["finish"] == "途中で終了", "中断した外部の診断を別に示す", (code, got))
+    want(code == 0 and got["counts"]["kept"] == 2 and len(got["outside"]) == 1 and got["outside"][0]["finish"] == "Ended early", "中断した外部の診断を別に示す (en)", (code, got))
+    code_ja, got_ja, _ = tool(home, "--verify", "--trust", "--lang", "ja")
+    want(code_ja == 0 and len(got_ja["outside"]) == 1 and got_ja["outside"][0]["finish"] == "途中で終了", "中断した外部の診断を別に示す (ja)", (code_ja, got_ja))
     shutil.rmtree(root / "strix_runs")
     return out
 

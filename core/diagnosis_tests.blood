@@ -342,12 +342,12 @@ test "外部の報告がなくても、書いた要件の違反が指摘にな�
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let s = plain()?
         assert s.findings.is_empty() && s.runs.is_empty() && s.exam.rows.is_empty() && s.exam.scope.functions == 3
-        let id = s.write_clause("", "contacts.log.line", "メールと電話番号を伏せる", "src/log.blood")?
-        s.tie(id, "src/log_tests.blood", "連絡先を伏せて記録する", true)?
-        let rep = s.write_clause("", "contacts.log.report", "全行で連絡先を伏せる", "src/log.blood")?
+        let id = s.write_clause("", "contacts.log.line", "Mask email and phone", "src/log.blood")?
+        s.tie(id, "src/log_tests.blood", "masks contacts in log output", true)?
+        let rep = s.write_clause("", "contacts.log.report", "Mask contacts across all lines", "src/log.blood")?
         assert states(s.exam) == "OU"
         let p = s.prepare("", .Contract)?
-        let bad = real(s, ["連絡先を伏せて記録する"])
+        let bad = real(s, ["masks contacts in log output"])
         s.record(p, bad)
         assert states(s.exam) == "VO"
         let one = s.absorb()
@@ -356,7 +356,7 @@ test "外部の報告がなくても、書いた要件の違反が指摘にな�
         assert s.born(key) == [id.clone()]
         // 確かめ直しても、指摘は増えない。
         let p2 = s.prepare("", .Contract)?
-        let again = real(s, ["連絡先を伏せて記録する"])
+        let again = real(s, ["masks contacts in log output"])
         s.record(p2, again)
         let two = s.absorb()
         assert two.added == 0 && two.same == 1 && s.findings.len() == 1 && s.runs.len() == 1
@@ -388,8 +388,8 @@ test "外部の報告がなくても、書いた要件の違反が指摘にな�
 test "実行している間に編集すると、結果は履歴に残るだけで、いまの判定にはならない" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let s = plain()?
-        let id = s.write_clause("", "contacts.log.line", "伏せる", "src/log.blood")?
-        s.tie(id, "src/log_tests.blood", "連絡先を伏せて記録する", true)?
+        let id = s.write_clause("", "contacts.log.line", "Mask contacts", "src/log.blood")?
+        s.tie(id, "src/log_tests.blood", "masks contacts in log output", true)?
         let p = s.prepare("", .Contract)?
         assert s.exam.edition.unsaved.is_empty()
         write(mut s, "src/log.blood", "action=", "act=")?

@@ -13,7 +13,7 @@ test "質問欄の @ でファイルを選んで添えられ、渡すものは�
         assert !r.sees("\u{E000}")
         r.press("enter")
         assert r.a.ask.text() == "これは @package.blood " && r.a.mentions().is_empty() && r.a.talk is .None
-        assert r.sees("添えるファイル") && r.a.extra().contains("package.blood")
+        assert r.sees("Also sent:") && r.a.extra().contains("package.blood")
         r.typed("と関係しますか")
         r.press("enter")
         let .Some(k) = r.a.talk else { assert false; return }

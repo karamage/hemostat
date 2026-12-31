@@ -326,6 +326,13 @@ fn status(mut f: hemostat.gfx.Frame<hemostat.app.Do>, a: hemostat.app.App, t: he
     let _ = f.text(ex - nw, y, h, net, 11.0, .Medium, if sent { t.report } else { t.good })
     f.hit(r, .Settings, "top/net", "送信の設定")
     ex -= nw + 20.0
+    let lang = if a.english() { "日本語" } else { "English" }
+    let lw = f.m.width(lang, 11.0, .Regular)
+    let lr = r4(ex - lw - 6.0, y + 2.0, lw + 12.0, h - 4.0)
+    if over(f, a) { f.round(lr, t.hover, 4.0) }
+    let _ = f.text(ex - lw, y, h, lang, 11.0, .Regular, t.soft)
+    f.hit(lr, .Language, "top/lang", "英語で表示する（English）")
+    ex -= lw + 16.0
     if a.buf() is .Some(i) {
         let c = a.s.open[i].doc.sel.caret
         let col = std.text.str_width(a.s.open[i].doc.line(c.line)[0..c.col]) + 1

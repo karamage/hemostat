@@ -4,14 +4,14 @@ fn sample() -> Entry {
     Entry { action: "login", user: "u-1042", email: "hanako@example.test", phone: "090-0000-0199" }
 }
 
-test "連絡先を伏せて記録する" {
+test "masks contacts in log output" {
     assert line(sample()) == "action=login user=u-1042 email=h***@example.test phone=***-****-0199"
 }
 
-test "項目の順序と利用者 ID は変えない" {
+test "keeps field order and user id" {
     assert line(sample()).starts_with("action=login user=u-1042 email=")
 }
 
-test "1 件ごとに改行する" {
+test "adds a newline per entry" {
     assert std.text.count(report([sample(), sample()]), "\n") == 2
 }

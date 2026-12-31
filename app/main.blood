@@ -15,7 +15,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
             "--version" => { say("Hemostat ${VERSION}\n"); return 0 }
             "--script" => { o.script = std.sys.Env.arg(i) ?? ""; i += 1 }
             "--bench" => { o.bench = std.sys.Env.arg(i) ?? ""; i += 1 }
-            _ => { if s.starts_with("-") { std.sys.Stdio.eprintln("使い方: hemostat [フォルダ]"); return 2 }; o.dir = .Some(s.clone()) }
+            _ => { if s.starts_with("-") { std.sys.Stdio.eprintln("usage: hemostat [folder]"); return 2 }; o.dir = .Some(s.clone()) }
         }
     }
     provide { ui.WindowHost, ui.desktop.Host.Live, hemostat.menu.Bar } { run(o) }
@@ -55,14 +55,6 @@ fn find_blood(me: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process }
     for p in list { if hemo.paths.exists(p) && right_version(p) { return p.clone() } }
     ""
 }
-/// この Mac の優先言語に日本語があれば日本語、なければ英語で表示する。設定からいつでも変えられる。
-fn system_language() -> str needs { std.sys.Process } {
-    let c = std.sys.command("/usr/bin/defaults")
-    for x in ["read", "-g", "AppleLanguages"] { std.sys.arg(mut c, x) }
-    std.sys.timeout(mut c, 2000000000)
-    let o = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => { return "ja" } }
-    if o.stdout.is_empty() || o.stdout.contains("ja") || o.stdout.contains("-JP") { "ja" } else { "en" }
-}
 fn right_version(p: str) -> bool needs { std.sys.Process } {
     let c = std.sys.command(p)
     std.sys.arg(mut c, "-V")
@@ -78,7 +70,7 @@ fn run(o: Start) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.C
     let blood = find_blood(me)
     let headless = !o.script.is_empty() || !o.bench.is_empty()
     let app = hemostat.app.open(where, o.dir, blood, me, o.w, o.h) catch { hemo.session.Failed { message } => { std.sys.Stdio.eprintln(message); return 1 } }
-    if app.set.lang.is_empty() { app.set.lang = system_language() }
+    if app.set.lang.is_empty() { app.set.lang = "en" }
     let mode = if headless { ui.SurfaceMode.Headless {} } else { ui.SurfaceMode.Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 900.0, min_h_pt: 560.0 } }
     let sh = ui.Window.open(o.w, o.h, "Hemostat", if app.set.dark { .Dark } else { .Light }, mode)
     let m = hemostat.gfx.measure(mut sh)
@@ -340,7 +332,7 @@ fn Loop.script(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, path: st
                 if !h.1 { std.sys.Stdio.eprintln("${n}: メニューで選べません: ${arg}"); return 1 }
                 if menu.take(h.0) is .Some(d) { k.app.invoke(d) }
             }
-            "lang" => { k.app.set.lang = arg.clone() }
+            "lang" => { k.app.set.lang = arg.clone(); k.app.save_settings(); k.app.sync_demo_lang() }
             "theme" => { if k.app.set.dark != (arg == "dark") { k.app.act(.Theme) } }
             "click" => {
                 // `~` を付けると、読み上げの名前に含まれる語で選ぶ。`|` で区切ると、いま押せるほうを選ぶ。

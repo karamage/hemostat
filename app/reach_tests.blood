@@ -15,12 +15,12 @@ fn Rig.callers(mut r: Rig, body: str, code: u8) -> u64 needs { std.sys.Fs, std.s
 test "指摘を選ぶと、含む関数と呼び出し元が出る。分からないときは、なしと言わない" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let r = rig(1440.0, 900.0)?
-        assert r.sees("contacts.log.line") && r.sees("呼び出し元を調べています")
+        assert r.sees("contacts.log.line") && r.sees("Looking up callers")
         assert r.callers(CALLERS, 0) == 1
-        assert r.sees("呼び出し元 1・届くテスト 1") && r.sees("contacts.log.report")
+        assert r.sees("Callers 1 · Tests that reach it 1") && r.sees("contacts.log.report")
         r.a.go_finding(r.a.s.selected.clone())
         assert r.callers("", 1) == 1
-        assert r.sees("呼び出し元を調べられませんでした") && !r.sees("呼び出し元 0")
+        assert r.sees("Could not look up callers") && !r.sees("0 callers")
         r.a.s.trusted = false
         r.a.go_finding(r.a.s.selected.clone())
         assert r.callers(CALLERS, 0) == 0
@@ -41,11 +41,11 @@ test "権限の一覧に、触れる先ごとの関数が並び、押すとそ�
         r.draw()
         assert r.a.s.findings.len() == 1 && r.sees("Sends too much") && r.sees("r.sarif")
         r.press("cmd+7")
-        assert r.sees("関数 2 個のうち 1 個は") && r.sees("通信") && r.sees("w.send") && r.sees("指摘 1") && !r.sees("w.pure")
+        assert r.sees("Of 2 functions, 1 do not touch the OS") && r.sees("Network") && r.sees("w.send") && r.sees("findings 1") && !r.sees("w.pure")
         assert r.click("w.send std.sys.Net")
         assert r.a.s.open[r.a.buf() ?? 9].doc.sel.caret.line == 4
         r.a.import_from("/w/src")
         r.draw()
-        assert r.sees("診断結果が見つかりません")
+        assert r.sees("No results found")
     }
 }

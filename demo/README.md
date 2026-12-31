@@ -1,4 +1,6 @@
-# contacts（Hemostat の同梱デモ）
+# contacts (Hemostat bundled demo)
 
-操作ログに利用者の連絡先がそのまま残る、架空の Blood プロジェクトです。
-人物、メールアドレス、電話番号はすべて合成データで、`example.test` は実在しないドメインです。
+[English](README.md) | [日本語](../demo-ja/README.md)
+
+A fictional Blood project whose activity logs write user contact details unmasked.
+All people, email addresses, and phone numbers are synthetic data, and `example.test` is a non-existent domain.

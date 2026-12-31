@@ -36,7 +36,7 @@ test "指摘から生まれた要件が、直した後も残り、関わるコ�
 
         // 直す前。結び付けたテストの失敗は「破れている」で、違反を捉えられる裏付けにもなる。
         let p = s.prepare(key, .Before)?
-        let before = result(s, ["連絡先を伏せて記録する"])
+        let before = result(s, ["masks contacts in log output"])
         s.record(p, before)
         assert state(s, 0) is .Broken && state(s, 1) is .Held && state(s, 2) is .Held && state(s, 3) is .Open
 
@@ -44,10 +44,10 @@ test "指摘から生まれた要件が、直した後も残り、関わるコ�
         let last = s.clauses[3].id.clone()
         hemo.demo.propose_test(mut s, key, last)?
         assert s.act(key, 0, 0, .Accept)?
-        assert s.clauses[3].way is .Test && s.clauses[3].tests[0].name == "日次レポートの全行で連絡先を伏せる"
+        assert s.clauses[3].way is .Test && s.clauses[3].tests[0].name == "masks contacts across all lines of the daily report"
         assert state(s, 3) is .Unrun
         let p1 = s.prepare(key, .Before)?
-        let b2 = result(s, ["連絡先を伏せて記録する", "日次レポートの全行で連絡先を伏せる"])
+        let b2 = result(s, ["masks contacts in log output", "masks contacts across all lines of the daily report"])
         s.record(p1, b2)
         assert state(s, 3) is .Broken
 
@@ -95,7 +95,7 @@ test "権限を増やさない要件は、宣言でも provide でも、増え�
         edit(mut s, "pub fn line(e: Entry) -> str {", "pub fn line(e: Entry) -> str needs { std.sys.Fs } {")
         assert s.stands(id).status is .Broken && s.stands(id).gained == ["std.sys.Fs"]
         edit(mut s, " needs { std.sys.Fs } {", " {\n    note()")
-        edit(mut s, "/// 1 日分", "fn note() { provide { std.sys.Host } { } }\n/// 1 日分")
+        edit(mut s, "/// Combine entries", "fn note() { provide { std.sys.Host } { } }\n/// Combine entries")
         assert s.stands(id).status is .Broken && s.stands(id).gained == ["OS の機能すべて"]
         edit(mut s, "pub fn line(", "pub fn row(")
         assert s.stands(id).status is .Lost
@@ -113,7 +113,7 @@ test "実行されなかったテストと、対象を呼ばないテストは�
         s.adopt_clause(id)?
         let p = s.prepare("", .Contract)?
         let r = result(s, [])
-        for c in mut r.cases { if c.name.starts_with("項目の順序") { c.outcome = .NotRun } }
+        for c in mut r.cases { if c.name.starts_with("keeps field order") { c.outcome = .NotRun } }
         s.record(p, r)
         assert s.stands(id).status is .Unrun && s.works.all { w => !w.key.is_empty() }
         let q = s.prepare("", .Contract)?
@@ -124,7 +124,7 @@ test "実行されなかったテストと、対象を呼ばないテストは�
         // report の要件に、line しか呼ばないテストを結び付けても、確かめたことにしない。
         let rep = (s.drafts.find_index { d => d.symbol == "contacts.log.report" }) ?? 0
         let rid = s.drafts[rep].id.clone()
-        s.tie(rid, "src/log_tests.blood", "連絡先を伏せて記録する", true)?
+        s.tie(rid, "src/log_tests.blood", "masks contacts in log output", true)?
         assert s.stands(rid).status is .Open && s.stands(rid).why.contains("呼んでいません")
     }
 }

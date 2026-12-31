@@ -1,0 +1,38 @@
+/// 操作ログの 1 行を作る。
+namespace contacts.log
+
+pub struct Entry { action: str, user: str, email: str, phone: str }
+
+/// 伏せ終えた値。この型でしかログに書けないので、伏せ忘れは型検査で見つかる。
+pub struct Masked { priv shown: str }
+
+pub fn Masked.email(s: str) -> Masked {
+    let at = s.find("@") ?? 0
+    if at == 0 { return Masked { shown: "***" } }
+    let first = std.text.next_grapheme(s, 0)
+    Masked { shown: "${s[0..first]}***${s[at..s.len()]}" }
+}
+
+pub fn Masked.phone(s: str) -> Masked {
+    let digits = ""
+    for i in 0..s.len() { if std.text.is_ascii_digit(s.byte(i)) { digits.push_byte(s.byte(i)) } }
+    if digits.len() < 8 { return Masked { shown: "***" } }
+    Masked { shown: "***-****-${digits[digits.len() - 4..digits.len()]}" }
+}
+
+/// 監視の仕組みが `key=value` の並びを読むため、項目の順序と名前は変えない。
+pub fn line(e: Entry) -> str { format(e.action, e.user, Masked.email(e.email), Masked.phone(e.phone)) }
+
+priv fn format(action: str, user: str, email: Masked, phone: Masked) -> str {
+    "action=${action} user=${user} email=${email.shown} phone=${phone.shown}"
+}
+
+/// 1 日分の記録をまとめる。
+pub fn report(entries: Vec<Entry>) -> str {
+    let out = ""
+    for e in entries {
+        out.push(line(e))
+        out.push("\n")
+    }
+    out
+}
