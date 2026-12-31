@@ -8,6 +8,8 @@ Hemostat が AI penetration testing の工程で担当するのは、診断済�
 
 現在の機能と操作手順は [README](../README.md)、初版の設計方針は [Hemostat 開発計画](hemostat.md) を参照。
 
+次の開発では、外部レポートがないプロジェクトでも診断を始められるようにする。Strix v1.8.1 の調査結果、Blood で実装する範囲、受け入れ条件は [IDE 内セキュリティ診断の実装計画](blood-security-diagnosis.md) にまとめた。
+
 ## 同梱デモで見る完成イメージ
 
 [contacts](../demo/README.md) には「操作ログに連絡先がそのまま残る」という指摘がある。修正後に利用者が日次レポートを編集したとき、IDE はどこまで確認できているかを次のように示す。
