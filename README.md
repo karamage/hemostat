@@ -100,7 +100,20 @@ Hemostat is a tool for fixing your own code or code you have permission to modif
 
 The macOS and Command Line Tools versions are required by Blood v0.0.27.
 
-### Install and launch
+### Download the app
+
+1. Download [**Hemostat.dmg**](https://github.com/karamage/hemostat/releases/latest/download/Hemostat.dmg), open it, and drag Hemostat to Applications. It is signed with a Developer ID and notarized by Apple.
+2. Install Blood v0.0.27, which Hemostat uses to run attacks and tests:
+
+```sh
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.27 --no-default
+```
+
+`--no-default` adds v0.0.27 under `~/.blood/toolchains/` and leaves any Blood version you already use as the default.
+
+If Hemostat was open while you installed Blood, reopen it.
+
+### Build from source
 
 Run from this repository folder:
 
@@ -579,7 +592,7 @@ You can override the state directory with `HEMOSTAT_HOME`.
 
 | Symptom | Fix |
 |---|---|
-| "Blood v0.0.27 was not found" | Run `scripts/setup.sh` and reopen Hemostat. Also check [How Blood is located](#how-blood-is-located) |
+| "Blood v0.0.27 was not found" | Install it as in [Getting started](#getting-started) and reopen Hemostat. Also check [How Blood is located](#how-blood-is-located) |
 | "No package.blood found..." | Open a folder containing `package.blood` or `workspace.blood` |
 | "Recorded proposals only work on the initial demo..." | Choose **File → Recreate the demo from scratch** |
 | "No results found" | For Strix, select the folder containing `run.json` and `vulnerabilities.json` |
@@ -604,7 +617,10 @@ Even without Blood installed, you can still read code and findings.
 
 ### Distributing to other Macs
 
-`dist/Hemostat.app` is ad-hoc signed for local use and is not notarized by Apple, so it is not ready for redistribution.
+Use the DMG from [Releases](https://github.com/karamage/hemostat/releases).
+The `dist/Hemostat.app` that `scripts/package.sh` builds is ad-hoc signed for local use and is not notarized by Apple.
+
+With a Developer ID certificate and a saved notarytool profile, `NOTARY_PROFILE=name scripts/release.sh` builds a signed and notarized `dist/Hemostat-VERSION.dmg`.
 
 ## FAQ
 

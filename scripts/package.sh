@@ -1,5 +1,6 @@
 #!/bin/sh
 # dist/Hemostat.app を作る。Blood は同梱しない。検証とコードの解析には、scripts/setup.sh などで入れた v0.0.27 を使う。
+# SIGN_IDENTITY に Developer ID の証明書を渡すと、公証に出せる署名を付ける。配布物は scripts/release.sh で作る。
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd -P); cd "$root"
 tc=.toolchain/blood-0.0.27
@@ -19,7 +20,7 @@ cat > "$app/Contents/Info.plist" <<P
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>Hemostat</string>
 <key>CFBundleDisplayName</key><string>Hemostat</string>
-<key>CFBundleIdentifier</key><string>local.hemostat.app</string>
+<key>CFBundleIdentifier</key><string>io.github.karamage.Hemostat</string>
 <key>CFBundleExecutable</key><string>Hemostat</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -33,7 +34,12 @@ cat > "$app/Contents/Info.plist" <<P
 </dict></plist>
 P
 plutil -lint "$app/Contents/Info.plist" >/dev/null
-# 配布用の署名はしない。このマシンで動かすための ad-hoc 署名だけを付ける。
-codesign --force --sign - "$app" 2>/dev/null
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  # 公証には Hardened Runtime と、Apple の時刻印が要る。
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$app"
+else
+  # 指定がなければ、このマシンで動かすための ad-hoc 署名だけを付ける。
+  codesign --force --sign - "$app" 2>/dev/null
+fi
 codesign --verify --strict "$app"
 echo "ok: $app ($(du -sh "$app" | cut -f1))"

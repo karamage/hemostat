@@ -14,7 +14,7 @@ fn App.compare(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
     if a.s.selected.is_empty() { a.say("直す指摘を選んでください", .Info); return }
     if a.talk is .Some(_) { a.say("前の依頼を処理しています。「停止」で止められます", .Info); return }
     if !a.s.trusted { a.open_modal(.Trust); return }
-    if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。scripts/setup.sh で導入してから、Hemostat を開き直してください", .Bad); return }
+    if a.blood.is_empty() { a.say("Blood v0.0.27 が見つかりません。README の手順で導入してから、Hemostat を開き直してください", .Bad); return }
     let key = a.s.selected.clone()
     if a.set.engine is .Off {
         if !a.demo_ready() { a.say("修正案を比べるには AI の設定が必要です。「設定」で選べます", .Info); return }
