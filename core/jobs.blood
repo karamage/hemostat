@@ -1,5 +1,5 @@
 /// 子プロセスを、画面を止めずに動かす。スレッドは使わず、画面の合間に少しずつ読み書きする。
-namespace hemostat.jobs
+namespace hemo.jobs
 
 pub struct Job {
     id: u64

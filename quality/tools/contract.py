@@ -40,7 +40,7 @@ def one(case, out, base):
     s += step("record", "key alt+cmd+s;wait;key cmd+e")
     f = base / f"{name}.txt"
     f.write_text(s)
-    r = subprocess.run([APP, "--script", str(f)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=170)
+    r = subprocess.run([APP, "--at-code", "--script", str(f)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=170)
     bad = [] if r.returncode == 0 else ["\n".join(r.stderr.strip().split("\n")[:2])]
     rows = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
     if os.environ.get("SHOW"):

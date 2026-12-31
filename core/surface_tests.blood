@@ -1,0 +1,46 @@
+namespace hemo.surface
+
+const SRC: str = """
+namespace shop.files
+
+pub struct Req { user: str, name: str }
+
+/// 入口
+pub fn download(root: str, r: Req) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    read_one(place(root, r.name))?
+}
+fn place(root: str, name: str) -> str { "$${root}/$${name}" }
+fn read_one(p: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text(p)? }
+pub fn find(q: str) -> str { "SELECT * FROM items WHERE name = '$${q}'" }
+pub fn page(q: str) -> str { "<p>$${q}</p>" }
+pub fn is_admin(role: str) -> bool { role != "guest" }
+pub fn tail(s: str, n: u64) -> str { s[s.len() - n..s.len()].clone() }
+fn unused(a: Vec<Map<str, u64>>, b: u64) -> u64 { b }
+"""
+fn made(src: str) -> Chart { let s = src.replace("$$", "$"); chart(hemo.scope.index([hemo.scope.read("src/a.blood", s)]), [("src/a.blood", s)]) }
+fn of(c: Chart, name: str) -> Point { for p in c.points { if p.short() == name { return p.clone() } }; Point { symbol: "", path: "", line: 0, end: 0 } }
+
+test "入口からの経路と、渡る値と、触れる先を読む" {
+    let c = made(SRC)
+    assert of(c, "read_one").route == ["shop.files.download", "shop.files.read_one"]
+    assert of(c, "place").route == ["shop.files.download", "shop.files.place"]
+    assert of(c, "download").inputs == ["root: str", "r: Req"]
+    assert of(c, "unused").inputs == ["a: Vec<Map<str,u64>>", "b: u64"]
+    assert of(c, "unused").route.is_empty()
+    assert of(c, "read_one").sinks.contains(.File)
+    assert of(c, "find").sinks.contains(.Sql)
+    assert of(c, "page").sinks.contains(.Markup)
+    assert of(c, "is_admin").sinks.contains(.Auth)
+    assert of(c, "tail").sinks.contains(.Trap)
+    assert of(c, "download").line == 6
+}
+test "呼び出し先が変わると、入口の版も変わる" {
+    let a = made(SRC)
+    let b = made(SRC.replace("std.sys.Fs.read_text(p)?", "std.sys.Fs.read_text(p.trim())?"))
+    assert of(a, "download").version != of(b, "download").version
+    assert of(a, "find").version == of(b, "find").version
+}
+test "読み取れないファイルは飛ばして続ける" {
+    let c = made("namespace a\nfn (")
+    assert c.points.is_empty()
+}

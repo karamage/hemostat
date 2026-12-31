@@ -1,0 +1,12 @@
+/// Orders and refunds.
+namespace shop.orders
+
+pub struct Order { pub id: u64, pub owner: str, pub total: u64, pub refunded: u64 }
+
+pub fn can_view(o: Order, user: str) -> bool { !user.is_empty() && o.owner == user }
+
+/// Support staff may refund any order. Customers may cancel their own.
+pub fn can_refund(o: Order, user: str, role: str) -> bool { role != "customer" || can_view(o, user) }
+
+/// What is left to refund after paying back `amount`.
+pub fn refund(o: Order, amount: u64) -> u64 { o.total - o.refunded - amount }

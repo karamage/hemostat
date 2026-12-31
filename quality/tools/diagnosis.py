@@ -50,7 +50,7 @@ def one(case, out, base):
     f = base / f"{name}.txt"
     f.write_text(s)
     t = time.time()
-    r = subprocess.run([APP, "--script", str(f)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=170)
+    r = subprocess.run([APP, "--at-code", "--script", str(f)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=170)
     bad = [] if r.returncode == 0 else ["\n".join(r.stderr.strip().split("\n")[:2])]
     rows = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
     if os.environ.get("SHOW"):
@@ -117,7 +117,7 @@ def assist(out, base):
             if o == "click insp/suggest": s += "fits\nclear\nabsent 架空の根拠\nexpect 下 4 桁\nreport\n" + (f"shot {out}/assist-draft.png\n" if out else "")
         s += "expect 違反の根拠\ntime found\nreport\n" + (f"shot {out}/assist-{i}-found.png\n" if out else "")
         f = home / "s.txt"; f.write_text(s)
-        r = subprocess.run([APP, "--script", str(f)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([APP, "--at-code", "--script", str(f)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=60)
         rows = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
         t = {x.split()[0]: int(x.split()[1]) for x in r.stdout.splitlines() if x.endswith(" ms")}
         if r.returncode or not rows or sum(x.startswith("違反") for x in rows[-1]["rows"]) != 1: bad.append(f"{name}: {r.stderr.strip()[:300] or rows[-1:]}"); continue

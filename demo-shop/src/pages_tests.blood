@@ -1,0 +1,5 @@
+namespace shop.pages
+
+test "the greeting shows markup as text" { assert greeting("<b>") == "<p>Welcome back, &lt;b&gt;</p>" }
+
+test "payment returns to the shop" { assert after_payment("https://shop.example.test/orders/1") == "https://shop.example.test/orders/1" }

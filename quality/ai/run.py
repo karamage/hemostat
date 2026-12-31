@@ -132,7 +132,7 @@ def auto(t, command, base):
     script = base / (t["name"] + ".txt")
     script.write_text(f"trust\nimport {p}\nkey esc\nkey cmd+alt+enter\nwait\nreport\nkey cmd+shift+y\nwait\nreport\nkey cmd+shift+y\nwait\nreport\n")
     began = time.time()
-    r = subprocess.run([APP, "--script", str(script), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=900)
+    r = subprocess.run([APP, "--at-code", "--script", str(script), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=900)
     lines = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
     out = dict(name=t["name"], seconds=round(time.time() - began, 1), exit=r.returncode, reproduced=False, fixed=False, proven=False, hidden=False)
     if len(lines) == 3:
@@ -166,7 +166,7 @@ def contract(t, command, base):
     script.write_text(f"trust\nimport {p}\nkey esc\nkey cmd+enter\nwait\nkey cmd+r\nwait\nreport\n" + "key cmd+y\n" * 5 +
                       "wait\nreport\nkey alt+cmd+a\nwait\nreport\npick\nwait\nkey cmd+shift+y\nkey cmd+enter\nwait\nreport\n")
     began = time.time()
-    r = subprocess.run([APP, "--script", str(script), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=900)
+    r = subprocess.run([APP, "--at-code", "--script", str(script), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=900)
     lines = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
     out = dict(name=t["name"], seconds=round(time.time() - began, 1), exit=r.returncode, asked=False, linked=False, three=False, clean=False, after=False, upheld=False)
     if len(lines) == 4:
@@ -202,7 +202,7 @@ def solve(t, command, base):
     script = base / (t["name"] + ".txt")
     script.write_text(f"trust\nimport {p}\nkey esc\nkey cmd+enter\nwait\nkey cmd+k\ntext {t['ask']}\nkey enter\nwait\nreport\nkey cmd+shift+y\nkey cmd+enter\nwait\nreport\n")
     began = time.time()
-    r = subprocess.run([APP, "--script", str(script), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=600)
+    r = subprocess.run([APP, "--at-code", "--script", str(script), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=600)
     lines = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
     out = dict(name=t["name"], seconds=round(time.time() - began, 1), exit=r.returncode)
     if len(lines) == 2:
@@ -252,7 +252,7 @@ def diagnose(path, command):
         f = home / "s.txt"
         f.write_text(f"lang ja\nsize 1440 900\nmenu 外部の報告がないデモを開く\nwait\nmenu 調べる関数を選ぶ\ntext {name}\nkey enter\nwait\nclick insp/suggest\nwait\nreport\n")
         t = time.time()
-        r = subprocess.run([APP, "--script", str(f)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=200)
+        r = subprocess.run([APP, "--at-code", "--script", str(f)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=200)
         got = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
         return dict(function=name, seconds=round(time.time() - t, 1), drafts=got[-1]["drafts"] if got else [], note=got[-1]["note"] if got else r.stderr[:400])
 

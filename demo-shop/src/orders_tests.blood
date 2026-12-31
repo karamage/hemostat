@@ -1,0 +1,11 @@
+namespace shop.orders
+
+test "customers see only their own orders" {
+    let o = Order { id: 1, owner: "hanako", total: 5000, refunded: 0 }
+    assert can_view(o, "hanako")
+    assert !can_view(o, "taro")
+}
+
+test "a partial refund leaves the rest" {
+    assert refund(Order { id: 1, owner: "hanako", total: 5000, refunded: 1000 }, 1500) == 2500
+}

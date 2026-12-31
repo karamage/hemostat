@@ -3,7 +3,7 @@ namespace hemostat
 
 pub const VERSION: str = "0.1.0"
 
-struct Start { dir: Option<str>, script: str = "", bench: str = "", w: f32 = 1440.0, h: f32 = 900.0, light: bool = false }
+struct Start { dir: Option<str>, script: str = "", bench: str = "", report: bool = false, w: f32 = 1440.0, h: f32 = 900.0, light: bool = false }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net } {
     let o = Start { dir: .None }
@@ -12,6 +12,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
         i += 1
         match s {
             "--model-worker" => return worker()
+            // 試験用。ペンテストの画面を出さず、コードの画面から始める。
+            "--at-code" => o.report = true
             "--version" => { say("Hemostat ${VERSION}\n"); return 0 }
             "--script" => { o.script = std.sys.Env.arg(i) ?? ""; i += 1 }
             "--bench" => { o.bench = std.sys.Env.arg(i) ?? ""; i += 1 }
@@ -69,13 +71,16 @@ fn run(o: Start) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.C
     let where = home()
     let blood = find_blood(me)
     let headless = !o.script.is_empty() || !o.bench.is_empty()
-    let app = hemostat.app.open(where, o.dir, blood, me, o.w, o.h) catch { hemo.session.Failed { message } => { std.sys.Stdio.eprintln(message); return 1 } }
+    let first: Option<str> = if o.dir is .Some(d) { .Some(d.clone()) } else if o.report { .None } else { .Some(hemo.range.install(where) catch { hemo.range.Failed { message } => { std.sys.Stdio.eprintln(message); return 1 } }) }
+    let app = hemostat.app.open(where, first, blood, me, o.w, o.h) catch { hemo.session.Failed { message } => { std.sys.Stdio.eprintln(message); return 1 } }
     if app.set.lang.is_empty() { app.set.lang = "en" }
+    app.user = std.sys.Env.var("HOME") ?? ""
+    if !o.report { app.arrive() }
     let mode = if headless { ui.SurfaceMode.Headless {} } else { ui.SurfaceMode.Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 900.0, min_h_pt: 560.0 } }
     let sh = ui.Window.open(o.w, o.h, "Hemostat", if app.set.dark { .Dark } else { .Light }, mode)
     let m = hemostat.gfx.measure(mut sh)
     let scene = ui.Scene.open<u8>(65536, o.w, o.h)
-    let k = Loop { app: move app, frame: hemostat.gfx.frame(o.w, o.h, move m), dir: o.dir.clone() }
+    let k = Loop { app: move app, frame: hemostat.gfx.frame(o.w, o.h, move m), dir: first.clone(), at_code: o.report }
     let code: u8 = if !o.script.is_empty() { k.script(mut sh, mut scene, o.script) }
         else if !o.bench.is_empty() { k.bench(mut sh, mut scene, o.bench) }
         else { k.live(mut sh, mut scene); 0 }
@@ -90,8 +95,9 @@ fn run(o: Start) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.C
 struct Loop {
     app: hemostat.app.App
     frame: hemostat.gfx.Frame<hemostat.app.Do>
-    jobs: hemostat.jobs.Jobs = hemostat.jobs.Jobs {}
+    jobs: hemo.jobs.Jobs = hemo.jobs.Jobs {}
     dir: Option<str>
+    at_code: bool
     px: f32 = 0.0
     py: f32 = 0.0
     cursor: hemostat.gfx.Pointer = .Arrow
@@ -137,10 +143,12 @@ fn Loop.effects(mut k: Loop, mut sh: ui.Window) needs { std.sys.Fs, std.sys.Cloc
 /// 別のフォルダへ切り替える。いまの作業状態は先に保存する。
 fn Loop.reopen(mut k: Loop, d: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     if !d.starts_with("reset") { k.app.persist() }
-    let to: Option<str> = if d.is_empty() || d == "reset" { .None } else if d.starts_with("reset:") { .Some(d[6..d.len()].clone()) } else { .Some(d.clone()) }
+    let to: Option<str> = if d.is_empty() { .Some(hemo.range.install(k.app.home) catch { hemo.range.Failed { message } => { k.app.say(message, .Bad); return } }) } else if d.starts_with("reset:") { .Some(d[6..d.len()].clone()) } else { .Some(d.clone()) }
     let next = hemostat.app.open(k.app.home, to, k.app.blood, k.app.self_path, k.app.w, k.app.h) catch { hemo.session.Failed { message } => { k.app.say(message, .Bad); return } }
     k.jobs.stop_all()
+    next.user = k.app.user.clone()
     k.app = move next
+    if !k.at_code { k.app.arrive() }
     k.dir = move to
 }
 
@@ -159,7 +167,7 @@ fn Loop.draw(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, offscreen:
     k.app.prepare()
     k.frame = hemostat.view.draw(k.app, std.mem.replace(mut k.frame.m, hemostat.gfx.Metrics {}))
     k.app.limit = k.frame.limits
-    for i in 0u64..4u64 { if k.app.scroll[i] > k.app.limit[i] { k.app.scroll[i] = k.app.limit[i]; k.app.dirty = true } }
+    for i in 0u64..5u64 { if k.app.scroll[i] > k.app.limit[i] { k.app.scroll[i] = k.app.limit[i]; k.app.dirty = true } }
     scene.invalidate()
     let kind = scene.step_host_with(k.frame, mut sh) { f, mut v => hemostat.gfx.paint(f, mut v) }
     if offscreen { let _ = sh.present_offscreen(mut scene, kind, false) }
@@ -286,7 +294,7 @@ fn Loop.settle(mut k: Loop, mut sh: ui.Window, mut scene: ui.Scene<u8>, limit: u
         k.effects(mut sh)
         let _ = k.app.tick(ms())
         k.effects(mut sh)
-        let waiting = k.app.job is .Some(_) || k.app.trial is .Some(_) || k.app.talk is .Some(_) || k.app.look is .Some(_) || k.app.race is .Some(_) || k.app.recheck_at is .Some(_)
+        let waiting = k.app.job is .Some(_) || k.app.trial is .Some(_) || k.app.talk is .Some(_) || k.app.look is .Some(_) || k.app.race is .Some(_) || k.app.strike is .Some(_) || k.app.recheck_at is .Some(_)
         if !waiting || ms() - from > limit { break }
         std.sys.Clock.sleep(std.time.millis(4))
     }

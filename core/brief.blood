@@ -1,0 +1,128 @@
+/// ペンテストの報告書。証明できたこと、できなかったこと、調べていないことを分けて書く。
+namespace hemo.brief
+
+priv fn w(e: bool, s: str) -> str { hemo.words.say(s, e) }
+priv fn cell(s: str) -> str { hemo.report.inline(s) }
+
+pub struct Book { pub c: hemo.pentest.Campaign, pub project: str, pub texts: Vec<hemo.ai.Part> = [] }
+priv fn Book.text(b: Book, path: str) -> str { for p in b.texts { if p.path == path { return p.text.clone() } }; "" }
+
+/// 修正案の差分。
+pub fn diff_of(old0: str, new0: str, path: str) -> str {
+    let old = old0.replace("\r\n", "\n")
+    let new = new0.replace("\r\n", "\n")
+    std.text.from_utf8_lossy(diff.format_unified(old, new, "a/${path}", "b/${path}", 3).view_of())
+}
+pub fn severity_of(l: hemo.pentest.Lead, e: bool) -> str { if l.score > 0 { "${w(e, l.severity.label())} (${hemo.cvss.show(l.score)})" } else { w(e, l.severity.label()) } }
+
+pub fn markdown(b: Book, english: bool) -> str {
+    let e = english
+    let c = b.c.clone()
+    let (seen, all) = c.covered()
+    let o = "# ${w(e, "ペネトレーションテスト報告書")}: ${cell(b.project)}\n\n"
+    let proven = c.count(.Proven)
+    o.push("**${w(e, if proven == 0 { "証明できた弱点はありません" } else { "証明できた弱点が ${proven} 件あります" })}**\n\n")
+    o.push("${w(e, "対象は、このプロジェクトのソースコードだけです。稼働中のシステムには接続していません。「証明済み」は、写しの中で攻撃のテストを実行し、いまのコードが安全な振る舞いを守れないことを確かめたものです。")}\n\n")
+    o.push("| ${w(e, "項目")} | ${w(e, "内容")} |\n|---|---|\n")
+    let facts: Vec<(str, str)> = [
+        ("状態", "${w(e, c.phase.label())}${if c.why.is_empty() { "" } else { " (${cell(w(e, c.why))})" }}")
+        ("実施日時", "${c.began} – ${c.ended}"), ("コードの版", "`${c.edition}`"), ("深さ", w(e, c.depth.label())), ("モデル", if c.model == "recorded" { w(e, "収録済みの返答（デモ）") } else { cell(c.model) })
+        ("調べた関数", "${seen} / ${all}"), ("入口になる関数", "${c.entries}")
+        ("実行した検査", w(e, "${c.runs} 回（${if c.caged { "OS の隔離の中" } else { "VM の中" }}）")), ("AI への依頼", w(e, "${c.asks} 回（送信 ${c.sent / 1024} KB、受信 ${c.received / 1024} KB）"))
+    ]
+    for f in facts { o.push("| ${w(e, f.0)} | ${f.1} |\n") }
+    o.push("\n")
+    let order = c.order()
+    if proven > 0 {
+        o.push("## ${w(e, "証明済みの弱点")}\n\n| ${w(e, "深刻度")} | ${w(e, "弱点")} | CWE | ${w(e, "対象")} | ${w(e, "修正案")} |\n|---|---|---|---|---|\n")
+        for i in order { let l = c.leads[i].clone(); if l.state is .Proven { o.push("| ${severity_of(l, e)} | ${cell(l.title)} | ${l.cwe} | `${l.refs[0].path}:${l.refs[0].line}` | ${w(e, fix_label(l))} |\n") } }
+        o.push("\n")
+        let n: u64 = 0
+        for i in order {
+            let l = c.leads[i].clone()
+            if !(l.state is .Proven) { continue }
+            n += 1
+            o.push("### ${n}. ${cell(l.title)}\n\n")
+            o.push("- ${w(e, "深刻度")}: ${severity_of(l, e)}${if l.cvss.is_empty() { "" } else { " `${l.cvss}`" }}\n- CWE-${l.cwe}: ${w(e, hemo.weakness.label(l.cwe))}\n- ${w(e, "対象")}: `${l.symbol}` (`${l.path}:${l.line}`)\n")
+            if l.route.len() > 1 { o.push("- ${w(e, "入口からの経路")}: ${std.text.join(["`${x}`" for x in l.route], " → ")}\n") }
+            o.push("\n${cell(l.claim)}\n\n**${w(e, "安全な振る舞い")}**: ${cell(l.safe)}\n\n**${w(e, "根拠の行")}**\n\n")
+            for r in l.refs { o.push("- `${r.path}:${r.line}` `${cell(r.name)}`\n") }
+            o.push("\n**${w(e, "攻撃のテスト（いまのコードで失敗）")}**\n\n${hemo.report.fenced(l.tests, "blood")}\n")
+            for x in l.cases { if x.outcome is .Failed { o.push("${hemo.report.fenced("${x.name}\n${x.detail.trim()}", "")}\n") } }
+            if !l.verdict.is_empty() { o.push("**${w(e, "反証の確認")}**: ${cell(l.verdict)}\n\n") }
+            if l.patch is .Some(p) {
+                o.push("**${w(e, "修正案")}** (${w(e, fix_label(l))})\n\n")
+                if !p.reason.is_empty() { o.push("${cell(p.reason)}\n\n") }
+                for f in p.files { o.push("${hemo.report.fenced(diff_of(f.base, f.text, f.path), "diff")}\n") }
+                if !p.why.is_empty() { o.push("${cell(w(e, p.why))}\n\n") }
+            }
+        }
+    }
+    for s in [hemo.pentest.State.Disputed, hemo.pentest.State.Unproven, hemo.pentest.State.Waiting] {
+        if c.count(s) == 0 { continue }
+        o.push("## ${w(e, match s { .Disputed => "人の判断が要るもの", .Unproven => "証明できなかった仮説", _ => "まだ動かしていない仮説" })}\n\n${w(e, "弱点とは数えていません。")}\n\n")
+        for i in order { let l = c.leads[i].clone(); if l.state == s { o.push("- **${cell(l.title)}** (CWE-${l.cwe}, `${l.refs[0].path}:${l.refs[0].line}`): ${cell(l.claim)}${if l.why.is_empty() { "" } else { " — ${cell(w(e, l.why))}" }}\n") } }
+        o.push("\n")
+    }
+    let gone = c.count(.Refuted) + c.count(.Dropped)
+    if gone > 0 {
+        o.push("## ${w(e, "否定した仮説")}\n\n")
+        for i in order { let l = c.leads[i].clone(); if l.state is .Refuted || l.state is .Dropped { o.push("- ${cell(l.title)} (`${l.refs[0].path}:${l.refs[0].line}`): ${w(e, l.state.label())}${if l.why.is_empty() { "" } else { " — ${cell(w(e, l.why))}" }}\n") } }
+        o.push("\n")
+    }
+    o.push("## ${w(e, "調べた範囲")}\n\n| ${w(e, "関数")} | ${w(e, "結果")} | ${w(e, "触れる先")} |\n|---|---|---|\n")
+    for s in c.spots { if !(s.cover is .Skipped) { o.push("| `${s.point.symbol}` | ${w(e, s.cover.label())} | ${std.text.join([w(e, k.label()) for k in s.point.sinks], ", ")} |\n") } }
+    o.push("\n## ${w(e, "この報告書が言えないこと")}\n\n")
+    let skipped = c.spots.count { s => s.cover is .Skipped }
+    let rest = c.spots.count { s => s.cover is .Queued || s.cover is .Silent }
+    if rest > 0 { o.push("- ${w(e, "調べ終わっていない関数が ${rest} 件あります")}\n") }
+    if skipped > 0 { o.push("- ${w(e, "入力も外部との接点もない ${skipped} 件の関数は調べていません")}\n") }
+    if c.unfounded > 0 { o.push("- ${w(e, "根拠を確かめられずに捨てた仮説が ${c.unfounded} 件あります")}\n") }
+    for x in c.broken { o.push("- ${w(e, "始める前から失敗していたテスト")}: ${cell(x)}\n") }
+    o.push("- ${w(e, "弱点が見つからなかった関数も、安全だと保証するものではありません")}\n- ${w(e, "依存先のパッケージ、設定、実行環境は対象に含みません")}\n")
+    hemo.redact.clean(o)
+}
+pub fn fix_label(l: hemo.pentest.Lead) -> str {
+    if l.patch is .Some(p) { if p.ok { "検証済み" } else if !p.held.is_empty() { "権限の確認待ち" } else { "未完成" } } else { "なし" }
+}
+
+@derive(std.Json) struct Out { format: str, project: str, phase: str, finished: bool, proven: u64, disputed: u64, unproven: u64, waiting: u64, refuted: u64, dropped: u64, functions: u64, examined: u64, entries: u64, asks: u64, runs: u64, sent_bytes: u64, received_bytes: u64, unfounded: u64, isolation: str, model: str, depth: str, edition: str, ms: u64, why: str, findings: Vec<Row>, coverage: Vec<Cover> }
+@derive(std.Json) struct Row { id: str, state: str, severity: str, score: str, cvss: str, cwe: u64, title: str, claim: str, safe: str, symbol: str, path: str, line: u64, evidence: Vec<str>, route: Vec<str>, tests: str, tests_path: str, observed: Vec<str>, verdict: str, why: str, fix: str, diff: str }
+@derive(std.Json) struct Cover { symbol: str, path: str, line: u64, result: str, why: str, sinks: Vec<hemo.surface.Sink> }
+
+priv fn name_of(s: hemo.finding.Severity) -> str { match s { .Critical => "critical", .High => "high", .Medium => "medium", .Low => "low", .Info => "info", .Unknown => "unknown" } }
+fn k(s: str) -> str { hemo.redact.clean(s) }
+fn q(s: str) -> str { std.json.encode(s) }
+pub fn json(b: Book, english: bool) -> str {
+    let c = b.c.clone()
+    let (seen, all) = c.covered()
+    let out = Out { format: "hemostat-pentest-1", project: b.project.clone(), phase: w(english, c.phase.label()), finished: c.phase is .Finished, proven: c.count(.Proven), disputed: c.count(.Disputed), unproven: c.count(.Unproven), waiting: c.count(.Waiting), refuted: c.count(.Refuted), dropped: c.count(.Dropped), functions: all, examined: seen, entries: c.entries, asks: c.asks, runs: c.runs, sent_bytes: c.sent, received_bytes: c.received, unfounded: c.unfounded, isolation: if c.caged { "sandbox" } else { "vm" }, model: c.model.clone(), depth: std.json.encode(c.depth), edition: c.edition.clone(), ms: c.ms, why: k(w(english, c.why)), findings: [], coverage: [] }
+    for i in c.order() {
+        let l = c.leads[i].clone()
+        let d = ""
+        if l.patch is .Some(p) { for f in p.files { d.push(diff_of(f.base, f.text, f.path)) } }
+        out.findings.push(Row { id: "PT-${l.id[0..6]}", state: match l.state { .Proven => "proven", .Disputed => "disputed", .Unproven => "unproven", .Waiting => "waiting", .Refuted => "refuted", .Dropped => "dropped" }, severity: name_of(l.severity), score: hemo.cvss.show(l.score), cvss: l.cvss.clone(), cwe: l.cwe, title: k(l.title), claim: k(l.claim), safe: k(l.safe), symbol: l.symbol.clone(), path: l.refs[0].path.clone(), line: l.refs[0].line, evidence: ["${r.path}:${r.line} ${k(r.name)}" for r in l.refs], route: l.route.clone(), tests: k(l.tests), tests_path: l.tests_path.clone(), observed: [k("${x.name}: ${x.detail}") for x in l.cases if x.outcome is .Failed], verdict: k(l.verdict), why: k(w(english, l.why)), fix: w(english, fix_label(l)), diff: k(d) })
+    }
+    for s in c.spots { out.coverage.push(Cover { symbol: s.point.symbol.clone(), path: s.point.path.clone(), line: s.point.line, result: w(english, s.cover.label()), why: k(s.why), sinks: s.point.sinks.clone() }) }
+    std.json.encode(out)
+}
+
+/// SARIF 2.1.0。証明済みだけを error か warning、要判断は note として出す。
+pub fn sarif(b: Book, english: bool) -> str {
+    let rules: Vec<u64> = []
+    let rows: Vec<str> = []
+    for i in b.c.order() {
+        let l = b.c.leads[i].clone()
+        if !(l.state is .Proven || l.state is .Disputed) { continue }
+        if !rules.contains(l.cwe) { rules.push(l.cwe) }
+        let level = if l.state is .Disputed { "note" } else if l.severity.rank() <= 1 { "error" } else { "warning" }
+        let msg = hemo.redact.clean("${l.title}. ${l.claim}")
+        let more = std.text.join(["{\"physicalLocation\":{\"artifactLocation\":{\"uri\":${q(r.path)}},\"region\":{\"startLine\":${r.line}}}}" for r in l.refs[1..l.refs.len()]], ",")
+        rows.push("{\"ruleId\":\"CWE-${l.cwe}\",\"level\":\"${level}\",\"message\":{\"text\":${q(msg)}},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":${q(l.refs[0].path)}},\"region\":{\"startLine\":${l.refs[0].line},\"snippet\":{\"text\":${q(l.refs[0].name)}}}},\"logicalLocations\":[{\"fullyQualifiedName\":${q(l.symbol)}}]}],\"relatedLocations\":[${more}],\"partialFingerprints\":{\"hemostat/v1\":\"${l.id}\"},\"properties\":{\"security-severity\":\"${hemo.cvss.show(l.score)}\",\"cvss\":${q(l.cvss)},\"state\":\"${if l.state is .Proven { "proven" } else { "disputed" }}\"}}")
+    }
+    let defs = std.text.join(["{\"id\":\"CWE-${r}\",\"name\":\"CWE${r}\",\"shortDescription\":{\"text\":${q(w(english, hemo.weakness.label(r)))}},\"helpUri\":\"https://cwe.mitre.org/data/definitions/${r}.html\"}" for r in rules], ",")
+    "{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"Hemostat\",\"informationUri\":\"https://github.com/karamage/hemostat\",\"rules\":[${defs}]}},\"invocations\":[{\"executionSuccessful\":${if b.c.phase is .Finished { "true" } else { "false" }}}],\"results\":[${std.text.join(rows, ",")}]}]}"
+}
+pub fn export(s: hemo.session.Session, b: Book, english: bool) -> Vec<str> needs { std.sys.Fs } fails { hemo.session.Failed } {
+    hemo.report.put(s, "pentest-${if b.c.edition.is_empty() { "0" } else { b.c.edition }}", [("md", markdown(b, english)), ("json", json(b, english)), ("sarif", sarif(b, english))])?
+}

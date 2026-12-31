@@ -1,0 +1,192 @@
+/// 攻撃対象領域の地図。関数ごとに、外から渡る値、触れる先、入口からの経路を、コードを実行せずに読む。
+/// 名前と字句による近似で、多めに拾う。ここに載ることは、弱点があるという意味ではない。
+namespace hemo.surface
+
+/// 値が届くと問題になりうる先と、判断を誤ると問題になりうる処理。
+@derive(Copy, Eq, Show, std.Json) pub enum Sink { Exec, File, Net, Sql, Markup, Header, Url, Log, Secret, Auth, Random, Crypto, Trap, Fallback }
+pub const SINKS: [Sink; 14] = [.Exec, .File, .Net, .Sql, .Markup, .Header, .Url, .Log, .Secret, .Auth, .Random, .Crypto, .Trap, .Fallback]
+pub fn Sink.label(s: Sink) -> str {
+    match s {
+        .Exec => "外部プログラムの起動", .File => "ファイル", .Net => "通信", .Sql => "SQL の組み立て", .Markup => "HTML の組み立て", .Header => "ヘッダーの組み立て", .Url => "URL の扱い"
+        .Log => "ログや端末への出力", .Secret => "秘密や連絡先", .Auth => "認証と権限の判断", .Random => "乱数", .Crypto => "暗号と署名", .Trap => "範囲と桁あふれ", .Fallback => "失敗したときの代わりの値"
+    }
+}
+/// AI に渡す説明。
+pub fn Sink.brief(s: Sink) -> str {
+    match s {
+        .Exec => "process", .File => "file", .Net => "network", .Sql => "sql", .Markup => "markup", .Header => "header", .Url => "url", .Log => "log", .Secret => "secret", .Auth => "auth", .Random => "random", .Crypto => "crypto", .Trap => "slice/arithmetic", .Fallback => "fallback"
+    }
+}
+priv fn Sink.weight(s: Sink) -> u64 { match s { .Exec => 6, .Sql => 6, .Auth => 5, .File => 4, .Net => 4, .Secret => 4, .Crypto => 4, .Markup => 4, .Header => 4, .Url => 4, .Random => 3, .Log => 2, .Fallback => 2, .Trap => 1 } }
+
+@derive(Eq, Show, std.Json) pub struct Point {
+    pub symbol: str
+    pub path: str
+    /// 宣言の行と最後の行（1 始まり）
+    pub line: u64
+    pub end: u64
+    pub open: bool = false
+    /// 外から渡る値。`名前: 型`
+    pub inputs: Vec<str> = []
+    pub sinks: Vec<Sink> = []
+    pub needs: Vec<str> = []
+    /// 入口からこの関数までの呼び出しの列。自分が入口なら自分だけ
+    pub route: Vec<str> = []
+    pub score: u64 = 0
+    /// 呼び出し先まで含めたコードの指紋。前回から変わったかを見分ける
+    pub version: str = ""
+}
+pub struct Chart { pub points: Vec<Point> = [], pub entries: u64 = 0 }
+
+pub fn Point.short(p: Point) -> str { let v = p.symbol.split("."); v[v.len() - 1].clone() }
+
+priv const AUTHS: [str; 30] = ["auth", "authenticate", "authorize", "authorized", "login", "logout", "signin", "session", "sessions", "role", "roles", "admin", "owner", "owns", "permission", "permissions", "allow", "allowed", "deny", "denied", "can", "grant", "access", "acl", "expired", "expiry", "expires", "attempts", "tenant", "verify"]
+priv const SECRETS: [str; 20] = ["email", "phone", "password", "passwd", "passphrase", "secret", "token", "tokens", "credential", "credentials", "apikey", "cookie", "ssn", "iban", "card", "cvv", "jwt", "otp", "pin", "dsn"]
+priv const CRYPTO: [str; 12] = ["hmac", "sign", "signature", "signed", "digest", "hash", "nonce", "cipher", "encrypt", "decrypt", "md5", "sha1"]
+
+/// `mask_email` や `isAdmin` を語に分ける。
+priv fn words(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let up = b >= 'A' && b <= 'Z'
+        if b == '_' || b == '.' || up || b >= 128 { if !cur.is_empty() { out.push(std.mem.take(mut cur)) } }
+        if b < 128 && b != '_' && b != '.' { cur.push_byte(if up { b + 32 } else { b }) }
+    }
+    if !cur.is_empty() { out.push(move cur) }
+    move out
+}
+priv fn mark(mut v: Vec<Sink>, s: Sink) { if !v.contains(s) { v.push(s) } }
+
+/// 文字列の中に式が埋め込まれているか。字句では `\u{1}` で表す。
+priv fn template(t: str, mut v: Vec<Sink>) {
+    let low = std.text.ascii_lower_str(t)
+    let filled = low.contains("\u{1}")
+    let sql = (low.contains("select ") && low.contains(" from ") || low.contains("insert into ") || low.contains("delete from ") || low.contains("update ") && low.contains(" set ") || low.contains(" where "))
+    if sql { mark(mut v, .Sql) }
+    if low.contains("</") || low.contains("/>") || low.contains("<a ") || low.contains("<img") || low.contains("<div") { mark(mut v, .Markup) }
+    if low.contains("\\r\\n") || filled && (low.contains("content-") || low.contains("set-cookie") || low.contains("location:")) { mark(mut v, .Header) }
+    if low.contains("://") || low.starts_with("\"//") { mark(mut v, .Url) }
+}
+
+priv fn sinks_of(ts: Vec<hemo.effects.Tok>, from: u64, to: u64, name: str) -> Vec<Sink> {
+    let out: Vec<Sink> = []
+    let all: Set<str> = Set.new()
+    for w in words(name) { let _ = all.insert(w.clone()) }
+    for i in from..to {
+        let t: view str = ts[i].text
+        if t.starts_with("\"") { template(t.to_owned(), mut out); continue }
+        if t.starts_with("std.sys.command") || t.starts_with("std.sys.argv_command") || t.starts_with("std.sys.arg") || t.starts_with("std.sys.Process") || t.starts_with("std.sys.spawn") || t.starts_with("std.sys.Command") { mark(mut out, .Exec) }
+        if t.starts_with("std.sys.Fs") || t == "std.sys.write_text" { mark(mut out, .File) }
+        if t.starts_with("std.sys.Net") || t.starts_with("std.sys.Dns") || t.starts_with("std.sys.Unix") || t.starts_with("http.") { mark(mut out, .Net) }
+        if t.starts_with("std.sys.Stdio") || t.starts_with("std.Log") || t.starts_with("log.") { mark(mut out, .Log) }
+        if t.starts_with("std.rand") || t.starts_with("std.sys.Random") { mark(mut out, .Random) }
+        if t.starts_with("std.crypto") || t.starts_with("std.hash") || t.starts_with("jwt.") { mark(mut out, .Crypto) }
+        if t.starts_with("std.url") { mark(mut out, .Url) }
+        if t.starts_with("std.path") { mark(mut out, .File) }
+        // `a ?? b` は字句では 2 つの `?` になる。失敗を握りつぶす `catch` も同じ扱い。
+        if t == "catch" || t == "?" && i + 1 < to && ts[i + 1].text == "?" { mark(mut out, .Fallback) }
+        if t == "-" || t == "*" || t == "[" && i > from && (hemo.scope.is_ident(ts[i - 1].text) || ts[i - 1].text == ")") { mark(mut out, .Trap) }
+        if hemo.scope.is_ident(t) && !t.starts_with("std.") { for w in words(t.to_owned()) { let _ = all.insert(w.clone()) } }
+    }
+    if AUTHS.any({ w => all.contains(w.clone()) }) { mark(mut out, .Auth) }
+    if SECRETS.any({ w => all.contains(w.clone()) }) { mark(mut out, .Secret) }
+    if CRYPTO.any({ w => all.contains(w.clone()) }) { mark(mut out, .Crypto) }
+    if all.contains("url") || all.contains("uri") || all.contains("redirect") || all.contains("host") { mark(mut out, .Url) }
+    if all.contains("path") || all.contains("filename") || all.contains("dir") { mark(mut out, .File) }
+    out.sort_by { a, b => if a.weight() != b.weight() { if a.weight() > b.weight() { .Less } else { .Greater } } else { std.text.cmp(a.brief(), b.brief()) } }
+    move out
+}
+
+/// 宣言の引数。型の中の `,` では区切らない。
+priv fn inputs_of(ts: Vec<hemo.effects.Tok>, from: u64, to: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = from
+    while i < to && ts[i].text != "(" { i += 1 }
+    let depth: u64 = 0
+    let cur = ""
+    while i < to {
+        let t: view str = ts[i].text
+        if t == "(" || t == "[" || t == "<" || t == "{" { depth += 1; if depth == 1 { i += 1; continue } }
+        if t == ")" || t == "]" || t == ">" || t == "}" { depth -= std.num.min(depth, 1); if depth == 0 { break } }
+        if t == "," && depth == 1 { if !cur.is_empty() { out.push(std.mem.take(mut cur)) }; i += 1; continue }
+        if (t == "mut" || t == "move") && cur.is_empty() { i += 1; continue }
+        cur.push(t)
+        if t == ":" { cur.push(" ") }
+        i += 1
+    }
+    if !cur.is_empty() { out.push(move cur) }
+    move out
+}
+
+/// 作業領域全体の地図を作る。`texts` は、索引と同じ版のコード。
+pub fn chart(x: hemo.scope.Index, texts: Vec<(str, str)>) -> Chart {
+    let out = Chart {}
+    let g = x.graph()
+    let n = g.place.len()
+    let at: Vec<Option<u64>> = [.None for _ in 0..n]
+    for t in texts {
+        let .Some(f) = x.file(t.0) else { continue }
+        if hemo.verify.is_test(t.0) || !x.files[f].ok { continue }
+        let got: Option<Vec<hemo.effects.Tok>> = try hemo.effects.tokens(t.1)
+        let .Some(ts) = got else { continue }
+        let k: u64 = 0
+        for i in 0..x.files[f].items.len() {
+            let it = x.item((f, i))
+            if !(it.kind is .Fn) { continue }
+            while k < ts.len() && ts[k].line < it.line { k += 1 }
+            // 1 行に 2 つの宣言があるときは、名前で合わせる。
+            let short: str = it.short()
+            while k + 1 < ts.len() && ts[k].line == it.line && !(ts[k].text == "fn" && ts[k + 1].text == short) { k += 1 }
+            let to = k
+            while to < ts.len() && ts[to].line <= it.end { to += 1 }
+            let p = Point { symbol: it.name.clone(), path: t.0.clone(), line: it.line + 1, end: it.end + 1, open: it.open, inputs: inputs_of(ts, k, to), sinks: sinks_of(ts, k, to, short), needs: it.needs.clone() }
+            at[g.id((f, i))] = .Some(out.points.len())
+            out.points.push(move p)
+        }
+    }
+    // 入口から幅優先でたどり、いちばん短い経路を残す。
+    let from: Vec<u64> = [n for _ in 0..n]
+    let seen: Vec<bool> = [false for _ in 0..n]
+    let todo: Vec<u64> = []
+    for k in 0..n {
+        let .Some(p) = at[k] else { continue }
+        if out.points[p].open && (!out.points[p].inputs.is_empty() || !out.points[p].needs.is_empty()) || out.points[p].symbol.ends_with(".main") { seen[k] = true; todo.push(k); out.entries += 1 }
+    }
+    let i: u64 = 0
+    while i < todo.len() {
+        let k = todo[i]
+        i += 1
+        for q in g.next[k] { if !seen[q] { seen[q] = true; from[q] = k; todo.push(q) } }
+    }
+    for k in 0..n {
+        let .Some(p) = at[k] else { continue }
+        let marks: Vec<str> = []
+        for q in g.closure(g.place[k]) { marks.push("${x.item(q).name}\n${x.item(q).hash}") }
+        marks.sort()
+        out.points[p].version = hemo.digest(std.text.join(marks, "\n"))[0..16].clone()
+        if seen[k] {
+            let r: Vec<str> = []
+            let c = k
+            loop { if at[c] is .Some(z) { r.push(out.points[z].symbol.clone()) }; if from[c] == n { break }; c = from[c] }
+            r.reverse()
+            out.points[p].route = move r
+        }
+        let s: u64 = 0
+        for q in out.points[p].sinks { s += q.weight() }
+        if !out.points[p].inputs.is_empty() { s += 3 }
+        // 呼ばれない関数と、値を受け取らない関数は後に回す。
+        if !seen[k] { s /= 2 }
+        out.points[p].score = s
+    }
+    out.points.sort_by { a, b => if a.score != b.score { if a.score > b.score { .Less } else { .Greater } } else { std.text.cmp(a.symbol, b.symbol) } }
+    move out
+}
+
+/// 触れる先ごとの関数の数。
+pub fn tally(ps: Vec<Point>) -> Vec<(Sink, u64)> {
+    let out: Vec<(Sink, u64)> = []
+    for s in SINKS { let n = ps.count { p => p.sinks.contains(s) }; if n > 0 { out.push((s, n)) } }
+    move out
+}

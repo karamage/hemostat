@@ -3,6 +3,12 @@ namespace hemotool
 
 const USAGE_EN: str = """
 Usage:
+  hemotool pentest <folder> --map [--json]        Draw the attack surface. No AI, nothing is executed
+  hemotool pentest <folder> --trust --ai "claude" [--depth quick|standard|deep] [--no-fix] [--fresh]
+                   [--jobs N] [--limit N] [--fail-on critical|high|medium|low] [--json|--sarif|--md] [--save] [--lang en|ja]
+                                                  Hunt for weaknesses with AI, prove each one with a failing test in an
+                                                  isolated scratch copy, and verify a repair. Sends source code to the
+                                                  command given with --ai. Never touches a running system
   hemotool findings <folder> [--json] [--lang en|ja]
                                                   Read Strix/SARIF results and show findings and location status
   hemotool verify <folder> --trust [--json] [--lang en|ja]
@@ -16,6 +22,12 @@ Usage:
 
 const USAGE_JA: str = """
 使い方:
+  hemotool pentest <フォルダ> --map [--json]      攻撃面の地図を出す。AI は使わず、何も実行しない
+  hemotool pentest <フォルダ> --trust --ai "claude" [--depth quick|standard|deep] [--no-fix] [--fresh]
+                   [--jobs N] [--limit N] [--fail-on critical|high|medium|low] [--json|--sarif|--md] [--save] [--lang en|ja]
+                                                  AI で弱点を探し、隔離した写しの中で失敗するテストを作って証明し、
+                                                  修正も検証する。--ai のコマンドへソースコードを渡す
+                                                  稼働中のシステムには触れない
   hemotool findings <フォルダ> [--json] [--lang en|ja]
                                                   Strix / SARIF の結果を読み、指摘と該当箇所の状態を出す
   hemotool verify <フォルダ> --trust [--json] [--lang en|ja]
@@ -36,6 +48,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
     let trust = false
     let strict = false
     let run = false
+    let hunt = hemotool.pentest.Options {}
     let lang: str = std.sys.Env.var("HEMOSTAT_LANG") ?? "en"
     let i: u64 = 0
     while std.sys.Env.arg(i) is .Some(a) {
@@ -45,6 +58,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
             "--trust" => trust = true
             "--strict" => strict = true
             "--verify" => run = true
+            "--map" => hunt.map = true
+            "--fresh" => hunt.fresh = true
+            "--no-fix" => hunt.repair = false
+            "--sarif" => hunt.form = .Sarif
+            "--md" => hunt.form = .Markdown
+            "--save" => hunt.save = true
+            "--ai" => { let .Some(v) = std.sys.Env.arg(i) else { return usage(lang != "ja") }; i += 1; hunt.ai = v.clone() }
+            "--depth" => { i += 1; match std.sys.Env.arg(i - 1) ?? "" { "quick" => hunt.depth = .Quick, "standard" => hunt.depth = .Standard, "deep" => hunt.depth = .Deep, _ => return usage(lang != "ja") } }
+            "--jobs" => { i += 1; hunt.jobs = std.num.clamp(std.text.parse_u64(std.sys.Env.arg(i - 1) ?? "") catch { _ => return usage(lang != "ja") }, 1, 8) }
+            "--limit" => { i += 1; hunt.limit = std.text.parse_u64(std.sys.Env.arg(i - 1) ?? "") catch { _ => return usage(lang != "ja") } }
+            "--fail-on" => { i += 1; hunt.floor = hemo.finding.severity(std.sys.Env.arg(i - 1) ?? ""); if hunt.floor is .Unknown { return usage(lang != "ja") } }
+            "--record" => { hunt.record = std.sys.Env.arg(i) ?? ""; i += 1 }
             "--lang" => {
                 let .Some(v) = std.sys.Env.arg(i) else { return usage(lang != "ja") }
                 i += 1
@@ -66,6 +91,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
     let en = lang != "ja"
     if words.len() != 2 || run && words[0] != "diagnose" { return usage(en) }
     match words[0] {
+        "pentest" => { if json { hunt.form = .Json }; hunt.trust = trust; hemotool.pentest.main(words[1], hunt, en) }
         "findings" => findings(words[1], json, en)
         "verify" => verify(words[1], trust, json, en)
         "contract" => contract(words[1], trust, strict, json, en)
@@ -140,6 +166,16 @@ fn run(mut s: hemo.session.Session, phase: hemo.session.Phase, en: bool) -> Opti
         let test_out = exec(blood, hemo.verify.test_args(plan.db), plan.dir, 180)
         r.commands.push("blood --json test --engine vm")
         hemo.verify.read_test(mut r, test_out.0, test_out.1, test_out.2)
+        // VM が断ったテストは、OS の隔離の中でだけ動かす。
+        if hemo.verify.refused(r) > 0 && hemo.cage.ready() {
+            let cage: Option<hemo.cage.Cage> = try hemo.cage.build(blood, s.area, [plan.dir.clone(), plan.db.clone()])
+            if cage is .Some(k) {
+                let (program, args) = hemo.cage.wrap(k, std.sys.Env.var("HOME") ?? "/Users", hemo.verify.native_args(plan.db))
+                let o = exec(program, args, plan.dir, 180)
+                r.commands.push("blood --json test --engine native (sandbox-exec)")
+                hemo.verify.read_native(mut r, o.0, o.1, o.2)
+            }
+        }
     }
     .Some((move plan, move r))
 }

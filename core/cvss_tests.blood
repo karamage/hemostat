@@ -1,0 +1,17 @@
+namespace hemo.cvss
+fn of(s: str) -> u64 { score(read(s) ?? "") }
+test "公開されている例と同じ点数になる" {
+    assert of("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H") == 98
+    assert of("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H") == 100
+    assert of("AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N") == 61
+    assert of("AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N") == 65
+    assert of("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N") == 75
+    assert of("AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N") == 18
+    assert of("AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N") == 0
+    assert show(98) == "9.8"
+}
+test "足りない指標と知らない値は読まない" {
+    assert read("AV:N/AC:L") == .None
+    assert read("AV:X/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H") == .None
+    assert read("CVSS:3.1/A:H/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H") == .Some("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
+}

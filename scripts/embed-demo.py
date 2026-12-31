@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Embed demo/ (English) and demo-ja/ (Japanese) into core/demo_data.blood. Run after editing either demo."""
-import pathlib, sys
+"""Embed demo/, demo-ja/ and demo-shop/ into core/demo_data.blood and core/range_data.blood. Run after editing either demo."""
+import json, pathlib, sys
 root = pathlib.Path(__file__).resolve().parent.parent
 files = ["package.blood", "README.md", "src/log.blood", "src/log_tests.blood", "src/main.blood",
          "strix_runs/demo-contacts-log/run.json", "strix_runs/demo-contacts-log/vulnerabilities.json"]
@@ -19,7 +19,14 @@ for suffix, folder in [("", "demo"), ("_JA", "demo-ja")]:
     for name, f in extras:
         lines += [f"pub const {name}{suffix}: str = {lit((root / folder / f).read_text())}", ""]
 text = "\n".join(lines)
-out = root / "core/demo_data.blood"
+# demo-shop/: ペンテストのデモ。recorded*.json は `hemotool pentest --record` で録った AI の返答。
+shop = ["package.blood", "README.md", "src/main.blood", "src/invoices.blood", "src/orders.blood", "src/pages.blood", "src/orders_tests.blood", "src/pages_tests.blood"]
+def replies(name): return json.dumps(json.loads((root / "demo-shop" / name).read_text()), ensure_ascii=False, separators=(",", ":"))
+more = "\n".join(["/// scripts/embed-demo.py が demo-shop/ から生成する。直接編集しない。", "namespace hemo.range", "", f"pub const FILES: [(str, str); {len(shop)}] = [",
+    ",\n".join(f"    ({lit(f)}, {lit((root / 'demo-shop' / f).read_text())})" for f in shop), "]", "",
+    f"const REPLIES: str = {lit(replies('recorded.json'))}", "", f"const REPLIES_JA: str = {lit(replies('recorded.ja.json'))}", ""])
+outs = [(root / "core/demo_data.blood", text), (root / "core/range_data.blood", more)]
 if "--check" in sys.argv:
-    sys.exit(0 if out.read_text() == text else "core/demo_data.blood is out of date")
-out.write_text(text)
+    old = [p.name for p, t in outs if p.read_text() != t]
+    sys.exit(f"out of date: {old}" if old else 0)
+for p, t in outs: p.write_text(t)

@@ -1,0 +1,12 @@
+/// Invoice files that customers download.
+namespace shop.invoices
+
+pub struct Missing { pub name: str }
+
+/// Read one invoice from the invoice folder.
+pub fn download(root: str, name: str) -> str needs { std.sys.Fs } fails { Missing } {
+    std.sys.Fs.read_text(std.path.join(root, name)) catch { _ => fail Missing { name: name.clone() } }
+}
+
+/// The file name for an invoice number.
+pub fn file_name(number: u64) -> str { "invoice-${number}.txt" }

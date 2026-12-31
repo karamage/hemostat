@@ -8,30 +8,31 @@ English | [日本語](README.ja.md)
 ![CLI: hemotool](https://img.shields.io/badge/CLI-hemotool-374151)
 ![UI: English & Japanese](https://img.shields.io/badge/UI-English%20%7C%20%E6%97%A5%E6%9C%AC%E8%AA%9E-4b5563)
 
-**A native macOS security remediation IDE and headless CLI for the [Blood](https://github.com/anomalyco/blood) programming language.**
+**An AI penetration testing IDE and headless CLI for the [Blood](https://github.com/anomalyco/blood) programming language, native on macOS.**
 
-Hemostat finds violations of security rules and declared capabilities (`needs`), imports SARIF 2.1.0 and Strix scan reports, helps you review AI-proposed fixes hunk by hunk, and proves every fix with before/after tests.
+Open a project and press **Start pentest**. An AI model reads your code from an attacker's point of view, writes an attack for each weakness it suspects, and runs that attack in an isolated copy on your Mac.
+Only attacks that succeed are reported as **Proven**. Hemostat then asks for a fix and checks, in the copy, that the attack no longer works and no other test broke.
 
-Select a function and write a one-sentence rule such as "Mask email addresses and phone numbers" to check whether your current Blood code violates it.
-If you have a report from a scanner, import it read-only and start directly from the reported line.
-Either way, Hemostat runs the same type checks and tests before and after each change, and you decide which hunks to accept one by one.
+You review the attack test and the fix hunk by hunk, run the same tests before and after, and confirm. Nothing in your project changes until you accept and save it.
 
-![Hemostat macOS security IDE after fixing a Blood logging finding: 2 of 3 tests passed before the fix, and 3 of 3 pass after the fix](docs/images/after.png)
+![Hemostat pentest result: five attacks succeeded against the bundled shop demo, each with a verified fix, next to a map of the attack surface](docs/images/pentest.png)
 
 | Capability | What Hemostat provides |
 |---|---|
+| AI penetration testing | Map the attack surface, hunt for unknown weaknesses, prove each with a failing attack test in an OS sandbox, and verify a fix (`⌥⌘P`) |
 | Built-in security diagnosis | Check one-sentence function rules and namespace `needs` capability policies without an external scanner |
 | SARIF & Strix import | Load SARIF 2.1.0 `.sarif` files and Strix v1.8.1 folders read-only and jump straight to the reported Blood line |
 | Human-in-the-loop AI fixes | Generate regression tests and compare 3 fix strategies in AI Patch Arena (`⌘K`, `⌥⌘A`); nothing changes until you accept each hunk |
 | Before/after test proof | Verify in a scratch copy that a previously failing test now passes unchanged, then export redacted Markdown and JSON evidence |
-| Headless CI CLI (`hemotool`) | Enforce `.hemostat/` security contracts and permission policies in terminal and CI without opening the app |
+| Headless CI CLI (`hemotool`) | Run the same pentest in CI with JSON or SARIF output, and enforce `.hemostat/` security contracts and permission policies in terminal and CI without opening the app |
 | Local-first defaults | AI is disabled by default (`Nothing leaves this Mac`); supports Claude Code or a local OpenAI-compatible server on `127.0.0.1` |
 
 ## Contents
 
 - [When to use Hemostat](#when-to-use-hemostat)
 - [Getting started](#getting-started)
-- [Try the bundled demo](#try-the-bundled-demo)
+- [Run a pentest](#run-a-pentest)
+- [Fix an imported report (demo)](#fix-an-imported-report-demo)
 - [Diagnose without an outside report](#diagnose-without-an-outside-report)
 - [Language switching (English / Japanese)](#language-switching-english--japanese)
 - [Around the window](#around-the-window)
@@ -46,14 +47,15 @@ Either way, Hemostat runs the same type checks and tests before and after each c
 
 ## When to use Hemostat
 
-Suppose a scan reports: "User contact details are written unmasked to logs."
-In Hemostat, you work through it in this order:
+Use it before you ship, to answer "what could someone do to this code?" with evidence instead of a list of guesses:
 
-1. Select the finding and jump to the reported line.
-2. Run the tests on the current code to see the problem happen.
-3. Read the proposed fix and accept or reject each change.
-4. Run the same tests again to confirm the result changed.
-5. Export the finding, accepted diff, and before/after test results into one record.
+1. Start a pentest and watch weaknesses move from hypothesis to proven, or get rejected.
+2. Open a proven weakness to read how it is reached, the attack test, and what actually happened.
+3. Accept the attack test as a regression test, then review the verified fix.
+4. Run the same tests before and after to confirm the result changed.
+5. Export the report, or the record for a single weakness.
+
+If you already have a scanner report, import it and start from step 4 of the same workflow.
 
 After the fix, you can save the rule you want to keep—such as "Keep only the last 4 digits of phone numbers"—in your project.
 If related code changes later, Hemostat flags the rule for recheck.
@@ -68,14 +70,17 @@ Hemostat itself is written in Blood v0.0.27.
 
 Hemostat is a tool for fixing your own code or code you have permission to modify. It does not:
 
-- Hunt for unknown vulnerabilities. Built-in diagnosis only checks violations of rules and permission policies you register. For broad scanning, run a separate tool such as [Strix](https://github.com/usestrix/strix) and import its results.
-- Probe live systems, or generate and run exploit code.
+- Attack live systems. Attacks are Blood tests that call functions in a copy of your source code. Hemostat never connects to a host, URL, or running service. To test a deployed system, use a separate tool such as [Strix](https://github.com/usestrix/strix) and import its results.
+- Prove that code is safe. "Nothing found" means no attack succeeded in the code that was examined. Dependencies, configuration, and infrastructure are out of scope.
 - Execute commands or open links embedded in imported reports.
 
 ### Terminology
 
 | Term | Meaning |
 |---|---|
+| Hypothesis | A weakness the AI suspects. It is not a finding until its attack succeeds |
+| Proven | A weakness whose attack test failed on the current code, and that a separate review did not refute |
+| Attack test | A Blood test that asserts the safe behavior; it fails while the weakness exists |
 | Finding | One issue from an imported scan report, or one violation detected by built-in diagnosis |
 | Regression test | A test that checks whether a fixed problem comes back |
 | Proposal | A candidate code change; your code does not change until you accept hunks |
@@ -108,9 +113,57 @@ After the first time, you only need `open dist/Hemostat.app`.
 
 You do not need an AI provider, account, or Strix installed to try the bundled demo.
 
-## Try the bundled demo
+## Run a pentest
 
-On first launch, Hemostat opens in English with a bundled demo project and one finding.
+### Try it on the bundled shop
+
+On first launch, Hemostat opens in English on the **Pentest** screen with a small shop project.
+Click **Start pentest**. It takes well under a minute.
+
+> [!NOTE]
+> In this demo the AI replies are recorded, so nothing is sent anywhere. The attacks and the fix checks really run on your Mac.
+
+Select a weakness on the left to open its record:
+
+![Hemostat weakness record for a path traversal: severity, claim, cited source lines, and the attack test that succeeded](docs/images/pentest-proof.png)
+
+Click **Fix this weakness** and follow the blue button. You accept the attack test, run it before the fix, review the verified fix, and run it again:
+
+![Hemostat after fixing a path traversal: the attack test failed before the fix and passes after it](docs/images/pentest-fixed.png)
+
+### Run it on your own project
+
+1. Click **Open a folder** and choose a folder containing `package.blood` or `workspace.blood`. The attack surface appears at once; no code runs and nothing is sent.
+2. Choose an AI in **Settings** (see [Using AI](#using-ai)). The screen shows where your code will be sent and the maximum number of requests.
+3. Choose a depth and click **Start pentest**. Hemostat asks once whether you trust the folder.
+
+| Depth | What it does |
+|---|---|
+| Quick | One pass over every function |
+| Standard | Three passes: input flow and leaks, auth and business rules, boundaries and hostile input |
+| Deep | Standard, plus a second look for what the first passes missed |
+
+You can stop at any time and resume. After you edit code, **Re-test changed functions** examines only functions whose code, or the code they call, changed.
+
+### How a weakness becomes "Proven"
+
+| Step | What happens | What drops it |
+|---|---|---|
+| Hunt | The model names a function, the lines that cause the weakness, and what an attacker gains | A cited line that is not in your code |
+| Attack | The model writes an attack test and a control test for valid use. Both run in the copy | The attack fails, the control fails, or the test breaks for another reason |
+| Refute | A separate request, told to be skeptical, checks whether the behavior is intended or unreachable | If the reviewer disagrees, or it depends on facts outside the code, the weakness goes to **Needs your judgment** and is not counted as proven |
+| Fix | The model writes a fix, and all tests run again in the copy | The attack still works, or another test breaks. The weakness stays, marked **Fix not verified** |
+
+A fix that asks for new permissions (`needs`) is not run until you allow it.
+
+### Isolation
+
+Attack and fix tests run under macOS `sandbox-exec`: no network, no writes outside the copy and Hemostat's own work folders, no reading of ordinary files in your home folder, and no programs other than the Blood toolchain and the system compiler. Tests start with an empty environment, so your shell's keys and tokens are not passed in.
+If `sandbox-exec` is unavailable, only tests that cannot touch the OS are run, and the report says so. If Hemostat itself was started inside another sandbox, macOS does not allow a second one, so the pentest stops without running anything.
+
+## Fix an imported report (demo)
+
+From the menu bar, choose **File → Open the demo that fixes an imported report**. It contains one finding from an outside scanner.
 Buttons along the top bar follow the workflow from left to right. **The next recommended action is highlighted with a blue outline**, and unavailable actions are dimmed.
 The blue button at the bottom right performs the same next step.
 
@@ -165,7 +218,7 @@ From the menu bar, choose **File → Recreate the demo from scratch**.
 The previous demo folder is renamed and kept rather than deleted.
 
 > [!NOTE]
-> The demo's proposed fixes, suggested rules, and test proposals are pre-recorded. No AI is called.
+> This demo's proposed fixes, suggested rules, and test proposals are pre-recorded. No AI is called.
 > Type checking and tests run for real.
 
 ## Diagnose without an outside report
@@ -245,8 +298,8 @@ Hemostat defaults to **English** across the UI, bundled demo, `hemotool` CLI, an
 | Area | Contents |
 |---|---|
 | Top | Open folder, import results, save, and workflow buttons in order |
-| Left | Check, Findings, Rules, Files, Search, and Access panels |
-| Center | Code editor, including inline proposal diffs |
+| Left | Pentest, Check, Findings, Rules, Files, Search, and Access panels |
+| Center | The Pentest screen (always the first tab) and the code editor, including inline proposal diffs |
 | Right | Selected finding/evidence, Rules, Proposal, Ask AI, and next step at the bottom |
 | Bottom | Verify results, Compare fixes (Arena), Compiler diagnostics, Work log |
 
@@ -412,6 +465,8 @@ Press `⇧⌘/` to view the full list.
 | Accept this change / Reject this change | `⌘Y` / `⌘N` |
 | Next undecided change / Accept all remaining | `⌥⌘↓` / `⇧⌘Y` |
 | Verify / Stop run | `⌘↩` / `⌘.` |
+| Open Pentest / Start or resume | `⌥⌘0` / `⌥⌘P` |
+| Return to the code editor | `⌘0` |
 | Open Check / Check all rules | `⇧⌘D` / `⇧⌘R` |
 | Mark as confirmed / Export record | `⇧⌘↩` / `⌘E` |
 | Save / Save all | `⌘S` / `⌥⌘S` |
@@ -434,6 +489,8 @@ export HEMOSTAT_BLOOD="$PWD/.toolchain/blood-0.0.27/blood"
 
 | Command | Description |
 |---|---|
+| `.build/hemotool pentest <folder> --map [--json]` | Draw the attack surface. No AI, and no code runs |
+| `.build/hemotool pentest <folder> --trust --ai "claude" [options]` | Hunt, prove, and verify fixes. Sends source code to the command given with `--ai` |
 | `.build/hemotool findings <folder> [--json] [--lang en\|ja]` | List findings and whether each location matches current code |
 | `.build/hemotool verify <folder> --trust [--json] [--lang en\|ja]` | Run type checking and tests in a scratch copy |
 | `.build/hemotool contract <folder> --trust [--strict] [--json] [--lang en\|ja]` | Check whether adopted rules hold |
@@ -461,6 +518,18 @@ failed	masks contacts in log output
 | `1` | Failed, violated, or incomplete |
 | `2` | Usage or input error |
 
+`pentest` exits `1` when a weakness is proven at or above `--fail-on` (default: any severity), and `2` when it could not finish or left functions unexamined. An incomplete run is never reported as clean.
+
+| `pentest` option | Meaning |
+|---|---|
+| `--depth quick\|standard\|deep` | How many passes to make |
+| `--no-fix` | Stop after proving; do not write fixes |
+| `--fresh` | Ignore earlier results. By default, unchanged functions are not examined again |
+| `--jobs N` / `--limit N` | Requests in parallel / maximum number of requests |
+| `--fail-on critical\|high\|medium\|low` | Severity that makes the exit code `1` |
+| `--json` / `--sarif` / `--md` | Output format |
+| `--save` | Also write Markdown, JSON, and SARIF to `hemostat-reports/` |
+
 `contract` exits `1` if any rule is violated or needs recheck. Open rules are reported as a count unless `--strict` is set, in which case they also exit `1`.
 
 `diagnose` exits `1` on violations, stopped runs, or unreadable files, and `2` on invalid policy configuration or `--verify` without `--trust`. With `--strict`, unregistered, open, unrun, and stale rules also exit `1`. It always inspects files saved on disk.
@@ -470,11 +539,12 @@ failed	masks contacts in log output
 Commit `.hemostat/` to Git so CI enforces the same rules and policies:
 
 ```sh
+hemotool pentest . --trust --ai "claude" --fail-on high --sarif > pentest.sarif   # Block on proven high-severity weaknesses
 hemotool diagnose . --json > diagnosis.json              # Check permission policies without running code
 hemotool diagnose . --verify --trust --strict            # Verify rules with tests and fail on open rules
 ```
 
-`--verify` executes tests from the change on the CI runner. In repositories accepting external pull requests, run it in a job without secrets.
+`pentest` sends source code to the AI command and needs its credentials. `--verify` executes tests from the change on the CI runner. In repositories accepting external pull requests, run it in a job without secrets.
 
 ## Data handling and safety
 
@@ -495,14 +565,14 @@ You can override the state directory with `HEMOSTAT_HOME`.
 
 - Workspace state includes unsaved edits and recovery originals. It is stored with owner-only permissions, but is **not redacted**. You can clear recovery snapshots via **Delete recovery data** in **Settings**.
 - Exported records, findings sent to models, and `hemotool` output redact API keys, tokens, and contact details.
-- When AI is enabled, **the source code you edit is sent unredacted**.
+- When AI is enabled, **the source code you edit is sent unredacted**. A pentest sends every function it examines, together with the functions it calls.
 - Redaction is pattern- and name-based. Always review exported records before sharing them.
 
 ### Interpreting results
 
 - **Evidence** only means that a test which failed before the fix now passes after the fix. A human must review whether the test genuinely covers the issue.
 - Passing tests do not prove the same issue cannot occur on another code path.
-- Running in a scratch copy is not an OS sandbox. Never verify untrusted code.
+- Pentest tests, and regression tests that touch the OS through test doubles such as `MemFs`, run in an OS sandbox. Ordinary verification runs in the Blood VM, which refuses OS access. Treat both as safeguards, not as permission to open untrusted code.
 
 ## Troubleshooting
 
@@ -564,7 +634,8 @@ Yes. Commit `.hemostat/contract/` and `.hemostat/policy.json` to Git and run `he
 | `core/` | Importing, diagnosis, editing, proposals, contracts, arena, verification, recovery, reporting (UI-independent) |
 | `app/` | UI and app state (`app/mac/` integrates the macOS menu bar) |
 | `cli/` | `hemotool` CLI |
-| `demo/` | Default English bundled demo and recorded proposals |
+| `demo-shop/` | Bundled pentest demo and recorded AI replies (re-record with `hemotool pentest --record`) |
+| `demo/` | English demo for fixing an imported report, with recorded proposals |
 | `demo-ja/` | Japanese bundled demo and recorded proposals (run `python3 scripts/embed-demo.py` after editing `demo/` or `demo-ja/`) |
 | `assets/words.tsv` | Japanese/English UI & CLI dictionary (run `python3 scripts/words.py` after editing) |
 | `docs/images/` | English screenshots (`docs/images/ja/` holds Japanese screenshots) |

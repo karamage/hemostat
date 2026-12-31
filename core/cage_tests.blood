@@ -1,0 +1,13 @@
+namespace hemo.cage
+test "隔離の決まりに、通信の拒否と書ける場所が入る" {
+    let c = Cage { blood: "/opt/b/blood", open: ["/w/run/1", "/w/a\"b"], home: "/w/home" }
+    let p = profile(c, "/Users/x")
+    assert p.contains("(deny network*)")
+    assert p.contains("(require-not (subpath \"/w/run/1\"))")
+    assert p.contains("(subpath \"/w/a\\\"b\")")
+    assert p.contains("(deny file-read-data (require-all (subpath \"/Users/x\")")
+    let w = wrap(c, "/Users/x", ["check"])
+    assert w.0 == "/usr/bin/sandbox-exec"
+    assert w.1[w.1.len() - 1] == "check"
+    assert w.1.contains("-i")
+}

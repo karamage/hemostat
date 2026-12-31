@@ -62,7 +62,7 @@ def one(case, out, base):
     if risky: s += "expect " + say("内容を読んだので試す", "I have read it. Try it") + "\n"
     else: s += "key cmd+0\nkey cmd+shift+y\nwait\nkey cmd+5\nexpect " + say("裏付けあり", "Evidence:") + "\nreport\n" + look("proof") + "key cmd+shift+enter\nkey cmd+e\nreport\n" + look("export")
     f = base / f"{name}.txt"; f.write_text(s)
-    r = subprocess.run([APP, "--script", str(f), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=170)
+    r = subprocess.run([APP, "--at-code", "--script", str(f), str(p)], env={**os.environ, "HEMOSTAT_HOME": str(home)}, capture_output=True, text=True, timeout=170)
     bad = [] if r.returncode == 0 else ["\n".join(r.stderr.strip().split("\n")[:2])]
     rows = [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
     def want(ok, what):

@@ -18,23 +18,23 @@ with tempfile.TemporaryDirectory() as t:
     subprocess.run([sys.executable, str(ROOT / "scripts/make-large.py"), str(t / "large")], check=True, stdout=subprocess.DEVNULL)
     (t / "open.txt").write_text(f"lang ja\nimport {t}/large/strix_runs/large\nwait\nkey enter\nsleep 200\n")
     env = {**os.environ, "HEMOSTAT_HOME": str(t / "home")}
-    subprocess.run([APP, "--script", str(t / "open.txt"), str(t / "large")], env=env, check=True, timeout=60)
-    subprocess.run([APP, "--bench", str(t / "out.json"), str(t / "large")], env=env, check=True, timeout=60)
+    subprocess.run([APP, "--at-code", "--script", str(t / "open.txt"), str(t / "large")], env=env, check=True, timeout=60)
+    subprocess.run([APP, "--at-code", "--bench", str(t / "out.json"), str(t / "large")], env=env, check=True, timeout=60)
     d = json.loads((t / "out.json").read_text())
     # 呼び出しの多い実物として、Hemostat 自身のソースの写しでも測る。
     for d2 in ("app", "core", "cli"): shutil.copytree(ROOT / d2, t / "own" / d2)
     for f in ROOT.glob("*.blood"): shutil.copy(f, t / "own")
     (t / "own.txt").write_text("lang ja\nwait\nkey cmd+p\ntext core/session.blood\nkey enter\nwait\nexpect session.blood\n")
     env = {**os.environ, "HEMOSTAT_HOME": str(t / "own-home")}
-    subprocess.run([APP, "--script", str(t / "own.txt"), str(t / "own")], env=env, check=True, timeout=60)
-    subprocess.run([APP, "--bench", str(t / "own.json"), str(t / "own")], env=env, check=True, timeout=60)
+    subprocess.run([APP, "--at-code", "--script", str(t / "own.txt"), str(t / "own")], env=env, check=True, timeout=60)
+    subprocess.run([APP, "--at-code", "--bench", str(t / "own.json"), str(t / "own")], env=env, check=True, timeout=60)
     o = json.loads((t / "own.json").read_text())
     own = {"lines": o["lines"], "typing_ms": spread(o["diag_typing_us"]), "pause_ms": spread(o["diag_pause_us"])}
     (t / "demo.txt").write_text(DEMO)
     demo = []
     for i in range(5):
         a = time.time()
-        subprocess.run([APP, "--script", str(t / "demo.txt")], env={**os.environ, "HEMOSTAT_HOME": str(t / f"demo{i}")}, check=True, timeout=60)
+        subprocess.run([APP, "--at-code", "--script", str(t / "demo.txt")], env={**os.environ, "HEMOSTAT_HOME": str(t / f"demo{i}")}, check=True, timeout=60)
         demo.append(round(time.time() - a, 2))
 r = {"lines": d["lines"], "findings": d["findings"], "typing_ms": spread(d["typing_us"]), "select_ms": spread(d["select_us"]), "pause_ms": spread(d["pause_us"]),
      "diagnosis": {"typing_ms": spread(d["diag_typing_us"]), "pause_ms": spread(d["diag_pause_us"])}, "own_source": own,
